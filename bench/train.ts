@@ -16,5 +16,7 @@ const child = Bun.spawn(["bun", "run", "cli", "train", "cartpole", ...process.ar
 const status = await child.exited;
 clearInterval(timer);
 load();
-console.log(invalid ? "Run INVALID" : "Run valid");
+console.log(
+    status !== 0 ? `Training failed (exit ${status})` : invalid ? "Run INVALID" : "Run valid",
+);
 process.exitCode = status || (invalid ? 1 : 0);
