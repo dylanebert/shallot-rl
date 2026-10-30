@@ -1,6 +1,8 @@
 import { CartpoleBalance } from "../src/cartpole";
 import { PPO, PPO_DEFAULTS } from "../src/ppo";
 
+export const ITERATION_SHAPE = { ...PPO_DEFAULTS, observations: 5, actions: 1 };
+
 // Benchmark glue only: policy/environment coupling and seeded device draws.
 // Integer hash streams are reproducible on one device, not JAX-key compatible.
 const random = `
@@ -19,7 +21,7 @@ export class Iteration {
         readonly device: GPUDevice,
         readonly seed = 42,
     ) {
-        this.ppo = new PPO(device, { ...PPO_DEFAULTS, observations: 5, actions: 1 });
+        this.ppo = new PPO(device, ITERATION_SHAPE);
         this.env = new CartpoleBalance(device, 2048);
         const p = this.ppo;
         const buffer = (size: number) => {

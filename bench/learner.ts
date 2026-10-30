@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
-import { Iteration } from "./iteration";
+import { ppoLayout } from "../src/ppo";
+import { ITERATION_SHAPE, Iteration } from "./iteration";
 import { hostLoad } from "./load";
 
 const diagnostic = process.argv.includes("--diagnostic");
@@ -18,13 +19,22 @@ if (!diagnostic && load("start") > 100) throw new Error("Load gate refused start
 await setupGlobals();
 const adapter = await navigator.gpu.requestAdapter();
 if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
-// Full-size tensors and split-K scratch exceed default binding limits. Request
-// supported limits without changing PPO's batch.
+// All learner buffers are storage bindings; request their largest size, not
+// the adapter's maxima. The environment and inference buffers are smaller.
+const layout = ppoLayout(ITERATION_SHAPE);
+const largestBuffer =
+    4 *
+    Math.max(
+        layout.size,
+        layout.terminal + ITERATION_SHAPE.trajectories * ITERATION_SHAPE.observations,
+        ITERATION_SHAPE.epochs * ITERATION_SHAPE.minibatches * layout.n * ITERATION_SHAPE.actions,
+        ITERATION_SHAPE.epochs * ITERATION_SHAPE.trajectories,
+    );
 const device = await adapter.requestDevice({
     requiredFeatures: ["timestamp-query"],
     requiredLimits: {
-        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-        maxBufferSize: adapter.limits.maxBufferSize,
+        maxStorageBufferBindingSize: largestBuffer,
+        maxBufferSize: largestBuffer,
     },
 });
 device.addEventListener("uncapturederror", (e) => {

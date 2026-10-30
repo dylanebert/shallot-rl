@@ -29,7 +29,7 @@ async function snapshot(device: GPUDevice, buffer: GPUBuffer) {
         staging.destroy();
     }
 }
-function fixture(shape: PPOShape, continued: boolean) {
+function fixture(shape: PPOShape, continued: boolean, observationShift = 0) {
     let k = 1;
     const network = (hidden: readonly number[], out: number) => {
         const sizes = [shape.observations, ...hidden, out];
@@ -78,7 +78,7 @@ function fixture(shape: PPOShape, continued: boolean) {
     const data: Trajectory[] = Array.from({ length: shape.trajectories }, (_, s) => ({
         transitions: Array.from({ length: shape.steps }, (_, t) => ({
             observation: Array.from({ length: shape.observations }, (_, j) =>
-                f(Math.sin((s * shape.steps + t + 1) * (j + 1) * 0.73) * 1.7),
+                f(observationShift + Math.sin((s * shape.steps + t + 1) * (j + 1) * 0.73) * 1.7),
             ),
             raw: Array.from({ length: shape.actions }, (_, j) =>
                 f(0.9 * Math.cos((s + 1) * (t + 2) + j)),
@@ -109,7 +109,7 @@ function flatten(layer: Dense) {
         for (const row of layer.weights) result.push(row[i]);
     return [...result, ...layer.bias];
 }
-for (const [name, shape, continued] of [
+for (const [name, shape, continued, observationShift = 0] of [
     [
         "small fresh",
         {
@@ -137,6 +137,25 @@ for (const [name, shape, continued] of [
             value: [6, 4],
         },
         true,
+    ],
+    // Training's 30720 samples/minibatch: 60 split-K partials in both the
+    // scalar first-layer and packed hidden-layer weight gradients; 30 chunks
+    // in advantage/loss/bias reductions. 32-wide hidden layers and sample
+    // dimensions divisible by 32 take the unguarded packed tile loads.
+    [
+        "training minibatch tiles and accumulations",
+        {
+            observations: 5,
+            actions: 1,
+            trajectories: 1024,
+            steps: 30,
+            minibatches: 1,
+            epochs: 1,
+            policy: [32, 32],
+            value: [32, 32],
+        },
+        true,
+        0.2, // Keep the normalizer mean away from cancellation to near zero.
     ],
     [
         "real networks",
@@ -171,7 +190,11 @@ for (const [name, shape, continued] of [
         device.pushErrorScope("validation");
         const inferenceBuffers: GPUBuffer[] = [];
         try {
-            const { state, data, noise, permutations } = fixture(shape, continued);
+            const { state, data, noise, permutations } = fixture(
+                shape,
+                continued,
+                observationShift,
+            );
             const l = learner.layout;
             const initial = new Float32Array(l.size);
             let offset = 0;
@@ -337,3 +360,86 @@ for (const [name, shape, continued] of [
             await app.dispose();
         }
     });
+
+// Training's full 983040-observation normalizer: 960 partial chunks, then a
+// 960-element finish reduction (multiple values per lane). Keep widths tiny;
+// only the first minibatch is needed to observe the merged statistics.
+test("PPO float64 parity: training normalizer chunks", async () => {
+    const shape: PPOShape = {
+        ...PPO_DEFAULTS,
+        observations: 5,
+        actions: 1,
+        epochs: 1,
+        policy: [4],
+        value: [4],
+    };
+    let learner!: PPO;
+    const app = await openGpuApp({
+        defaults: false,
+        plugins: [
+            {
+                name: "PPO",
+                gpu: {},
+                initialize(world) {
+                    learner = new PPO(world.gpu.device, shape);
+                },
+            },
+        ],
+    });
+    const device = learner.device;
+    device.pushErrorScope("validation");
+    try {
+        const l = learner.layout;
+        const count = shape.trajectories * shape.steps;
+        const rollout = new Float32Array(l.terminal + shape.trajectories * shape.observations);
+        const oldMean = [0.1, -0.2, 0.3, -0.4, 0.5].map(f);
+        const oldVariance = [8, 9, 10, 11, 12];
+        const sums = new Float64Array(5);
+        for (let i = 0; i < count; i++)
+            for (let j = 0; j < 5; j++) {
+                // Chunk-dependent drift makes dropped/repeated chunks visible.
+                const x = f(0.2 + Math.floor(i / 1024) * 0.001 * (j + 1) + Math.sin(i * 0.73 + j));
+                rollout[i * l.row + j] = x;
+                sums[j] += x - oldMean[j];
+            }
+        const mean = oldMean.map((x, j) => x + sums[j] / (19 + count));
+        const variance = [...oldVariance];
+        for (let i = 0; i < count; i++)
+            for (let j = 0; j < 5; j++) {
+                const x = rollout[i * l.row + j];
+                variance[j] += (x - oldMean[j]) * (x - mean[j]);
+            }
+        const deviation = variance.map((x) => Math.sqrt(x / (19 + count)));
+        device.queue.writeBuffer(learner.rollout, 0, rollout);
+        device.queue.writeBuffer(learner.memory, l.mean * 4, new Float32Array(oldMean));
+        device.queue.writeBuffer(learner.memory, l.variance * 4, new Float32Array(oldVariance));
+        device.queue.writeBuffer(learner.counters, 0, new Uint32Array([19, 0, 0]));
+        device.queue.writeBuffer(
+            learner.permutation,
+            0,
+            Uint32Array.from({ length: shape.trajectories }, (_, i) => i),
+        );
+        const encoder = device.createCommandEncoder();
+        learner.encodeUpdate(encoder, 0, 1);
+        device.queue.submit([encoder.finish()]);
+        const actual = new Float32Array(await snapshot(device, learner.memory));
+        const errors: Record<string, number> = {};
+        for (const [name, offset, expected] of [
+            ["mean", l.mean, mean],
+            ["variance", l.variance, variance],
+            ["deviation", l.deviation, deviation],
+        ] as const) {
+            const largest = Math.max(...expected.map(Math.abs));
+            errors[name] =
+                Math.max(...expected.map((x, j) => Math.abs(actual[offset + j] - x))) / largest;
+        }
+        const counters = new Uint32Array(await snapshot(device, learner.counters));
+        console.log(`PPO training normalizer relative errors ${JSON.stringify(errors)}`);
+        expect(Object.values(errors).every((error) => error <= 1e-4)).toBe(true);
+        expect([...counters]).toEqual([19 + count, 0, 1]);
+        expect(await device.popErrorScope()).toBeNull();
+    } finally {
+        learner.dispose();
+        await app.dispose();
+    }
+});
