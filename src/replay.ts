@@ -1,5 +1,6 @@
 import {
     Camera,
+    CameraMode,
     capsule,
     DirectionalLight,
     GlobalAmbientLight,
@@ -20,6 +21,13 @@ import type { RecordedWorld } from "./record";
 /** Pose-only scene. No physics plugin or bodies are installed. */
 export class ReplayScene {
     readonly entities: number[][] = [];
+    camera = -1;
+    resize(world: World, width: number, height: number): void {
+        const halfWidth = ((this.worlds - 1) * 4.5) / 2 + 2.02;
+        world
+            .storage(Camera)
+            .size.set(this.camera, Math.max(0.75, halfWidth / (width / height)) * 1.12);
+    }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {
         this.plugin = {
@@ -36,12 +44,13 @@ export class ReplayScene {
         world.add(sun, Transform, { rotation: lookAtRotation(0, 0, 0, 1, -2, -0.35) });
         world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance: 6000 });
         const camera = world.create();
-        const width = Math.max(5, this.worlds * 4.5);
-        world.add(camera, Camera, { clearColor: 0x191816 });
+        this.camera = camera;
+        world.add(camera, Camera, { clearColor: 0x191816, mode: CameraMode.Orthographic });
+        this.resize(world, 1, 1);
         world.add(camera, StandardRenderer);
         world.add(camera, Transform, {
-            translation: [0, 3.3, width * 0.72],
-            rotation: lookAtRotation(0, 3.3, width * 0.72, 0, 1, 0),
+            translation: [0, 1.5, 10],
+            rotation: lookAtRotation(0, 1.5, 10, 0, 1.5, 0),
         });
         const materials = world.resource(Materials);
         const cart = materials.add(

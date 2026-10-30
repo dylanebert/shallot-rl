@@ -5,6 +5,7 @@ import type { CartpoleBalance } from "./cartpole";
 export const HEADER_BYTES = 256;
 export interface RecordHeader {
     format: "shallot-cartpole-1";
+    complete?: boolean;
     worlds: number;
     hz: number;
     policy: string;

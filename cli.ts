@@ -46,7 +46,7 @@ if (command === "run" && target === "cartpole") {
         stopped = true;
     });
     try {
-        writeSync(fd, headerBytes(recorder.header));
+        writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
         env.reset(seed);
         let done = 0;
         console.log(
@@ -63,6 +63,7 @@ if (command === "run" && target === "cartpole") {
             }
             writeSync(fd, await recorder.drain());
         }
+        writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
         console.log(`Recorded ${done} steps`);
     } finally {
         closeSync(fd);
@@ -100,8 +101,15 @@ if (command === "run" && target === "cartpole") {
                     );
                     const bytes = new Uint8Array(size);
                     const count = readSync(fd, bytes, 0, size, offset);
+                    const header = new Uint8Array(256);
+                    readSync(fd, header, 0, 256, 0);
+                    const complete =
+                        JSON.parse(new TextDecoder().decode(header)).complete !== false;
                     return new Response(bytes.subarray(0, count), {
-                        headers: { "Cache-Control": "no-store" },
+                        headers: {
+                            "Cache-Control": "no-store",
+                            "X-Record-Complete": String(complete),
+                        },
                     });
                 } finally {
                     closeSync(fd);

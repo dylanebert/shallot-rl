@@ -1,10 +1,11 @@
 import { runApp } from "@dylanebert/shallot";
 import { frameBytes, HEADER_BYTES, parseHeader, type RecordHeader, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
+import { Playback } from "./playback";
 
 const status = document.querySelector<HTMLOutputElement>("#status")!;
 const scrub = document.querySelector<HTMLInputElement>("#scrub")!;
-const live = document.querySelector<HTMLInputElement>("#live")!;
+const live = document.querySelector<HTMLButtonElement>("#live")!;
 const play = document.querySelector<HTMLButtonElement>("#play")!;
 const readout = document.querySelector<HTMLElement>("#worlds")!;
 const frames: Uint8Array[] = [];
@@ -13,8 +14,7 @@ let offset = 0;
 let header: RecordHeader | undefined;
 let scene: ReplayScene;
 let app: Awaited<ReturnType<typeof runApp>>;
-let index = 0;
-let playing = true;
+const playback = new Playback();
 const episodes: number[][] = [];
 let episodeCounts: number[] = [];
 let last = performance.now();
@@ -32,6 +32,10 @@ async function poll(): Promise<void> {
         pending = pending.slice(HEADER_BYTES);
         scene = new ReplayScene(header.worlds);
         app = await runApp({ plugins: [scene.plugin] });
+        const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
+        new ResizeObserver(() =>
+            scene.resize(app.world, canvas.clientWidth, canvas.clientHeight),
+        ).observe(canvas);
         episodeCounts = Array(header.worlds).fill(0);
         readout.replaceChildren(
             ...Array.from({ length: header.worlds }, (_, w) => {
@@ -56,25 +60,19 @@ async function poll(): Promise<void> {
         }
         pending = pending.slice(used);
         scrub.max = String(Math.max(0, frames.length - 1));
+        playback.update(frames.length, response.headers.get("X-Record-Complete") === "false");
     }
 }
 play.onclick = () => {
-    playing = !playing;
-    live.checked = false;
-    play.textContent = playing ? "Pause" : "Play";
+    playback.playing = !playback.playing;
 };
 scrub.oninput = () => {
-    index = Number(scrub.value);
-    playing = false;
-    live.checked = false;
-    play.textContent = "Play";
+    playback.scrub(Number(scrub.value));
     show();
 };
-live.onchange = () => {
-    if (live.checked) {
-        playing = true;
-        play.textContent = "Pause";
-    }
+live.onclick = () => {
+    playback.live();
+    show();
 };
 for (const control of document.querySelectorAll<HTMLElement>("button,input")) {
     control.tabIndex = -1;
@@ -82,26 +80,29 @@ for (const control of document.querySelectorAll<HTMLElement>("button,input")) {
 }
 function show(): void {
     if (!header || !frames.length) return;
+    const index = playback.index;
     const frame = readFrame(header, frames[index]);
     scene.pose(app.world, frame);
-    status.value = `${index + 1} / ${frames.length}`;
+    status.hidden = true;
+    live.hidden = !playback.showLive;
+    play.textContent = playback.playing ? "Pause" : "Play";
     scrub.value = String(index);
-    document.querySelector<HTMLOutputElement>("#step-value")!.value = String(index + 1);
+    document.querySelector<HTMLOutputElement>("#step-value")!.value =
+        `${index + 1} / ${frames.length}`;
     frame.forEach((world, w) => {
         readout.children[w].textContent =
-            `World ${w} · step ${index + 1} · episode ${episodes[index][w]}:${world.episodeStep} · reward ${world.reward.toFixed(3)} · action ${world.action.toFixed(2)}`;
+            `World ${w} · episode ${episodes[index][w]}, step ${world.episodeStep} · reward ${world.reward.toFixed(3)}`;
     });
     document.body.dataset.frame = String(index);
 }
 function tick(now: number): void {
     if (frames.length && header) {
-        if (live.checked) index = frames.length - 1;
-        else if (playing && now - last >= 1000 / header.hz) {
+        if (playback.playing && now - last >= 1000 / header.hz) {
             const advance = Math.floor(((now - last) * header.hz) / 1000);
-            index = Math.min(frames.length - 1, index + advance);
+            playback.advance(advance);
             last += (advance * 1000) / header.hz;
         }
-        if (!playing || live.checked) last = now;
+        if (!playback.playing) last = now;
         show();
     }
     requestAnimationFrame(tick);
@@ -111,6 +112,7 @@ async function follow(): Promise<void> {
     try {
         await poll();
     } catch (error) {
+        status.hidden = false;
         status.value = String(error);
     }
     setTimeout(follow, 250);
