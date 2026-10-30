@@ -10,5 +10,5 @@
         "noEmit": true,
         "allowImportingTsExtensions": true
     },
-    "include": ["src", "tests", "bench"]
+    "include": ["src", "tests", "bench", "web", "cli.ts"]
 }

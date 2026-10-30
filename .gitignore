@@ -3,3 +3,5 @@ node_modules/
 test-results/
 dist/
 playwright-report/
+.replay/
+*.slrl

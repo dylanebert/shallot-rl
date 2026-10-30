@@ -35,8 +35,37 @@ Reset draws cart x uniformly in +/-0.1 m, pole angle uniformly in +/-0.034 rad a
 
 The environment imports `CartpoleBatch` and `BODY_LAYOUT` through the pinned physics package's public exports. TypeGPU wraps its device and buffers; `physics` exposes that batch for diagnostics. Joint damping is omitted, and the 60 Hz/four-substep timestep differs from Playground's 0.01 s. Physics accuracy against standard physics belongs to that package's tests.
 
+## Watch and replay
+
+```sh
+# Refuses to overwrite an existing record. Default: 3600 steps, seed 0.
+bun run cli run cartpole --policy random --worlds 2048 --record cartpole.slrl
+# Open the printed localhost URL in a WebGPU browser; no Bun window is created.
+bun run cli watch cartpole.slrl --port 3000
+```
+
+`--policy scripted` applies a sinusoidal action; `random` hashes seed, world and step into actions in [-1, 1). Both policies run on the GPU. `--record-worlds 4` selects the first four worlds (default min(4, worlds)); `--readback-interval 120` drains the device ring every 120 steps. `--steps` and `--seed` select the rollout length and u32 seed. Ctrl-C finishes the current batch and closes the file. For a longer live run, use e.g. `--steps 360000` and start `watch` in another terminal once the record exists.
+
+The page plays at 60 recorded steps per second. Pause, scrub to any recorded step, or enable **Follow live** to show the newest complete frame as the file grows. Disable follow to resume ordinary playback. The same command opens earlier files; it never resimulates them. A trailing partial frame is retained until its remaining bytes arrive. The server binds only to localhost and polls the selected file, not a directory. Playback retains the fetched frames in browser memory.
+
+The scene uses Shallot's renderer with no physics: 0.4 × 0.2 × 0.3 m carts, radius 0.045 m poles with 1 m between capsule endpoints, and two radius 0.02 m rails with 4 m between endpoints at y=1, z=±0.07. Worlds are spaced 4.5 m apart for viewing. Transforms come from the record, without interpolation. The readout shows global step (1-based), episode (0-based), step within episode, transition reward and action. On an autoreset frame, poses and episode counter describe the **new** episode while action/reward describe the transition that ended the previous one.
+
+### Record format v1
+
+Little-endian, append-only, no compression or frame index. The first 256 bytes are a UTF-8 JSON object padded with spaces and ending in a newline. Its fields are `format: "shallot-cartpole-1"`, `worlds`, `hz: 60`, `policy`, `seed`, `bodyStride: 68`, `position: 0`, `rotation: 4`, and `resultBytes: 60`. The reader rejects incompatible layouts. Frame n follows at `256 + n * frameBytes`; one frame is appended per environment step, including resets, with no initial reset frame.
+
+Each fixed-size frame concatenates:
+
+1. `worlds * 3 * 68` f32 body rows, world-major, ground/cart/pole order. Position xyz starts at float 0 and quaternion xyzw at float 4 in each body row; the other floats are the physics package's body data, not needed for playback.
+2. `worlds` f32 actions.
+3. `worlds` result rows of 60 bytes: five f32 observations, five f32 final observations, f32 reward at byte 40, u32 terminated at 44, u32 truncated at 48, u32 episode steps at 52, u32 RNG state at 56.
+
+Thus `frameBytes = worlds * 880` (3520 bytes with four recorded worlds). Frame index supplies time; there are no timestamps. `RolloutRecorder.encode` issues three device-to-device copies into a bounded ring after `env.encode`; it does not map, wait, or loop over environment worlds. Between batches, `drain` copies that ring to staging, maps once, copies the bytes and unmaps before reuse. The CLI appends the batch to the file. This bounds device memory and applies backpressure at the batch boundary, not inside the environment's step. Abrupt termination may leave an incomplete tail, which the player ignores until complete.
+
+`bun --preload ./bench/preload.ts bench/recording.ts` compares recording on/off at 2048 worlds on the Mac, alternating order in four pairs. Its timed boundary includes GPU policy, environment encoding/submission, batch completion and, with recording enabled, readback and file append. Both conditions wait at the same 120-step batch boundary.
+
 ## Tests and installation
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Tests use headless Dawn. At each of 600 fixed-action steps, all 1024 worlds' observation and reward are checked within 1e-5 against a float64 CPU transcription of Playground's `cartpole.py` (`_get_obs`, `_dense_reward`) and `reward.py` (`tolerance`, Gaussian/quadratic sigmoids), from the **same step's body rows**. Test-only GPU copies preserve terminal body rows before autoreset. Production stepping never copies them back. Separate tests cover seeded reset reproducibility and distributions, force scaling/clamping, truncation/autoreset and non-finite termination.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Tests use headless Dawn. At each of 600 fixed-action steps, all 1024 worlds' observation and reward are checked within 1e-5 against a float64 CPU transcription of Playground's `cartpole.py` (`_get_obs`, `_dense_reward`) and `reward.py` (`tolerance`, Gaussian/quadratic sigmoids), from the **same step's body rows**. Test-only GPU copies preserve terminal body rows before autoreset. Environment stepping never copies them back. A recording test compares 605 frames (including an autoreset and partial final batch) byte-for-byte with independent per-step copies, then plays the file through the page's scene under Node and checks every body's position and quaternion at every frame. Separate tests cover seeded reset reproducibility and distributions, force scaling/clamping, truncation/autoreset and non-finite termination.
 
 The physics dependency uses `git+https://github.com/dylanebert/shallot-gpu-physics.git/#<commit>`. Bun rewrites the GitHub `git+https` form to an unauthenticated tarball API request unless the path ends in a slash; the trailing slash preserves Git transport and its credential-helper authentication for this private repository. Do not embed a token in the URL.

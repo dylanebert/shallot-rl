@@ -1,0 +1,126 @@
+import { closeSync, mkdirSync, openSync, readSync, statSync, writeSync } from "node:fs";
+import { resolve } from "node:path";
+import { shallot } from "@dylanebert/shallot/bun";
+import { plugin } from "bun";
+
+plugin(shallot({ root: import.meta.dir }));
+const [command, target, ...args] = process.argv.slice(2);
+function flag(name: string, fallback: string): string {
+    const at = args.indexOf(`--${name}`);
+    if (at < 0) return fallback;
+    if (!args[at + 1] || args[at + 1].startsWith("--")) throw new Error(`Missing --${name} value`);
+    return args[at + 1];
+}
+function integer(name: string, fallback: number): number {
+    const value = Number(flag(name, String(fallback)));
+    if (!Number.isSafeInteger(value) || value < (name === "seed" ? 0 : 1))
+        throw new Error(`Invalid --${name}`);
+    return value;
+}
+if (command === "run" && target === "cartpole") {
+    const file = flag("record", "cartpole.slrl");
+    const worlds = integer("worlds", 2048);
+    const selected = integer("record-worlds", Math.min(4, worlds));
+    const interval = integer("readback-interval", 120);
+    const steps = integer("steps", 3600);
+    const seed = integer("seed", 0);
+    const policyName = flag("policy", "random");
+    const { setupGlobals } = await import("@dylanebert/shallot/webgpu");
+    const { CartpoleBalance } = await import("./src/cartpole");
+    const { RolloutRecorder, headerBytes } = await import("./src/record");
+    const { RunPolicy } = await import("./src/policy");
+    await setupGlobals();
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter || adapter.info.device === "null-backend")
+        throw new Error("Real GPU adapter required");
+    const device = await adapter.requestDevice();
+    device.addEventListener("uncapturederror", (event) => {
+        throw new Error(event.error.message);
+    });
+    const env = new CartpoleBalance(device, worlds);
+    const policy = new RunPolicy(env, policyName, seed);
+    const recorder = new RolloutRecorder(env, selected, interval, policyName, seed);
+    const fd = openSync(file, "wx");
+    let stopped = false;
+    process.on("SIGINT", () => {
+        stopped = true;
+    });
+    try {
+        writeSync(fd, headerBytes(recorder.header));
+        env.reset(seed);
+        let done = 0;
+        console.log(
+            `Recording ${selected}/${worlds} worlds to ${file}; ${policyName}, seed ${seed}`,
+        );
+        while (done < steps && !stopped) {
+            for (let n = 0; n < interval && done < steps && !stopped; n++) {
+                const encoder = device.createCommandEncoder();
+                policy.encode(encoder, done);
+                env.encode(encoder);
+                recorder.encode(encoder);
+                device.queue.submit([encoder.finish()]);
+                done++;
+            }
+            writeSync(fd, await recorder.drain());
+        }
+        console.log(`Recorded ${done} steps`);
+    } finally {
+        closeSync(fd);
+        recorder.dispose();
+        policy.dispose();
+        env.dispose();
+        device.destroy();
+    }
+} else if (command === "watch" && target) {
+    const file = resolve(target);
+    statSync(file);
+    const out = resolve(import.meta.dir, ".replay");
+    mkdirSync(out, { recursive: true });
+    const build = await Bun.build({
+        entrypoints: [resolve(import.meta.dir, "web/main.ts")],
+        outdir: out,
+        target: "browser",
+        plugins: [shallot({ root: import.meta.dir })],
+    });
+    if (!build.success) throw new AggregateError(build.logs, "Replay build failed");
+    const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: integer("port", 3000),
+        async fetch(request) {
+            const url = new URL(request.url);
+            if (url.pathname === "/record") {
+                const offset = Number(url.searchParams.get("offset") ?? 0);
+                if (!Number.isSafeInteger(offset) || offset < 0)
+                    return new Response("Invalid offset", { status: 400 });
+                const fd = openSync(file, "r");
+                try {
+                    const size = Math.min(
+                        4 * 1024 * 1024,
+                        Math.max(0, statSync(file).size - offset),
+                    );
+                    const bytes = new Uint8Array(size);
+                    const count = readSync(fd, bytes, 0, size, offset);
+                    return new Response(bytes.subarray(0, count), {
+                        headers: { "Cache-Control": "no-store" },
+                    });
+                } finally {
+                    closeSync(fd);
+                }
+            }
+            if (url.pathname === "/")
+                return new Response(Bun.file(resolve(import.meta.dir, "web/index.html")));
+            if (url.pathname === "/style.css")
+                return new Response(Bun.file(resolve(import.meta.dir, "web/style.css")));
+            if (url.pathname.startsWith("/fonts/") && !url.pathname.includes(".."))
+                return new Response(Bun.file(resolve(import.meta.dir, `web${url.pathname}`)));
+            if (url.pathname === "/main.js") return new Response(Bun.file(resolve(out, "main.js")));
+            return new Response("Not found", { status: 404 });
+        },
+    });
+    console.log(`Replay ${file}: ${server.url}`);
+} else {
+    console.log(
+        "bun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli watch <record> [--port 3000]",
+    );
+    process.exitCode = 1;
+}

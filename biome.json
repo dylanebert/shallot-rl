@@ -6,6 +6,8 @@
             "tests/**/*.ts",
             "bench/**/*.ts",
             "examples/**/*.ts",
+            "web/**/*.ts",
+            "cli.ts",
             "!tests/fixtures",
             "!examples/**/dist"
         ]
