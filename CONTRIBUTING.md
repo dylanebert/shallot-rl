@@ -1,0 +1,14 @@
+# Contributing
+
+```sh
+bun install --frozen-lockfile
+bun check
+bun run lint
+bun run test
+```
+
+- Import Shallot and shallot-gpu-physics only through their public exports.
+- Keep environment stepping on the device; do not add a readback or a per-world host loop to `step` or `encode`.
+- GPU tests run on headless Dawn and refuse missing/null adapters. Compare environment outputs to a float64 CPU reference from Playground, using the same step's body rows, within 1e-5. Physics rollout parity belongs to shallot-gpu-physics.
+- Show new assertions red with their behavior broken and record the result in the commit.
+- Keep dependencies pinned in `bun.lock`; authenticate private Git dependencies through Git's credential helper, not credentials in package files.

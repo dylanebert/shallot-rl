@@ -1,0 +1,24 @@
+{
+    "name": "@dylanebert/shallot-rl",
+    "version": "0.1.0",
+    "description": "Device-resident reinforcement learning environments for Shallot.",
+    "license": "MIT",
+    "type": "module",
+    "sideEffects": false,
+    "packageManager": "bun@1.4.3",
+    "engines": { "bun": ">=1.4.3" },
+    "exports": { ".": "./src/index.ts" },
+    "files": ["src", "!src/**/*.test.ts"],
+    "scripts": { "lint": "biome check", "test": "bun test" },
+    "peerDependencies": { "@dylanebert/shallot": "^0.10.2" },
+    "dependencies": {
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#7ed51892da5a64f19532b5d9f08f4085d2c571ea",
+        "typegpu": "~0.12.8"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "^2.5.13",
+        "@dylanebert/shallot": "0.10.2",
+        "@types/bun": "^1.4.3",
+        "webgpu": "^0.6.2"
+    }
+}
