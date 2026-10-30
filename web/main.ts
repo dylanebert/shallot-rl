@@ -87,8 +87,7 @@ function show(): void {
     live.hidden = !playback.showLive;
     play.textContent = playback.playing ? "Pause" : "Play";
     scrub.value = String(index);
-    document.querySelector<HTMLOutputElement>("#step-value")!.value =
-        `${index + 1} / ${frames.length}`;
+    document.querySelector<HTMLOutputElement>("#step-value")!.value = String(index + 1);
     frame.forEach((world, w) => {
         readout.children[w].textContent =
             `World ${w} · episode ${episodes[index][w]}, step ${world.episodeStep} · reward ${world.reward.toFixed(3)}`;

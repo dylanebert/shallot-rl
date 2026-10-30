@@ -23,10 +23,11 @@ export class ReplayScene {
     readonly entities: number[][] = [];
     camera = -1;
     resize(world: World, width: number, height: number): void {
-        const halfWidth = ((this.worlds - 1) * 4.5) / 2 + 2.02;
+        // Travel, cart half-width, and a flat pole including its capsule cap.
+        const halfWidth = ((this.worlds - 1) * 6.6) / 2 + 3.045;
         world
             .storage(Camera)
-            .size.set(this.camera, Math.max(0.75, halfWidth / (width / height)) * 1.12);
+            .size.set(this.camera, Math.max(1.045, halfWidth / (width / height)) * 1.12);
     }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {
@@ -49,8 +50,8 @@ export class ReplayScene {
         this.resize(world, 1, 1);
         world.add(camera, StandardRenderer);
         world.add(camera, Transform, {
-            translation: [0, 1.5, 10],
-            rotation: lookAtRotation(0, 1.5, 10, 0, 1.5, 0),
+            translation: [0, 1, 10],
+            rotation: lookAtRotation(0, 1, 10, 0, 1, 0),
         });
         const materials = world.resource(Materials);
         const cart = materials.add(
@@ -90,7 +91,7 @@ export class ReplayScene {
         }
     }
     offset(w: number): number {
-        return (w - (this.worlds - 1) / 2) * 4.5;
+        return (w - (this.worlds - 1) / 2) * 6.6;
     }
     pose(world: World, frame: RecordedWorld[]): void {
         if (frame.length !== this.worlds) throw new Error("Record world count changed");

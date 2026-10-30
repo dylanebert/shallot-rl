@@ -19,22 +19,45 @@ try {
         assert.equal(camera.mode.get(scene.camera), CameraMode.Orthographic);
         const transform = app.world.storage(Transform);
         assert.equal(transform.translation.x.get(scene.camera), 0);
-        assert.equal(transform.translation.y.get(scene.camera), 1.5);
+        if (header.worlds > 1) {
+            assert.ok(
+                scene.offset(1) - scene.offset(0) > 2 * 3.045,
+                "full pole extents need a gap",
+            );
+        }
+        assert.equal(transform.translation.y.get(scene.camera), 1);
         assert.equal(transform.rotation.w.get(scene.camera), 1);
         const halfHeight = camera.size.get(scene.camera);
         for (let w = 0; w < header.worlds; w++) {
-            // Full rail, cart at either travel limit, and upright capsule tip.
-            for (const x of [-2.02, 2.02]) {
-                for (const y of [0.9, 2.045]) {
-                    const projectedX = (scene.offset(w) + x) / (halfHeight * aspect);
-                    const projectedY = (y - transform.translation.y.get(scene.camera)) / halfHeight;
-                    assert.ok(Math.abs(projectedX) < 1, `world ${w}, aspect ${aspect}: rail x`);
-                    assert.ok(Math.abs(projectedY) < 1, `world ${w}, aspect ${aspect}: pole y`);
+            // Travel + cart half-width + full pole including its capsule cap.
+            const extent = 1.8 + 0.2 + 1 + 0.045;
+            if (w > 0) {
+                const previousRight = (scene.offset(w - 1) + extent) / (halfHeight * aspect);
+                const left = (scene.offset(w) - extent) / (halfHeight * aspect);
+                assert.ok(previousRight < left, `world ${w}, aspect ${aspect}: separated extents`);
+            }
+            for (const cart of [-1.8, 1.8]) {
+                // Flat in both directions (toward/away from neighbors), down, and up.
+                for (const [dx, dy] of [
+                    [-1, 0],
+                    [1, 0],
+                    [0, -1],
+                    [0, 1],
+                ]) {
+                    for (const edge of [-0.2, 0.2]) {
+                        const x = scene.offset(w) + cart + edge + dx * 1.045;
+                        const y = 1 + dy * 1.045;
+                        const projectedX = x / (halfHeight * aspect);
+                        const projectedY =
+                            (y - transform.translation.y.get(scene.camera)) / halfHeight;
+                        assert.ok(Math.abs(projectedX) < 1, `world ${w}, aspect ${aspect}: pole x`);
+                        assert.ok(Math.abs(projectedY) < 1, `world ${w}, aspect ${aspect}: pole y`);
+                    }
                 }
             }
         }
     }
-    console.log("Node: orthographic rail and upright pole projections inside both aspect ratios");
+    console.log("Node: orthographic full pole extents inside both aspect ratios without overlap");
     let count = 0;
     for (let offset = HEADER_BYTES; offset + size <= bytes.length; offset += size) {
         const frame = readFrame(header, bytes.subarray(offset, offset + size));
