@@ -87,3 +87,11 @@ The next visual review found that a fallen pole could overlap its neighbor or re
 Per the person's correction, the slider's fixed 48 px output now shows only the current step, not the recording length; the previous inventory's position/length description is superseded. Other UI choices are unchanged. Fresh real-record playback capture at step 113, with fallen poles: `artifacts/cartpole-replay.png`. Browser pause/scrub/resume passed and no page errors were observed.
 
 Checks after this correction: `bun check` (283 files, no type errors); `bun run lint` (19 files, no fixes); `bun run test` (7 pass, 0 fail, 1886304 assertions), including full-pole framing and 605-frame playback equality. Recording code is untouched. No pre-land check was run.
+
+### Scene-anchored readouts
+
+Read `/Users/dylan.ebert/kex/shallot/examples/world-ui/src/delivery.ts` as the positioning precedent. Each readout is now centered under its own rail, below even a hanging pole, instead of in the viewport corner. Browser text stays in DOM outputs but is placed through Shallot's public `worldToViewport`; its box and type size scale with the scene. Episode, episode step, and reward remain; “World N” is removed because position identifies the cart. A shared world-space readout rectangle feeds placement and the framing test. The minimum vertical framing extent now includes its bottom edge.
+
+The Node framing test includes each readout rectangle's corners and separation from neighbors, for 1, 2, and 8 worlds at 16:9 and 9:16. Before increasing the vertical framing extent, it failed with `readout y inside viewport` (`/tmp/rl-red-readout.log`, exit 1). The existing full-pole checks and 605-frame playback equality still pass. Browser capture script `/tmp/rl-ortho-capture.ts` additionally checked actual DOM bounds at 1440×810 and 810×1440: inside the viewport, below the rail row, symmetric about their rail centers, no neighboring overlap, no text width overflow, and no World prefix. Fresh screenshot during real-record playback with fallen poles at step 118: `artifacts/cartpole-replay.png`; no page errors.
+
+Final checks: `bun check` (283 files, no type errors), `bun run lint` (19 files, no fixes), `bun run test` (7 pass, 0 fail, 1886304 assertions). Recording code remains unchanged. No pre-land check was run.

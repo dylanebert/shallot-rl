@@ -27,6 +27,7 @@ input[type=range]:hover::-webkit-slider-thumb { background: #f0e6d6; }
 input[type=range]:active::-webkit-slider-thumb { background: #d49560; }
 output { font: 400 12px/20px Mono, ui-monospace, monospace; }
 :focus { outline: none; }
-#worlds { position: fixed; left: calc(24px + env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); display: grid; gap: 4px; color: #a08c78; max-width: calc(100% - 48px); }
+#worlds { position: fixed; inset: 0; pointer-events: none; color: #a08c78; }
+#worlds output { position: absolute; text-align: center; white-space: pre; line-height: 1.4; }
 @media (max-width: 480px), (pointer: coarse) { .row, button, summary { min-height: 44px; } }
-@media (max-width: 480px) { aside { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-height: 60dvh; } #worlds { left: calc(16px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom)); max-width: calc(100% - 32px); } }
+@media (max-width: 480px) { aside { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-height: 60dvh; } }

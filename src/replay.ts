@@ -22,12 +22,15 @@ import type { RecordedWorld } from "./record";
 export class ReplayScene {
     readonly entities: number[][] = [];
     camera = -1;
+    readoutBounds(w: number): { left: number; right: number; top: number; bottom: number } {
+        return { left: this.offset(w) - 2.9, right: this.offset(w) + 2.9, top: -0.3, bottom: -1 };
+    }
     resize(world: World, width: number, height: number): void {
         // Travel, cart half-width, and a flat pole including its capsule cap.
         const halfWidth = ((this.worlds - 1) * 6.6) / 2 + 3.045;
         world
             .storage(Camera)
-            .size.set(this.camera, Math.max(1.045, halfWidth / (width / height)) * 1.12);
+            .size.set(this.camera, Math.max(2, halfWidth / (width / height)) * 1.12);
     }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {

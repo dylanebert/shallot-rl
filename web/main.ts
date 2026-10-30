@@ -1,4 +1,5 @@
 import { runApp } from "@dylanebert/shallot";
+import { worldToViewport } from "@dylanebert/shallot/rendering";
 import { frameBytes, HEADER_BYTES, parseHeader, type RecordHeader, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 import { Playback } from "./playback";
@@ -89,8 +90,23 @@ function show(): void {
     scrub.value = String(index);
     document.querySelector<HTMLOutputElement>("#step-value")!.value = String(index + 1);
     frame.forEach((world, w) => {
-        readout.children[w].textContent =
-            `World ${w} · episode ${episodes[index][w]}, step ${world.episodeStep} · reward ${world.reward.toFixed(3)}`;
+        const label = readout.children[w] as HTMLOutputElement;
+        label.textContent = `episode ${episodes[index][w]}, step ${world.episodeStep}\nreward ${world.reward.toFixed(3)}`;
+        const bounds = scene.readoutBounds(w);
+        const topLeft = worldToViewport(app.world, scene.camera, [bounds.left, bounds.top, 0]);
+        const bottomRight = worldToViewport(app.world, scene.camera, [
+            bounds.right,
+            bounds.bottom,
+            0,
+        ]);
+        label.hidden = !topLeft || !bottomRight;
+        if (topLeft && bottomRight) {
+            label.style.left = `${topLeft[0]}px`;
+            label.style.top = `${topLeft[1]}px`;
+            label.style.width = `${bottomRight[0] - topLeft[0]}px`;
+            label.style.height = `${bottomRight[1] - topLeft[1]}px`;
+            label.style.fontSize = `${(bottomRight[1] - topLeft[1]) / 2.8}px`;
+        }
     });
     document.body.dataset.frame = String(index);
 }

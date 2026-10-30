@@ -12,14 +12,14 @@ const header = parseHeader(bytes);
 const size = frameBytes(header);
 const scene = new ReplayScene(header.worlds);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
-try {
+function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createApp>>): void {
     for (const aspect of [16 / 9, 9 / 16]) {
         scene.resize(app.world, aspect * 900, 900);
         const camera = app.world.storage(Camera);
         assert.equal(camera.mode.get(scene.camera), CameraMode.Orthographic);
         const transform = app.world.storage(Transform);
         assert.equal(transform.translation.x.get(scene.camera), 0);
-        if (header.worlds > 1) {
+        if (scene.worlds > 1) {
             assert.ok(
                 scene.offset(1) - scene.offset(0) > 2 * 3.045,
                 "full pole extents need a gap",
@@ -28,7 +28,22 @@ try {
         assert.equal(transform.translation.y.get(scene.camera), 1);
         assert.equal(transform.rotation.w.get(scene.camera), 1);
         const halfHeight = camera.size.get(scene.camera);
-        for (let w = 0; w < header.worlds; w++) {
+        for (let w = 0; w < scene.worlds; w++) {
+            const readout = scene.readoutBounds(w);
+            assert.equal((readout.left + readout.right) / 2, scene.offset(w));
+            assert.ok(readout.top < 1 - 1.045, "readout below the hanging pole");
+            for (const x of [readout.left, readout.right]) {
+                for (const y of [readout.top, readout.bottom]) {
+                    assert.ok(Math.abs(x / (halfHeight * aspect)) < 1, "readout x inside viewport");
+                    assert.ok(Math.abs((y - 1) / halfHeight) < 1, "readout y inside viewport");
+                }
+            }
+            if (w > 0) {
+                assert.ok(
+                    scene.readoutBounds(w - 1).right < readout.left,
+                    "readouts do not overlap",
+                );
+            }
             // Travel + cart half-width + full pole including its capsule cap.
             const extent = 1.8 + 0.2 + 1 + 0.045;
             if (w > 0) {
@@ -57,7 +72,24 @@ try {
             }
         }
     }
-    console.log("Node: orthographic full pole extents inside both aspect ratios without overlap");
+}
+try {
+    checkFraming(scene, app);
+    for (const worlds of [1, 8]) {
+        const otherScene = new ReplayScene(worlds);
+        const otherApp = await createApp({
+            defaults: false,
+            plugins: [MeshPlugin, otherScene.plugin],
+        });
+        try {
+            checkFraming(otherScene, otherApp);
+        } finally {
+            otherApp.dispose();
+        }
+    }
+    console.log(
+        "Node: full pole and anchored readout extents inside both aspect ratios without overlap (1, 2, 8 worlds)",
+    );
     let count = 0;
     for (let offset = HEADER_BYTES; offset + size <= bytes.length; offset += size) {
         const frame = readFrame(header, bytes.subarray(offset, offset + size));
