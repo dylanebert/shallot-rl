@@ -27,9 +27,9 @@ Both accept explicit world counts after the options. `--diagnostic` must precede
 
 ## Boundaries
 
-- Port synchronized: sum of 1020 submit-through-completion intervals, encoding excluded.
-- Port asynchronous: first submit through final completion of 1020 steps, subsequent encoding/submission included, no intermediate waits.
-- Playground: trainer Vmap/Episode/AutoReset wrappers, default `full_reset=False`, `impl="warp"`. A jitted 30-step scan returns observation/reward/done transitions; 34 asynchronous calls end with one synchronization. This excludes the policy and learner, not the environment's observation/reward/reset work.
+- Port synchronized: sum of 10200 submit-through-completion intervals, encoding excluded.
+- Port asynchronous: first submit through final completion of 10200 steps, subsequent encoding/submission included, no intermediate waits.
+- Playground: trainer Vmap/Episode/AutoReset wrappers, default `full_reset=False`, `impl="warp"`. A jitted 30-step scan returns observation/reward/done transitions; 340 asynchronous calls (10200 steps) end with one synchronization. This excludes the policy and learner, not the environment's observation/reward/reset work.
 - All exclude initial reset, compilation and at least two seconds of warmup. All use fixed zero actions. The port resets freshly at 600 steps; Playground restores cached initial data/observations at 1000. Port dt=1/60 with four substeps; Playground dt=0.01. The port omits joint damping and has Shallot's rather than MuJoCo's limit response.
-- Timestamp profiling is a separate original-start rollout, not throughput. `resetSpan` includes two empty bracketing passes because the upstream reset has no timestamp hook. Other stages sum pass durations. Query resolve/readback is excluded from stage sums. Normal `encode` has no timestamp instrumentation or readback.
+- Timestamp profiling is a separate 1020-step original-start rollout, not throughput. `resetSpan` includes two empty bracketing passes because the upstream reset has no timestamp hook. Other stages sum pass durations. Query resolve/readback is excluded from stage sums. Normal `encode` has no timestamp instrumentation or readback.
 - Physics-only uses the upstream upright initial state and omits environment kernels and automatic reset; the environment starts from its seeded randomized state. Report the individual physics stages on both, not just their total difference, so trajectory-dependent stage costs are visible.

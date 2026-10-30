@@ -37,7 +37,7 @@ clocks()
 print(json.dumps(dict(host=platform.node(), platform=platform.platform(), python=sys.version,
     revision=command("git", "rev-parse", "HEAD"), devices=str(jax.devices()),
     versions={p: importlib.metadata.version(p) for p in ["playground", "brax", "jax", "jaxlib", "jax-cuda12-plugin", "jax-cuda12-pjrt", "mujoco-mjx", "mujoco", "mujoco-warp", "warp-lang", "numpy"]})), flush=True)
-print("Boundary: CartpoleBalance impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default, cached first data/obs). Fixed zero actions. Jitted lax.scan length 30, emitting observation/reward/done transitions; 34 asynchronous calls (1020 steps), final block_until_ready. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. No policy or learner. dt=0.01; default episode_length=1000, action_repeat=1. Port dt=1/60, four substeps, episode=600, fresh random resets, no damping and different limit response.", flush=True)
+print("Boundary: CartpoleBalance impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default, cached first data/obs). Fixed zero actions. Jitted lax.scan length 30, emitting observation/reward/done transitions; 340 asynchronous calls (10200 steps), final block_until_ready. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. No policy or learner. dt=0.01; default episode_length=1000, action_repeat=1. Port dt=1/60, four substeps, episode=600, fresh random resets, no damping and different limit response.", flush=True)
 params = dm_control_suite_params.brax_ppo_config("CartpoleBalance", impl="warp")
 for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]):
     env = wrapper.wrap_for_brax_training(registry.load("CartpoleBalance", config_overrides={"impl": "warp"}), episode_length=params.episode_length, action_repeat=params.action_repeat)
@@ -53,7 +53,7 @@ for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 655
     def rollout():
         state = initial
         output = None
-        for _ in range(34):
+        for _ in range(340):
             state, output = unroll(state)
         return jax.block_until_ready((state, output))
     rollout()
@@ -63,7 +63,7 @@ for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 655
     start = time.perf_counter()
     result = rollout()
     ms = (time.perf_counter() - start) * 1000
-    ws = count * 1020 * 1000 / ms
+    ws = count * 10200 * 1000 / ms
     print(json.dumps(dict(count=count, boundary="asynchronous", ms=ms, worldStepsPerSecond=ws, simulatedSecondsPerSecond=ws * 0.01)), flush=True)
     load(f"after {count}")
     del initial, result, unroll, reset, env

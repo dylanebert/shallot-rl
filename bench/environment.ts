@@ -4,7 +4,8 @@ import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { CartpoleBalance } from "../src";
 import { hostLoad } from "./load";
 
-const steps = 1020;
+const steps = 10200;
+const profileSteps = 1020;
 const args = process.argv.slice(2);
 const diagnostic = args[0] === "--diagnostic";
 if (diagnostic) args.shift();
@@ -70,6 +71,7 @@ console.log(
             ]),
         ),
         steps,
+        profileSteps,
         counts,
         physicsOnly,
         diagnostic,
@@ -80,7 +82,7 @@ console.log(
     }),
 );
 console.log(
-    "Synchronized: sum of 1020 submit-to-completion intervals, encoding excluded. Asynchronous: first submit to final completion including subsequent encoding/submission. Both exclude initial reset, compilation and >=2s warmup; no timed readback. Fixed zero actions; environment includes reward, observation and fresh randomized autoreset at step 600. Physics-only omits environment kernels and autoreset. Separate timestamp rollout: resetSpan includes two empty bracketing passes; other stages sum pass GPU durations. Port dt=1/60, four substeps, no joint damping; MuJoCo dt=0.01 and limit response differ. Comparison count 2048; all sweep rows retained.",
+    "Synchronized: sum of 10200 submit-to-completion intervals, encoding excluded. Asynchronous: first submit to final completion including subsequent encoding/submission. Both exclude initial reset, compilation and >=2s warmup; no timed readback. Fixed zero actions; environment includes reward, observation and fresh randomized autoreset at step 600. Physics-only omits environment kernels and autoreset. Separate timestamp rollout: resetSpan includes two empty bracketing passes; other stages sum pass GPU durations. Port dt=1/60, four substeps, no joint damping; MuJoCo dt=0.01 and limit response differ. Comparison count 2048; all sweep rows retained.",
 );
 try {
     for (const count of counts) {
@@ -141,7 +143,7 @@ try {
         const totals: Record<string, number> = {};
         batch.reset();
         await device.queue.onSubmittedWorkDone();
-        for (let i = 0; i < steps; i++) {
+        for (let i = 0; i < profileSteps; i++) {
             const names: string[] = [];
             const encoder = device.createCommandEncoder();
             batch.encode(encoder, (stage) => {
@@ -167,7 +169,7 @@ try {
             JSON.stringify({
                 count,
                 stageMicrosecondsPerBatchedStep: Object.fromEntries(
-                    Object.entries(totals).map(([k, ns]) => [k, ns / steps / 1000]),
+                    Object.entries(totals).map(([k, ns]) => [k, ns / profileSteps / 1000]),
                 ),
             }),
         );
