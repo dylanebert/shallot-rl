@@ -3,10 +3,10 @@
 Run qualification on omarchy from a scratch checkout, after the package checks:
 
 ```sh
-bash bench/qualify-all.sh
+bash bench/qualify-until.sh
 ```
 
-Run detached through `bun /Users/dylan.ebert/kex/scripts/herdr/notify.ts <label> -- ssh omarchy '<command>'` from the Mac. The all-pairs wrapper checks the unchanged interval gate once a minute and starts at its first pass. Each pair then gets one attempt; preserve failed logs before another attempt. Individual pairs can also run with `bash bench/qualify.sh playground|port|physics`. It excludes its own process tree from the copied stage-2 interval-CPU gate, rejects a whole run above 100% competing CPU, and requires two load-valid runs agreeing within 5% on every throughput row. It does not qualify the port against Playground automatically: compare simulated seconds per wall second at 2048 worlds, retaining every other row.
+Run detached through `bun /Users/dylan.ebert/kex/scripts/herdr/notify.ts <label> -- ssh omarchy '<command>'` from the Mac. The standing supervisor retries fresh complete attempts for up to 24 hours. Each attempt checks the unchanged interval gate once a minute and starts at its first pass, then tries Playground, port and physics pairs in order. A failure restarts the entire attempt, not just its failed pair. Every attempt's logs, qualification markers and exit status are preserved under `qualification-attempts/<session>/`; `outcomes.tsv` records each outcome. No pairs or rows are substituted across attempts. Existing root-level run output must be preserved before starting the supervisor. `bash bench/qualify-all.sh` still makes just one complete attempt. Individual pairs can also run with `bash bench/qualify.sh playground|port|physics`. It excludes its own process tree from the copied stage-2 interval-CPU gate, rejects a whole run above 100% competing CPU, and requires two load-valid runs agreeing within 5% on every throughput row. It does not qualify the port against Playground automatically: compare simulated seconds per wall second at 2048 worlds, retaining every other row.
 
 `playground.py` runs with `~/kex/reference/mujoco-playground/.venv/bin/python` from that reference checkout. Use uv to install its CUDA dependencies in that venv. The measured setup, after `uv sync --extra cuda`, uses:
 
