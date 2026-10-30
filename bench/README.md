@@ -27,6 +27,42 @@ bun --preload ./bench/preload.ts bench/environment.ts --physics-only
 
 Both accept explicit world counts after the options. `--diagnostic` must precede `--physics-only` and permits ungated Mac diagnostics, not qualification. No optimization should go to the 4090 without alternating Mac before/after pairs and stage timestamps supporting it.
 
+## Learner throughput
+
+From a Linux scratch checkout with the reference venv above:
+
+```sh
+bash bench/qualify-precision.sh
+```
+
+This runs package checks, then load-gated Brax default precision, Brax `highest`,
+and port measurements under one 60-minute cap. Logs, source hashes and attempt
+outcomes stay under `learner-runs/`. `qualify-learner.sh brax|port|profile`
+runs one boundary separately; `profile` is a short kernel diagnostic, not a
+whole-update throughput measurement.
+
+`learner.ts` times alternating whole iterations and update-only calls after
+warmup at 2048 environments. `iteration.ts` supplies benchmark-only device RNG,
+network initialization and rollout coupling; it is not a training CLI.
+`learner_brax.py` times the original Brax epoch and an AST-extracted unchanged
+update suffix. It records installed versions, precision and compiled matmul
+lines; the initialization-only JAX replication compatibility shim is outside
+timing. Both count the 983040-sample batch once despite sixteen SGD epochs.
+Update-only inputs are already resident; whole iterations include rollout.
+Port timings include command encoding/submission and final completion, with no
+intermediate readback. Random draws and permutations are included in updates.
+
+For Mac diagnostics only:
+
+```sh
+bun --preload ./bench/preload.ts bench/learner.ts --diagnostic
+bun --preload ./bench/preload.ts bench/learner.ts --diagnostic --profile
+```
+
+Each run also samples one minibatch's per-kernel GPU timestamps separately from
+wall timing. Dawn timestamp quantization can report zero for short kernels;
+these samples are not summed or substituted for full-update wall time.
+
 ## Boundaries
 
 - Port synchronized: sum of 10200 submit-through-completion intervals, encoding excluded.

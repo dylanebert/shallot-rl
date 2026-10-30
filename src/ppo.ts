@@ -1,6 +1,8 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import * as std from "typegpu/std";
+import { matmul, rawCompute, reduction } from "./ppo-kernels";
+import { packedMatmul, packedRead } from "./ppo-packed";
 
 /** Brax 0.14.2 CartpoleBalance settings. Batch size counts trajectories, not steps. */
 export const PPO_DEFAULTS = {
@@ -30,6 +32,9 @@ const bindings = tgpu.bindGroupLayout({
     counters: { storage: d.arrayOf(d.u32), access: "mutable" },
     batch: { uniform: d.vec4u },
 });
+const packedBindings = tgpu.bindGroupLayout({
+    memory: { storage: d.arrayOf(d.vec4f), access: "mutable" },
+});
 const inferenceBindings = tgpu.bindGroupLayout({
     memory: { storage: d.arrayOf(d.f32), access: "mutable" },
     observations: { storage: d.arrayOf(d.f32), access: "readonly" },
@@ -58,7 +63,14 @@ const jacobian = tgpu.fn(
     return 2 * (Math.LN2 - x - softplus(-2 * x));
 });
 const compute = (fn: (input: { id: d.v3u }) => undefined) =>
-    tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalInvocationId } })(fn);
+    tgpu.computeFn({
+        workgroupSize: [128],
+        in: {
+            id: d.builtin.globalInvocationId,
+            groupId: d.builtin.workgroupId,
+            localId: d.builtin.localInvocationIndex,
+        },
+    })(fn);
 
 /** All offsets are floats. Dense kernels use Flax's [input, output] ordering. */
 export function ppoLayout(shape: PPOShape) {
@@ -66,10 +78,11 @@ export function ppoLayout(shape: PPOShape) {
         a = shape.actions;
     const n = (shape.steps * shape.trajectories) / shape.minibatches;
     const b = shape.trajectories / shape.minibatches;
-    let cursor = 0;
+    let cursor = 0,
+        alignment = 1;
     const reserve = (size: number) => {
-        const offset = cursor;
-        cursor += size;
+        const offset = Math.ceil(cursor / alignment) * alignment;
+        cursor = offset + size;
         return offset;
     };
     const network = (hidden: readonly number[], output: number, samples: number) => {
@@ -82,6 +95,7 @@ export function ppoLayout(shape: PPOShape) {
     const policy = network(shape.policy, 2 * a, n);
     const value = network(shape.value, 1, n + b);
     const parameters = cursor;
+    alignment = 4;
     const gradient = reserve(parameters),
         firstMoment = reserve(parameters),
         secondMoment = reserve(parameters);
@@ -103,6 +117,15 @@ export function ppoLayout(shape: PPOShape) {
     const returns = reserve(n),
         advantage = reserve(n),
         terms = reserve(4);
+    const maxMatrix = Math.max(...[...policy, ...value].map((layer) => layer.input * layer.width));
+    const sampleTerms = reserve(n * 3);
+    const scratch = reserve(
+        Math.max(
+            maxMatrix * Math.ceil(n / 512),
+            n * 3,
+            Math.ceil((shape.trajectories * shape.steps) / 1024) * o,
+        ),
+    );
     // Rollout: sequence-major [observation..., raw_action..., old_log_prob, reward, discount, truncation].
     const row = o + a + 4;
     return {
@@ -118,7 +141,9 @@ export function ppoLayout(shape: PPOShape) {
         returns,
         advantage,
         terms,
-        size: cursor,
+        scratch,
+        sampleTerms,
+        size: Math.ceil(cursor / 4) * 4,
         n,
         b,
         row,
@@ -144,8 +169,10 @@ export class PPO {
     private readonly dispatches: {
         pipeline: ReturnType<ReturnType<typeof tgpu.initFromDevice>["createComputePipeline"]>;
         count: number;
+        name: string;
+        group?: GPUBindGroup;
     }[] = [];
-    private readonly normalizePipeline;
+    private readonly normalizers: typeof this.dispatches = [];
     constructor(
         readonly device: GPUDevice,
         readonly shape: PPOShape,
@@ -204,38 +231,82 @@ export class PPO {
                 batch: uniform,
             });
         });
-        const normalizer = compute(({ id }) => {
-            "use gpu";
-            const j = id.x;
-            if (j >= o) return;
-            const oldCount =
-                d.f32(bindings.$.counters[0]) + d.f32(bindings.$.counters[1]) * 4294967296;
-            const count = oldCount + trajectories * t;
-            const oldMean = bindings.$.memory[d.u32(l.mean) + j];
-            let sum = d.f32(0);
-            for (let i = d.u32(0); i < trajectories * t; i++)
-                sum += bindings.$.rollout[i * d.u32(row) + j] - oldMean;
-            const mean = oldMean + sum / count;
-            let variance = bindings.$.memory[d.u32(l.variance) + j];
-            for (let i = d.u32(0); i < trajectories * t; i++) {
-                const x = bindings.$.rollout[i * d.u32(row) + j];
-                variance += (x - oldMean) * (x - mean);
-            }
-            bindings.$.memory[d.u32(l.mean) + j] = mean;
-            bindings.$.memory[d.u32(l.variance) + j] = variance;
-            bindings.$.memory[d.u32(l.deviation) + j] = std.clamp(
-                std.sqrt(std.max(variance, 0) / count),
-                1e-6,
-                1e6,
-            );
-        });
-        this.normalizePipeline = this.root.createComputePipeline({ compute: normalizer });
-        this.root.unwrap(this.normalizePipeline);
-        const add = (kernel: ReturnType<typeof compute>, count: number) => {
+        const addTo = (
+            list: typeof this.dispatches,
+            kernel: ReturnType<typeof compute> | ReturnType<typeof rawCompute>,
+            count: number,
+            name: string,
+            group?: GPUBindGroup,
+        ) => {
             const pipeline = this.root.createComputePipeline({ compute: kernel });
             this.root.unwrap(pipeline);
-            this.dispatches.push({ pipeline, count });
+            list.push({ pipeline, count, name, group });
         };
+        const add = (
+            kernel: ReturnType<typeof compute> | ReturnType<typeof rawCompute>,
+            count: number,
+            name = `stage-${this.dispatches.length}`,
+        ) => addTo(this.dispatches, kernel, count, name);
+        const packedGroup = this.root.unwrap(
+            this.root.createBindGroup(packedBindings, { memory: this.memory }),
+        );
+        const addPacked = (mm: ReturnType<typeof packedMatmul>, name: string) =>
+            addTo(this.dispatches, mm.kernel, mm.count, name, packedGroup);
+        const raw = (source: string) => rawCompute(source).$uses({ bound: bindings.$ });
+        const reduce = (
+            list: typeof this.dispatches,
+            name: string,
+            channels: number,
+            length: number,
+            load: string,
+            store: string,
+        ) => {
+            const chunks = Math.ceil(length / 1024);
+            addTo(
+                list,
+                reduction(
+                    channels,
+                    chunks,
+                    1024,
+                    `if(index < ${length}u) { ${load} }`,
+                    `bound.memory[${l.scratch}u + chunk*${channels}u+channel] = value;`,
+                    bindings.$,
+                ),
+                chunks * channels * 128,
+                `${name}/partial`,
+            );
+            addTo(
+                list,
+                reduction(
+                    channels,
+                    1,
+                    chunks,
+                    `sum += bound.memory[${l.scratch}u+index*${channels}u+channel];`,
+                    store,
+                    bindings.$,
+                ),
+                channels * 128,
+                `${name}/finish`,
+            );
+        };
+        // Center both passes on the old mean; retain the old mean until M2 is merged.
+        const countCode = `let oldCount=f32(bound.counters[0])+f32(bound.counters[1])*4294967296.0; let count=oldCount+${trajectories * t}.0;`;
+        reduce(
+            this.normalizers,
+            "normalizer/mean",
+            o,
+            trajectories * t,
+            `sum += bound.rollout[index*${row}u+channel]-bound.memory[${l.mean}u+channel];`,
+            `${countCode} bound.memory[${l.deviation}u+channel]=bound.memory[${l.mean}u+channel]+value/count;`,
+        );
+        reduce(
+            this.normalizers,
+            "normalizer/variance",
+            o,
+            trajectories * t,
+            `let x=bound.rollout[index*${row}u+channel]; sum += (x-bound.memory[${l.mean}u+channel])*(x-bound.memory[${l.deviation}u+channel]);`,
+            `${countCode} let variance=bound.memory[${l.variance}u+channel]+value; bound.memory[${l.variance}u+channel]=variance; bound.memory[${l.mean}u+channel]=bound.memory[${l.deviation}u+channel]; bound.memory[${l.deviation}u+channel]=clamp(sqrt(max(variance,0.0)/count),1e-6,1e6);`,
+        );
         add(
             compute(({ id }) => {
                 "use gpu";
@@ -279,28 +350,32 @@ export class PPO {
             network.layers.forEach((layer, i) => {
                 const inputOffset = i === 0 ? network.input : network.layers[i - 1].activation;
                 const last = i === network.layers.length - 1;
-                add(
-                    compute(({ id }) => {
-                        "use gpu";
-                        if (id.x >= layer.samples * layer.width) return;
-                        const sample = std.intdiv(id.x, d.u32(layer.width));
-                        const neuron = id.x % d.u32(layer.width);
-                        let z = bindings.$.memory[d.u32(layer.bias) + neuron];
-                        for (let k = d.u32(0); k < layer.input; k++)
-                            z +=
-                                bindings.$.memory[
-                                    d.u32(inputOffset) + sample * d.u32(layer.input) + k
-                                ] *
-                                bindings.$.memory[
-                                    d.u32(layer.weight) + k * d.u32(layer.width) + neuron
-                                ];
-                        bindings.$.memory[d.u32(layer.pre) + id.x] = z;
-                        bindings.$.memory[d.u32(layer.activation) + id.x] = last
-                            ? z
-                            : z * sigmoid(z);
-                    }),
-                    layer.samples * layer.width,
-                );
+                const mm = matmul({
+                    bound: bindings.$,
+                    m: layer.samples,
+                    n: layer.width,
+                    k: layer.input,
+                    left: (row, k) => `bound.memory[${inputOffset}u+${row}*${layer.input}u+${k}]`,
+                    right: (k, col) => `bound.memory[${layer.weight}u+${k}*${layer.width}u+${col}]`,
+                    store: `let z=value+bound.memory[${layer.bias}u+col]; let index=row*${layer.width}u+col; bound.memory[${layer.pre}u+index]=z; bound.memory[${layer.activation}u+index]=${last ? "z" : "z/(1.0+exp(-z))"};`,
+                });
+                const name = `${network === l.p ? "policy" : "value"}/forward/${i}`;
+                if (layer.samples % 4 === 0 && layer.width % 4 === 0 && layer.input % 4 === 0) {
+                    addPacked(
+                        packedMatmul({
+                            bound: packedBindings.$,
+                            m: layer.samples,
+                            n: layer.width,
+                            k: layer.input,
+                            leftOffset: inputOffset,
+                            leftStride: layer.input,
+                            rightOffset: layer.weight,
+                            rightStride: layer.width,
+                            store: `let index=row*${layer.width}u+col;let z=value+${packedRead(layer.bias, "col")};bound.memory[(${layer.pre}u+index)/4u]=z;bound.memory[(${layer.activation}u+index)/4u]=${last ? "z" : "z/(vec4f(1.0)+exp(-z))"};`,
+                        }),
+                        name,
+                    );
+                } else add(mm.kernel, mm.count, name);
             });
         }
         const policyOut = l.p.layers[l.p.layers.length - 1];
@@ -339,24 +414,33 @@ export class PPO {
             }),
             b,
         );
+        reduce(
+            this.dispatches,
+            "advantage/mean",
+            1,
+            n,
+            `sum += bound.memory[${l.advantage}u+index];`,
+            `bound.memory[${l.terms}u]=value/${n}.0;`,
+        );
+        reduce(
+            this.dispatches,
+            "advantage/variance",
+            1,
+            n,
+            `let x=bound.memory[${l.advantage}u+index]-bound.memory[${l.terms}u]; sum += x*x;`,
+            `bound.memory[${l.terms + 1}u]=sqrt(value/${n}.0)+1e-8;`,
+        );
         add(
             compute(({ id }) => {
                 "use gpu";
-                if (id.x !== 0) return;
-                let mean = d.f32(0);
-                for (let i = d.u32(0); i < n; i++)
-                    mean += bindings.$.memory[d.u32(l.advantage) + i];
-                mean /= n;
-                let variance = d.f32(0);
-                for (let i = d.u32(0); i < n; i++) {
-                    const delta = bindings.$.memory[d.u32(l.advantage) + i] - mean;
-                    variance += delta * delta;
-                }
-                const deviation = std.sqrt(variance / n) + 1e-8;
+                const i = id.x;
+                if (i >= n) return;
+                const mean = bindings.$.memory[l.terms];
+                const deviation = bindings.$.memory[l.terms + 1];
                 let policyLoss = d.f32(0);
                 let valueLoss = d.f32(0);
                 let entropyLoss = d.f32(0);
-                for (let i = d.u32(0); i < n; i++) {
+                {
                     const advantage =
                         (bindings.$.memory[d.u32(l.advantage) + i] - mean) / deviation;
                     bindings.$.memory[d.u32(l.advantage) + i] = advantage;
@@ -422,68 +506,118 @@ export class PPO {
                     }
                     bindings.$.memory[d.u32(valueOut.delta) + i] = (0.5 * error) / n;
                 }
-                bindings.$.memory[l.terms] = policyLoss + valueLoss + entropyLoss;
-                bindings.$.memory[l.terms + 1] = policyLoss;
-                bindings.$.memory[l.terms + 2] = valueLoss;
-                bindings.$.memory[l.terms + 3] = entropyLoss;
+                bindings.$.memory[d.u32(l.sampleTerms) + i * 3] = policyLoss;
+                bindings.$.memory[d.u32(l.sampleTerms) + i * 3 + 1] = valueLoss;
+                bindings.$.memory[d.u32(l.sampleTerms) + i * 3 + 2] = entropyLoss;
             }),
+            n,
+            "loss/elements",
+        );
+        reduce(
+            this.dispatches,
+            "loss/sum",
+            3,
+            n,
+            `sum += bound.memory[${l.sampleTerms}u+index*3u+channel];`,
+            `bound.memory[${l.terms + 1}u+channel]=value;`,
+        );
+        add(
+            raw(
+                `{ if(id.x==0u) { bound.memory[${l.terms}u]=bound.memory[${l.terms + 1}u]+bound.memory[${l.terms + 2}u]+bound.memory[${l.terms + 3}u]; } }`,
+            ),
             1,
+            "loss/total",
         );
         for (const network of [l.p, l.v]) {
             for (let i = network.layers.length - 1; i >= 0; i--) {
                 const layer = network.layers[i];
                 const inputOffset = i === 0 ? network.input : network.layers[i - 1].activation;
                 const samples = n; // Bootstrap has no gradient (GAE stop_gradient).
+                const name = `${network === l.p ? "policy" : "value"}/backward/${i}`;
+                reduce(
+                    this.dispatches,
+                    `${name}/bias`,
+                    layer.width,
+                    samples,
+                    `sum += bound.memory[${layer.delta}u+index*${layer.width}u+channel];`,
+                    `bound.memory[${l.gradient + layer.bias}u+channel]=value;`,
+                );
+                const matrix = layer.input * layer.width;
+                const splits = Math.ceil(samples / 512);
+                const gradient = matmul({
+                    bound: bindings.$,
+                    m: layer.input,
+                    n: layer.width,
+                    k: samples,
+                    split: 512,
+                    transposeLeft: true,
+                    left: (row, k) => `bound.memory[${inputOffset}u+${k}*${layer.input}u+${row}]`,
+                    right: (k, col) => `bound.memory[${layer.delta}u+${k}*${layer.width}u+${col}]`,
+                    store: `bound.memory[${l.scratch}u+part*${matrix}u+row*${layer.width}u+col]=value;`,
+                });
+                if (layer.input % 4 === 0 && layer.width % 4 === 0 && samples % 4 === 0) {
+                    addPacked(
+                        packedMatmul({
+                            bound: packedBindings.$,
+                            m: layer.input,
+                            n: layer.width,
+                            k: samples,
+                            split: 512,
+                            transposeLeft: true,
+                            leftOffset: inputOffset,
+                            leftStride: layer.input,
+                            rightOffset: layer.delta,
+                            rightStride: layer.width,
+                            store: `bound.memory[(${l.scratch}u+part*${matrix}u+row*${layer.width}u+col)/4u]=value;`,
+                        }),
+                        `${name}/weight/matmul`,
+                    );
+                } else add(gradient.kernel, gradient.count, `${name}/weight/matmul`);
+                // Eight lanes cooperate on each weight, reducing split-K partials.
+                const tree = tgpu.workgroupVar(d.arrayOf(d.f32, 128));
                 add(
-                    compute(({ id }) => {
-                        "use gpu";
-                        const k = std.intdiv(id.x, d.u32(layer.width));
-                        const j = id.x % d.u32(layer.width);
-                        if (k > layer.input) return;
-                        let gradient = d.f32(0);
-                        for (let sample = d.u32(0); sample < samples; sample++) {
-                            let x = d.f32(1);
-                            if (k < layer.input)
-                                x =
-                                    bindings.$.memory[
-                                        d.u32(inputOffset) + sample * d.u32(layer.input) + k
-                                    ];
-                            gradient +=
-                                x *
-                                bindings.$.memory[
-                                    d.u32(layer.delta) + sample * d.u32(layer.width) + j
-                                ];
-                        }
-                        let offset = d.u32(layer.weight) + id.x;
-                        if (k === layer.input) offset = d.u32(layer.bias) + j;
-                        bindings.$.memory[d.u32(l.gradient) + offset] = gradient;
-                    }),
-                    (layer.input + 1) * layer.width,
+                    rawCompute(`{
+                    let local=id.x%128u; let lane=local%8u; let output=(id.x/128u)*16u+local/8u;
+                    var sum=0.0;
+                    if(output<${matrix}u) { for(var split=lane; split<${splits}u; split+=8u) { sum+=bound.memory[${l.scratch}u+split*${matrix}u+output]; } }
+                    tree[local]=sum; workgroupBarrier();
+                    for(var stride=4u; stride>0u; stride/=2u) { if(lane<stride) { tree[local]+=tree[local+stride]; } workgroupBarrier(); }
+                    if(lane==0u && output<${matrix}u) { bound.memory[${l.gradient + layer.weight}u+output]=tree[local]; }
+                }`).$uses({ bound: bindings.$, tree }),
+                    Math.ceil(matrix / 16) * 128,
+                    `${name}/weight/finish`,
                 );
                 if (i > 0) {
                     const previous = network.layers[i - 1];
-                    add(
-                        compute(({ id }) => {
-                            "use gpu";
-                            if (id.x >= samples * layer.input) return;
-                            const sample = std.intdiv(id.x, d.u32(layer.input));
-                            const k = id.x % d.u32(layer.input);
-                            let delta = d.f32(0);
-                            for (let j = d.u32(0); j < layer.width; j++)
-                                delta +=
-                                    bindings.$.memory[
-                                        d.u32(layer.weight) + k * d.u32(layer.width) + j
-                                    ] *
-                                    bindings.$.memory[
-                                        d.u32(layer.delta) + sample * d.u32(layer.width) + j
-                                    ];
-                            const z = bindings.$.memory[d.u32(previous.pre) + id.x];
-                            const s = sigmoid(z);
-                            bindings.$.memory[d.u32(previous.delta) + id.x] =
-                                delta * (s + z * s * (1 - s));
-                        }),
-                        samples * layer.input,
-                    );
+                    const delta = matmul({
+                        bound: bindings.$,
+                        m: samples,
+                        n: layer.input,
+                        k: layer.width,
+                        transposeRight: true,
+                        left: (row, k) =>
+                            `bound.memory[${layer.delta}u+${row}*${layer.width}u+${k}]`,
+                        right: (k, col) =>
+                            `bound.memory[${layer.weight}u+${col}*${layer.width}u+${k}]`,
+                        store: `let index=row*${layer.input}u+col; let z=bound.memory[${previous.pre}u+index]; let s=1.0/(1.0+exp(-z)); bound.memory[${previous.delta}u+index]=value*(s+z*s*(1.0-s));`,
+                    });
+                    if (samples % 4 === 0 && layer.input % 4 === 0 && layer.width % 4 === 0) {
+                        addPacked(
+                            packedMatmul({
+                                bound: packedBindings.$,
+                                m: samples,
+                                n: layer.input,
+                                k: layer.width,
+                                transposeRight: true,
+                                leftOffset: layer.delta,
+                                leftStride: layer.width,
+                                rightOffset: layer.weight,
+                                rightStride: layer.width,
+                                store: `let index=row*${layer.input}u+col;let z=bound.memory[(${previous.pre}u+index)/4u];let s=vec4f(1.0)/(vec4f(1.0)+exp(-z));bound.memory[(${previous.delta}u+index)/4u]=value*(s+z*s*(vec4f(1.0)-s));`,
+                            }),
+                            `${name}/delta`,
+                        );
+                    } else add(delta.kernel, delta.count, `${name}/delta`);
                 }
             }
         }
@@ -611,27 +745,56 @@ export class PPO {
                     pipeline
                         .with(inferenceBindings, group)
                         .with(encoder)
-                        .dispatchWorkgroups(Math.ceil(count / 64));
+                        .dispatchWorkgroups(Math.ceil(count / 128));
             },
         };
     }
-    encodeUpdate(encoder: GPUCommandEncoder): void {
-        this.normalizePipeline
-            .with(bindings, this.groups[0])
-            .with(encoder)
-            .dispatchWorkgroups(Math.ceil(this.shape.observations / 64));
-        // Count update occurs only once; all other dispatches repeat per minibatch.
-        const { pipeline, count } = this.dispatches[0];
-        pipeline
-            .with(bindings, this.groups[0])
-            .with(encoder)
-            .dispatchWorkgroups(Math.ceil(count / 64));
-        for (const group of this.groups)
-            for (const { pipeline, count } of this.dispatches.slice(1))
-                pipeline
-                    .with(bindings, group)
-                    .with(encoder)
-                    .dispatchWorkgroups(Math.ceil(count / 64));
+    /** Encode [first, end) minibatches. Start at zero once per rollout to update
+     * normalization; subsequent ranges continue the same update in order.
+     * Optional timestamps observe individual kernels without adding readbacks.
+     */
+    encodeUpdate(
+        encoder: GPUCommandEncoder,
+        first = 0,
+        end = this.groups.length,
+        timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
+    ): void {
+        if (
+            !Number.isInteger(first) ||
+            !Number.isInteger(end) ||
+            first < 0 ||
+            end <= first ||
+            end > this.groups.length
+        )
+            throw new Error("Invalid minibatch range");
+        const dispatch = (
+            pipeline: (typeof this.dispatches)[number]["pipeline"],
+            count: number,
+            stage: string,
+            batch: number,
+            group?: GPUBindGroup,
+        ) => {
+            let bound = (
+                group
+                    ? pipeline.with(packedBindings, group)
+                    : pipeline.with(bindings, this.groups[batch])
+            ).with(encoder);
+            const writes = timestamps?.(stage, batch);
+            if (writes) bound = bound.withTimestampWrites(writes);
+            bound.dispatchWorkgroups(Math.ceil(count / 128));
+        };
+        if (first === 0) {
+            for (const { pipeline, count, name } of this.normalizers)
+                dispatch(pipeline, count, name, 0);
+            // Count update occurs only once; all other dispatches repeat per minibatch.
+            const { pipeline, count, name } = this.dispatches[0];
+            dispatch(pipeline, count, name, 0);
+        }
+        for (let batch = first; batch < end; batch++)
+            for (let stage = 1; stage < this.dispatches.length; stage++) {
+                const { pipeline, count, name, group } = this.dispatches[stage];
+                dispatch(pipeline, count, name, batch, group);
+            }
     }
     dispose(): void {
         for (const buffer of [
