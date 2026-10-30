@@ -17,7 +17,22 @@ function integer(name: string, fallback: number): number {
         throw new Error(`Invalid --${name}`);
     return value;
 }
-if (command === "run" && target === "cartpole") {
+if (command === "train" && target === "cartpole") {
+    const seed = integer("seed", 0);
+    if (seed > 0xffffffff) throw new Error("Seed must fit u32");
+    const threshold = Number(flag("threshold", "NaN"));
+    if (
+        args.includes("--threshold") &&
+        (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
+    )
+        throw new Error("Threshold must be between zero and one");
+    const { train } = await import("./src/train");
+    await train(
+        seed,
+        flag("out", `cartpole-${seed}-${Date.now()}`),
+        Number.isNaN(threshold) ? undefined : threshold,
+    );
+} else if (command === "run" && target === "cartpole") {
     const file = flag("record", "cartpole.slrl");
     const worlds = integer("worlds", 2048);
     const selected = integer("record-worlds", Math.min(4, worlds));
@@ -128,7 +143,7 @@ if (command === "run" && target === "cartpole") {
     console.log(`Replay ${file}: ${server.url}`);
 } else {
     console.log(
-        "bun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli watch <record> [--port 3000]",
+        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli watch <record> [--port 3000]",
     );
     process.exitCode = 1;
 }

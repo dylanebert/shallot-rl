@@ -1,0 +1,87 @@
+"""Run Playground's CLI training path unchanged; observe progress, skip video.
+
+Only compatibility replacement is Brax's removed initialization replication API.
+Stochastic evaluation, precision, optimizer, configuration and checkpoints are
+Playground's defaults. Wall boundary begins at entry to the trainer (compilation
+included) and ends at its final evaluation progress callback.
+"""
+import hashlib
+import importlib.metadata
+import inspect
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import threading
+import types
+import time
+
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+import jax
+import jax.numpy as jp
+import numpy as np
+
+if not hasattr(jax, "device_put_replicated"):
+    def replicate(tree, devices):
+        mesh = jax.sharding.Mesh(np.array(devices), ("replica",))
+        sharding = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec("replica"))
+        return jax.tree.map(lambda x: jax.device_put(jp.stack([x] * len(devices)), sharding), tree)
+    jax.device_put_replicated = replicate
+
+from brax.training.agents.ppo import train as trainer
+# Playground imports mediapy solely for the post-training video path, which
+# this benchmark never enters. Installed mediapy cannot subclass NumPy 2.5's
+# NDArray alias; avoid that unrelated import without replacing training code.
+sys.modules["mediapy"] = types.ModuleType("mediapy")
+from learning import train_jax_ppo as cli
+
+invalid = False
+stop = threading.Event()
+def load():
+    global invalid
+    value = json.loads(subprocess.check_output(["bun", str(Path(__file__).with_name("load.ts"))], text=True))
+    invalid |= value["competingCpu"] > 100
+    print(json.dumps(dict(load=value)), flush=True)
+    return value["competingCpu"]
+
+def monitor():
+    while not stop.wait(60):
+        load()
+
+class Finished(Exception):
+    pass
+
+original = trainer.train
+def train(*args, **kwargs):
+    if load() > 100:
+        raise SystemExit("Load gate refused start")
+    print(json.dumps(dict(host=platform.node(), platform=platform.platform(), devices=str(jax.devices()), python=platform.python_version(),
+        precision=jax.config.jax_default_matmul_precision,
+        driver=subprocess.check_output(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv"],text=True).strip(),
+        trainerSHA256=hashlib.sha256(inspect.getsource(trainer).encode()).hexdigest(),
+        playgroundRevision=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+        versions={p:importlib.metadata.version(p) for p in ["playground","brax","flax","jax","jaxlib","jax-cuda12-plugin","jax-cuda12-pjrt","mujoco-mjx","mujoco","mujoco-warp","warp-lang","numpy"]})),flush=True)
+    callback = kwargs["progress_fn"]
+    start = time.monotonic()
+    threading.Thread(target=monitor, daemon=True).start()
+    def progress(steps, metrics):
+        elapsed = time.monotonic()-start
+        print(json.dumps(dict(evaluation=dict(steps=int(steps), rewardPerStep=float(metrics["eval/episode_reward"])/1000,
+            episodeReward=float(metrics["eval/episode_reward"]), wallSeconds=elapsed, samplesPerSecond=steps/elapsed,
+            trainingSps=float(metrics.get("training/sps",0))))),flush=True)
+        callback(steps,metrics)
+    kwargs["progress_fn"] = progress
+    original(*args, **kwargs)
+    stop.set()
+    load()
+    print("Run INVALID" if invalid else "Run valid", flush=True)
+    if invalid:
+        raise SystemExit(1)
+    raise Finished
+trainer.train = train
+try:
+    cli.run()
+except Finished:
+    pass

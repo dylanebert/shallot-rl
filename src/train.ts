@@ -1,0 +1,177 @@
+import { execFileSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import os from "node:os";
+import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import { Evaluator } from "./evaluate";
+import { ITERATION_SHAPE, Iteration } from "./iteration";
+import { ppoLayout } from "./ppo";
+import { headerBytes, RolloutRecorder } from "./record";
+
+export async function train(seed: number, out: string, threshold?: number) {
+    const start = performance.now();
+    mkdirSync(out, { recursive: true });
+    await setupGlobals();
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
+    const layout = ppoLayout(ITERATION_SHAPE);
+    const size = 4 * Math.max(layout.size, layout.terminal + 32768 * 5, 16 * 983040, 16 * 32768);
+    const device = await adapter.requestDevice({
+        requiredLimits: { maxBufferSize: size, maxStorageBufferBindingSize: size },
+    });
+    device.addEventListener("uncapturederror", (e) => {
+        throw new Error(e.error.message);
+    });
+    console.log(
+        JSON.stringify({
+            host: os.hostname(),
+            cpu: os.cpus()[0]?.model,
+            os: `${os.type()} ${os.release()}`,
+            bun: Bun.version,
+            versions: Object.fromEntries(
+                await Promise.all(
+                    [
+                        "@dylanebert/shallot",
+                        "@dylanebert/shallot-gpu-physics",
+                        "typegpu",
+                        "webgpu",
+                    ].map(async (name) => [
+                        name,
+                        (
+                            await Bun.file(
+                                new URL(`../node_modules/${name}/package.json`, import.meta.url),
+                            ).json()
+                        ).version,
+                    ]),
+                ),
+            ),
+            adapter: {
+                vendor: adapter.info.vendor,
+                device: adapter.info.device,
+                architecture: adapter.info.architecture,
+                description: adapter.info.description,
+            },
+            driver:
+                os.platform() === "linux"
+                    ? execFileSync("nvidia-smi", [
+                          "--query-gpu=name,driver_version",
+                          "--format=csv",
+                      ])
+                          .toString()
+                          .trim()
+                    : os.release(),
+            seed,
+            threshold,
+            configuration: {
+                ...ITERATION_SHAPE,
+                numEnvs: 2048,
+                numEvals: 10,
+                numResetsPerEval: 10,
+                requestedSteps: 60000000,
+                actualSteps: 88473600,
+                evalEnvs: 128,
+                stochasticEvaluation: true,
+            },
+        }),
+    );
+    const iteration = new Iteration(device, seed);
+    const evaluator = new Evaluator(iteration.ppo, (seed ^ 0xa511e9b3) >>> 0);
+    const recorder = new RolloutRecorder(iteration.env, 4, 480, "ppo", seed);
+    const fd = openSync(`${out}/train.slrl`, "wx");
+    writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
+    const metrics = openSync(`${out}/evaluations.jsonl`, "wx");
+    let firstThreshold: unknown = null;
+    let steps = 0;
+    const snapshotBytes = (layout.deviation + 5) * 4;
+    const read = device.createBuffer({
+        size: snapshotBytes + 16,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    async function evaluate(index: number) {
+        const reward = await evaluator.run(index);
+        // Compact checkpoint: parameters, gradients, Adam moments, normalizer and
+        // counters. No activation/rollout scratch leaves the device.
+        const e = device.createCommandEncoder();
+        e.copyBufferToBuffer(iteration.ppo.memory, 0, read, 0, snapshotBytes);
+        e.copyBufferToBuffer(iteration.ppo.counters, 0, read, snapshotBytes, 12);
+        device.queue.submit([e.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        await Bun.write(
+            `${out}/checkpoint-${steps}.bin`,
+            new Uint8Array(read.getMappedRange()).slice(),
+        );
+        read.unmap();
+        const wallSeconds = (performance.now() - start) / 1000;
+        const evaluation = {
+            index,
+            steps,
+            ...reward,
+            wallSeconds,
+            samplesPerSecond: steps / wallSeconds,
+        };
+        if (threshold !== undefined && reward.rewardPerStep >= threshold && firstThreshold === null)
+            firstThreshold = evaluation;
+        console.log(JSON.stringify({ evaluation }));
+        writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
+        await Bun.write(
+            `${out}/checkpoint-${steps}.json`,
+            JSON.stringify(
+                {
+                    format: "shallot-ppo-1",
+                    seed,
+                    shape: ITERATION_SHAPE,
+                    layout,
+                    bytes: snapshotBytes,
+                    countersOffset: snapshotBytes,
+                    evaluation,
+                },
+                null,
+                2,
+            ),
+        );
+    }
+    try {
+        iteration.reset();
+        await evaluate(0);
+        for (let index = 1; index <= 9; index++) {
+            for (let reset = 0; reset < 10; reset++) {
+                for (let first = 0; first < 480; first += 30) {
+                    const e = device.createCommandEncoder();
+                    iteration.encodeRollout(e, first, first + 30, (e) => recorder.encode(e));
+                    device.queue.submit([e.finish()]);
+                }
+                for (let first = 0; first < 512; first++) {
+                    const e = device.createCommandEncoder();
+                    iteration.encodeUpdate(e, first, first + 1);
+                    device.queue.submit([e.finish()]);
+                    void device.queue.onSubmittedWorkDone();
+                    await new Promise<void>((resolve) => setImmediate(resolve));
+                }
+                await device.queue.onSubmittedWorkDone();
+                steps += 983040;
+                writeSync(fd, await recorder.drain());
+                // Brax num_resets_per_eval=10 resets the training worlds after
+                // each training_epoch, without reinitializing policy/optimizer.
+                iteration.env.reset(
+                    (seed + Math.imul((index - 1) * 10 + reset + 1, 0x9e3779b9)) >>> 0,
+                );
+            }
+            await evaluate(index);
+        }
+        writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
+        console.log(
+            JSON.stringify({
+                firstThreshold,
+                endSteps: steps,
+                wallSeconds: (performance.now() - start) / 1000,
+            }),
+        );
+    } finally {
+        closeSync(fd);
+        closeSync(metrics);
+        read.destroy();
+        recorder.dispose();
+        evaluator.dispose();
+        iteration.dispose();
+        device.destroy();
+    }
+}

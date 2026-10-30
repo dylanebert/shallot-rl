@@ -1,0 +1,119 @@
+import { CartpoleBalance } from "./cartpole";
+import type { PPO } from "./ppo";
+
+export function kernel(device: GPUDevice, buffers: GPUBuffer[], code: string, count: number) {
+    const module = device.createShaderModule({
+        code: `${buffers.map((_, i) => `@group(0) @binding(${i}) var<storage,read_write> b${i}:array<u32>;`).join("\n")}
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u) { let i=id.x; ${code} }`,
+    });
+    const pipeline = device.createComputePipeline({
+        layout: "auto",
+        compute: { module, entryPoint: "main" },
+    });
+    const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+    return (e: GPUCommandEncoder) => {
+        const pass = e.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(Math.ceil(count / 64));
+        pass.end();
+    };
+}
+
+/** Brax's stochastic evaluator: 128 independent worlds, one full episode each.
+ * Only the 128 episode returns leave the device, after all 600 steps.
+ */
+export class Evaluator {
+    readonly env: CartpoleBalance;
+    private readonly buffers: GPUBuffer[] = [];
+    private readonly prepare;
+    private readonly act;
+    private readonly sum;
+    private readonly advance;
+    private readonly inference;
+    private readonly read: GPUBuffer;
+    private readonly returns: GPUBuffer;
+    private readonly state: GPUBuffer;
+    private readonly active: GPUBuffer;
+    private readonly resetActive;
+    constructor(
+        private readonly ppo: PPO,
+        readonly seed: number,
+    ) {
+        const device = ppo.device;
+        this.env = new CartpoleBalance(device, 128);
+        const buffer = (size: number) => {
+            const b = device.createBuffer({
+                size,
+                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+            });
+            this.buffers.push(b);
+            return b;
+        };
+        const obs = buffer(128 * 5 * 4),
+            noise = buffer(128 * 4),
+            out = buffer(128 * 5 * 4);
+        this.returns = buffer(128 * 4);
+        this.state = buffer(4);
+        this.active = buffer(128 * 4);
+        this.resetActive = kernel(device, [this.active], "if(i<128u){b0[i]=1u;}", 128);
+        this.inference = ppo.createInference(128, obs, noise, out);
+        this.prepare = kernel(
+            device,
+            [this.env.results, obs, noise, this.state],
+            `
+        if(i>=128u){return;} for(var j=0u;j<5u;j++){b1[i*5u+j]=b0[i*15u+j];}
+        var x=((i+1u)*0x9e3779b9u) ^ b3[0] ^ ${seed >>> 0}u;
+        x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; x=x^(x>>16u);
+        let u=(f32(x>>8u)+0.5)/16777216.0;
+        x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; x=x^(x>>16u);
+        let v=(f32(x>>8u)+0.5)/16777216.0;
+        b2[i]=bitcast<u32>(sqrt(-2.0*log(u))*cos(6.28318530718*v));`,
+            128,
+        );
+        this.act = kernel(device, [out, this.env.actions], "if(i<128u){b1[i]=b0[i*5u];}", 128);
+        this.sum = kernel(
+            device,
+            [this.env.results, this.returns, this.active],
+            "if(i<128u && b2[i]!=0u){b1[i]=bitcast<u32>(bitcast<f32>(b1[i])+bitcast<f32>(b0[i*15u+10u])); if(b0[i*15u+11u]!=0u || b0[i*15u+12u]!=0u){b2[i]=0u;}}",
+            128,
+        );
+        this.advance = kernel(device, [this.state], "b0[0]++;", 1);
+        this.read = device.createBuffer({
+            size: 512,
+            usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+        });
+    }
+    async run(index: number, record?: (encoder: GPUCommandEncoder) => void) {
+        const device = this.ppo.device;
+        this.env.reset((this.seed + index * 0x9e3779b9) >>> 0);
+        device.queue.writeBuffer(this.state, 0, new Uint32Array([index * 600]));
+        const e = device.createCommandEncoder();
+        e.clearBuffer(this.returns);
+        this.resetActive(e);
+        for (let step = 0; step < 600; step++) {
+            this.prepare(e);
+            this.inference.encode(e);
+            this.act(e);
+            this.env.encode(e);
+            record?.(e);
+            this.sum(e);
+            this.advance(e);
+        }
+        e.copyBufferToBuffer(this.returns, 0, this.read, 0, 512);
+        device.queue.submit([e.finish()]);
+        await this.read.mapAsync(GPUMapMode.READ);
+        const values = new Float32Array(this.read.getMappedRange());
+        const reward = values.reduce((a, b) => a + b, 0) / 128;
+        this.read.unmap();
+        return { episodeReward: reward, rewardPerStep: reward / 600 };
+    }
+    dispose() {
+        this.env.dispose();
+        this.read.destroy();
+        for (const b of this.buffers) b.destroy();
+    }
+}

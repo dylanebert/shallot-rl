@@ -1,6 +1,6 @@
 # shallot-rl
 
-Device-resident reinforcement learning environments for [Shallot](https://github.com/dylanebert/shallot). Private and experimental; no learner or training CLI yet.
+Device-resident reinforcement learning environments for [Shallot](https://github.com/dylanebert/shallot). Private and experimental.
 
 ## CartpoleBalance
 
@@ -34,6 +34,21 @@ The task follows MuJoCo Playground's non-vision dense `CartpoleBalance`: observa
 Reset draws cart x uniformly in +/-0.1 m, pole angle uniformly in +/-0.034 rad and both velocities from `0.01 * N(0,1)`. A hashed counter generator and Box-Muller transform run per world on the device. The same seed reproduces on one device and driver, not necessarily across devices/drivers or against JAX's generator. Automatic resets advance only finished worlds' streams.
 
 The environment imports `CartpoleBatch` and `BODY_LAYOUT` through the pinned physics package's public exports. TypeGPU wraps its device and buffers; `physics` exposes that batch for diagnostics. Joint damping is omitted, and the 60 Hz/four-substep timestep differs from Playground's 0.01 s. Physics accuracy against standard physics belongs to that package's tests.
+
+## Train
+
+```sh
+bun run cli train cartpole --seed 0 --out runs/cartpole-0
+bun run cli watch runs/cartpole-0/train.slrl
+```
+
+Training uses Playground's Brax PPO configuration: 2048 worlds, 16×30-step rollouts, 16 epochs of 32 minibatches, policy widths `[32,32,32,32]` and value widths `[256,256,256,256,256]`. Its 60M requested steps round up to 90 iterations (88,473,600 actual steps): ten training-world resets between each of nine evaluations after the initial evaluation. Evaluation uses a **stochastic** policy over 128 worlds for one full 600-step episode, as Playground's training evaluator does, and reports mean episode reward divided by 600. Stage 9's deployed policy is deterministic; this evaluator is not.
+
+Each evaluation prints JSON with environment steps, reward per step, wall seconds (including compilation) and environment samples per second. `--threshold R` additionally reports the first evaluation reaching R; it does not shorten the schedule. The output directory must not contain a previous run. It receives `evaluations.jsonl`, a four-world `train.slrl` record appended between iterations, and a checkpoint at every evaluation, including step zero. No readback occurs inside a PPO iteration.
+
+Checkpoint `checkpoint-STEPS.json` describes the `shallot-ppo-1` layout and matching `.bin`: little-endian float32 parameter/gradient/Adam-moment/normalizer storage through `deviation`, followed at `countersOffset` by three uint32 counters (normalizer count low/high and Adam step). Scratch activations and rollouts are not saved. Checkpoints support policy loading; the CLI does not resume training.
+
+`bench/qualify-training.sh playground` and `BENCH_THRESHOLD=R bash bench/qualify-training.sh port` run seeds 0, 1 and 2 on omarchy, with the existing interval-CPU gate, once-a-minute load monitoring, invalid-run retries and a total 60-minute cap per job. These are benchmarks, not tests. The reference wrapper enters Playground's CLI trainer without changing its training/evaluation configuration or precision, skips post-training video, and records compatibility accommodations in its source. See `bench/training.md` for the measured boundaries and results.
 
 ## Watch and replay
 
