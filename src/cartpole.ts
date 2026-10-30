@@ -236,8 +236,12 @@ export class CartpoleBalance {
         this.reset();
     }
 
-    private dispatch(encoder: GPUCommandEncoder, pipeline: number): void {
-        const pass = encoder.beginComputePass();
+    private dispatch(
+        encoder: GPUCommandEncoder,
+        pipeline: number,
+        timestampWrites?: GPUComputePassTimestampWrites,
+    ): void {
+        const pass = encoder.beginComputePass({ timestampWrites });
         pass.setPipeline(this.pipelines[pipeline]);
         pass.setBindGroup(0, this.group);
         pass.dispatchWorkgroups(Math.ceil(this.numEnvs / 64));
@@ -258,12 +262,36 @@ export class CartpoleBalance {
     }
 
     /** Encode actions -> physics -> results -> finished-world reset, without submission. */
-    encode(encoder: GPUCommandEncoder): void {
-        this.dispatch(encoder, 1);
-        this.physics.encode(encoder);
-        this.dispatch(encoder, 2);
+    encode(
+        encoder: GPUCommandEncoder,
+        timestamps?: (stage: string) => GPUComputePassTimestampWrites,
+    ): void {
+        this.dispatch(encoder, 1, timestamps?.("force"));
+        this.physics.encode(encoder, timestamps);
+        this.dispatch(encoder, 2, timestamps?.("evaluate"));
+        // The upstream reset has no timestamp hook. Empty passes bracket it only
+        // when profiling; this span includes their overhead, not just reset work.
+        const reset = timestamps?.("resetSpan");
+        if (reset)
+            encoder
+                .beginComputePass({
+                    timestampWrites: {
+                        querySet: reset.querySet,
+                        beginningOfPassWriteIndex: reset.beginningOfPassWriteIndex,
+                    },
+                })
+                .end();
         this.physics.encodeReset(encoder);
-        this.dispatch(encoder, 3);
+        if (reset)
+            encoder
+                .beginComputePass({
+                    timestampWrites: {
+                        querySet: reset.querySet,
+                        endOfPassWriteIndex: reset.endOfPassWriteIndex,
+                    },
+                })
+                .end();
+        this.dispatch(encoder, 3, timestamps?.("afterReset"));
     }
 
     /** Caller writes one action per world into actions before calling step. */
