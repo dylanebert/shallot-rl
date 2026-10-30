@@ -1,0 +1,1562 @@
+{
+    "capture": {
+        "seed": 0,
+        "iteration": 88,
+        "batch": 0,
+        "adamStep": 45057,
+        "firstNonFiniteOffset": 0,
+        "shape": {
+            "policy": [
+                32,
+                32,
+                32,
+                32
+            ],
+            "value": [
+                256,
+                256,
+                256,
+                256,
+                256
+            ],
+            "trajectories": 32768,
+            "minibatches": 32,
+            "epochs": 16,
+            "steps": 30,
+            "observations": 5,
+            "actions": 1
+        },
+        "layout": {
+            "parameters": 268387,
+            "gradient": 268388,
+            "firstMoment": 536776,
+            "secondMoment": 805164,
+            "mean": 1073552,
+            "variance": 1073560,
+            "deviation": 1073568,
+            "p": {
+                "input": 1073576,
+                "layers": [
+                    {
+                        "input": 5,
+                        "width": 32,
+                        "weight": 0,
+                        "bias": 160,
+                        "samples": 30720,
+                        "pre": 1227176,
+                        "activation": 2210216,
+                        "delta": 3193256
+                    },
+                    {
+                        "input": 32,
+                        "width": 32,
+                        "weight": 192,
+                        "bias": 1216,
+                        "samples": 30720,
+                        "pre": 4176296,
+                        "activation": 5159336,
+                        "delta": 6142376
+                    },
+                    {
+                        "input": 32,
+                        "width": 32,
+                        "weight": 1248,
+                        "bias": 2272,
+                        "samples": 30720,
+                        "pre": 7125416,
+                        "activation": 8108456,
+                        "delta": 9091496
+                    },
+                    {
+                        "input": 32,
+                        "width": 32,
+                        "weight": 2304,
+                        "bias": 3328,
+                        "samples": 30720,
+                        "pre": 10074536,
+                        "activation": 11057576,
+                        "delta": 12040616
+                    },
+                    {
+                        "input": 32,
+                        "width": 2,
+                        "weight": 3360,
+                        "bias": 3424,
+                        "samples": 30720,
+                        "pre": 13023656,
+                        "activation": 13085096,
+                        "delta": 13146536
+                    }
+                ]
+            },
+            "v": {
+                "input": 13207976,
+                "layers": [
+                    {
+                        "input": 5,
+                        "width": 256,
+                        "weight": 3426,
+                        "bias": 4706,
+                        "samples": 31744,
+                        "pre": 13366696,
+                        "activation": 21493160,
+                        "delta": 29619624
+                    },
+                    {
+                        "input": 256,
+                        "width": 256,
+                        "weight": 4962,
+                        "bias": 70498,
+                        "samples": 31744,
+                        "pre": 37746088,
+                        "activation": 45872552,
+                        "delta": 53999016
+                    },
+                    {
+                        "input": 256,
+                        "width": 256,
+                        "weight": 70754,
+                        "bias": 136290,
+                        "samples": 31744,
+                        "pre": 62125480,
+                        "activation": 70251944,
+                        "delta": 78378408
+                    },
+                    {
+                        "input": 256,
+                        "width": 256,
+                        "weight": 136546,
+                        "bias": 202082,
+                        "samples": 31744,
+                        "pre": 86504872,
+                        "activation": 94631336,
+                        "delta": 102757800
+                    },
+                    {
+                        "input": 256,
+                        "width": 256,
+                        "weight": 202338,
+                        "bias": 267874,
+                        "samples": 31744,
+                        "pre": 110884264,
+                        "activation": 119010728,
+                        "delta": 127137192
+                    },
+                    {
+                        "input": 256,
+                        "width": 1,
+                        "weight": 268130,
+                        "bias": 268386,
+                        "samples": 31744,
+                        "pre": 135263656,
+                        "activation": 135295400,
+                        "delta": 135327144
+                    }
+                ]
+            },
+            "returns": 135358888,
+            "advantage": 135389608,
+            "terms": 135420328,
+            "scratch": 135512492,
+            "sampleTerms": 135420332,
+            "size": 139444652,
+            "n": 30720,
+            "b": 1024,
+            "row": 10,
+            "terminal": 9830400
+        },
+        "sourceCheckpoint": "/tmp/rl-stage8-mac-measured/seed-0/checkpoint-78643200.json"
+    },
+    "capturedSHA256": {
+        "before.bin": "a7c182e148f166f4bd43af7343443b11066a152b6fd15a3c0496ff0854cc8183",
+        "counters.bin": "f88dc200f9e38720599b822e88ea966e606a426771b49b411fd59e6cd50edd39",
+        "rollout.bin": "1134c4bbf502843bf95deda425adbe12e3d53668a62453c7c9af7a2733e39bb9",
+        "noise.bin": "dfe6ac3a25553b8d3c8e32699d00d392813528fc59f5287ae302eef9c3778239",
+        "permutation.bin": "34fdf6e3e477d17f10f814d33283e96e427a25517540264fdba923021dc2d226",
+        "after.bin": "74187eae2e133858dfe7d106180fbb12d5fd4852fa371ad47e6a7875af13ebf0"
+    },
+    "oracle": {
+        "seconds": 79.876128459,
+        "tensors": {
+            "parameters": {
+                "count": 268387,
+                "nonFinite": 0,
+                "maxAbs": 1.9446712812066647
+            },
+            "firstMoment": {
+                "count": 268387,
+                "nonFinite": 0,
+                "maxAbs": 1502.527848718767
+            },
+            "secondMoment": {
+                "count": 268387,
+                "nonFinite": 0,
+                "maxAbs": 225759.0029643989
+            },
+            "gradients": {
+                "count": 268387,
+                "nonFinite": 0,
+                "maxAbs": 15025.278770235207
+            },
+            "terms": {
+                "count": 4,
+                "nonFinite": 0,
+                "maxAbs": 8496.940256731517
+            },
+            "targets": {
+                "count": 30720,
+                "nonFinite": 0,
+                "maxAbs": 2000.0552455825555
+            },
+            "advantages": {
+                "count": 30720,
+                "nonFinite": 0,
+                "maxAbs": 7.171776313523753
+            },
+            "logits": {
+                "count": 61440,
+                "nonFinite": 0,
+                "maxAbs": 256.9542010292829
+            },
+            "baselines": {
+                "count": 30720,
+                "nonFinite": 0,
+                "maxAbs": 2514.0827828893466
+            }
+        }
+    },
+    "localization": [
+        {
+            "stage": "normalizer/mean/partial",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "normalizer/mean/finish",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "normalizer/variance/partial",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "normalizer/variance/finish",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "stage-0",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "stage-1",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "policy/forward/0",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "policy/forward/1",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "policy/forward/2",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "policy/forward/3",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "policy/forward/4",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/0",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/1",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/2",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/3",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/4",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "value/forward/5",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "stage-13",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "advantage/mean/partial",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "advantage/mean/finish",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "advantage/variance/partial",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "advantage/variance/finish",
+            "firstNewNonFiniteOffset": null
+        },
+        {
+            "stage": "loss/elements",
+            "firstNewNonFiniteOffset": 13146660
+        },
+        {
+            "stage": "loss/sum/partial",
+            "firstNewNonFiniteOffset": 13146660
+        },
+        {
+            "stage": "loss/sum/finish",
+            "firstNewNonFiniteOffset": 13146660
+        },
+        {
+            "stage": "loss/total",
+            "firstNewNonFiniteOffset": 13146660
+        },
+        {
+            "stage": "policy/backward/4/bias/partial",
+            "firstNewNonFiniteOffset": 13146660
+        },
+        {
+            "stage": "policy/backward/4/bias/finish",
+            "firstNewNonFiniteOffset": 271812
+        },
+        {
+            "stage": "policy/backward/4/weight/matmul",
+            "firstNewNonFiniteOffset": 271812
+        },
+        {
+            "stage": "policy/backward/4/weight/finish",
+            "firstNewNonFiniteOffset": 271748
+        },
+        {
+            "stage": "policy/backward/4/delta",
+            "firstNewNonFiniteOffset": 271748
+        },
+        {
+            "stage": "policy/backward/3/bias/partial",
+            "firstNewNonFiniteOffset": 271748
+        },
+        {
+            "stage": "policy/backward/3/bias/finish",
+            "firstNewNonFiniteOffset": 271716
+        },
+        {
+            "stage": "policy/backward/3/weight/matmul",
+            "firstNewNonFiniteOffset": 271716
+        },
+        {
+            "stage": "policy/backward/3/weight/finish",
+            "firstNewNonFiniteOffset": 270692
+        },
+        {
+            "stage": "policy/backward/3/delta",
+            "firstNewNonFiniteOffset": 270692
+        },
+        {
+            "stage": "policy/backward/2/bias/partial",
+            "firstNewNonFiniteOffset": 270692
+        },
+        {
+            "stage": "policy/backward/2/bias/finish",
+            "firstNewNonFiniteOffset": 270660
+        },
+        {
+            "stage": "policy/backward/2/weight/matmul",
+            "firstNewNonFiniteOffset": 270660
+        },
+        {
+            "stage": "policy/backward/2/weight/finish",
+            "firstNewNonFiniteOffset": 269636
+        },
+        {
+            "stage": "policy/backward/2/delta",
+            "firstNewNonFiniteOffset": 269636
+        },
+        {
+            "stage": "policy/backward/1/bias/partial",
+            "firstNewNonFiniteOffset": 269636
+        },
+        {
+            "stage": "policy/backward/1/bias/finish",
+            "firstNewNonFiniteOffset": 269604
+        },
+        {
+            "stage": "policy/backward/1/weight/matmul",
+            "firstNewNonFiniteOffset": 269604
+        },
+        {
+            "stage": "policy/backward/1/weight/finish",
+            "firstNewNonFiniteOffset": 268580
+        },
+        {
+            "stage": "policy/backward/1/delta",
+            "firstNewNonFiniteOffset": 268580
+        },
+        {
+            "stage": "policy/backward/0/bias/partial",
+            "firstNewNonFiniteOffset": 268580
+        },
+        {
+            "stage": "policy/backward/0/bias/finish",
+            "firstNewNonFiniteOffset": 268548
+        },
+        {
+            "stage": "policy/backward/0/weight/matmul",
+            "firstNewNonFiniteOffset": 268548
+        },
+        {
+            "stage": "policy/backward/0/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/5/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/5/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/5/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/5/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/5/delta",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/4/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/4/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/4/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/4/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/4/delta",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/3/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/3/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/3/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/3/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/3/delta",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/2/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/2/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/2/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/2/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/2/delta",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/1/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/1/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/1/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/1/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/1/delta",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/0/bias/partial",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/0/bias/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/0/weight/matmul",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "value/backward/0/weight/finish",
+            "firstNewNonFiniteOffset": 268388
+        },
+        {
+            "stage": "stage-75",
+            "firstNewNonFiniteOffset": 0
+        },
+        {
+            "stage": "stage-76",
+            "firstNewNonFiniteOffset": 0
+        }
+    ],
+    "localizationAfterByteIdentical": true,
+    "fixedVerification": [
+        {
+            "name": "parameters",
+            "count": 268387,
+            "nonFinite": 0,
+            "maxAbs": 1.9446712812066647,
+            "maxError": 4.28760285294677e-06,
+            "relativeError": 2.204795686747799e-06
+        },
+        {
+            "name": "firstMoment",
+            "count": 268387,
+            "nonFinite": 0,
+            "maxAbs": 1502.527848718767,
+            "maxError": 0.0012589794823734124,
+            "relativeError": 8.379075858374054e-07
+        },
+        {
+            "name": "secondMoment",
+            "count": 268387,
+            "nonFinite": 0,
+            "maxAbs": 225759.0029643989,
+            "maxError": 0.12766779505182058,
+            "relativeError": 5.655047788811911e-07
+        },
+        {
+            "name": "gradients",
+            "count": 268387,
+            "nonFinite": 0,
+            "maxAbs": 15025.278770235207,
+            "maxError": 0.012588394114580126,
+            "relativeError": 8.378143465475993e-07
+        },
+        {
+            "name": "terms",
+            "count": 4,
+            "nonFinite": 0,
+            "maxAbs": 8496.940256731517,
+            "maxError": 0.0028503072935563978,
+            "relativeError": 3.354510220662436e-07
+        },
+        {
+            "name": "targets",
+            "count": 30720,
+            "nonFinite": 0,
+            "maxAbs": 2000.0552455825555,
+            "maxError": 0.0009564878732817306,
+            "relativeError": 4.782307265733225e-07
+        },
+        {
+            "name": "advantages",
+            "count": 30720,
+            "nonFinite": 0,
+            "maxAbs": 7.171776313523753,
+            "maxError": 7.992124969879999e-06,
+            "relativeError": 1.1143857003472518e-06
+        },
+        {
+            "name": "logits",
+            "count": 61440,
+            "nonFinite": 0,
+            "maxAbs": 256.9542010292829,
+            "maxError": 0.0001042418637382525,
+            "relativeError": 4.056826598696977e-07
+        },
+        {
+            "name": "baselines",
+            "count": 30720,
+            "nonFinite": 0,
+            "maxAbs": 2514.0827828893466,
+            "maxError": 0.0013997331445807504,
+            "relativeError": 5.567569827482318e-07
+        }
+    ],
+    "originalCheckpointAudits": [
+        {
+            "root": "/home/dylan/kex/scratch/rl-cartpole-training/training-runs/port-20261030T225013Z-160799/seed-0-attempt-1/run",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/home/dylan/kex/scratch/rl-cartpole-training/training-runs/port-20261030T225013Z-160799/seed-1-attempt-1/run",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/home/dylan/kex/scratch/rl-cartpole-training/training-runs/port-20261030T225013Z-160799/seed-2-attempt-1/run",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/home/dylan/kex/scratch/rl-cartpole-training/training-runs/port-20261030T225013Z-160799/seed-2-attempt-2/run",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/tmp/rl-stage8-mac-measured/seed-0",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 3426,
+                        "firstMoment": 3426,
+                        "secondMoment": 3426,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": 9,
+                "firstMoment": 9,
+                "secondMoment": 9,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/tmp/rl-stage8-mac-measured/seed-1",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        },
+        {
+            "root": "/tmp/rl-stage8-mac-measured/seed-2",
+            "checkpoints": [
+                {
+                    "index": 0,
+                    "steps": 0,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 1,
+                    "steps": 9830400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 2,
+                    "steps": 19660800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 3,
+                    "steps": 29491200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 4,
+                    "steps": 39321600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 5,
+                    "steps": 49152000,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 6,
+                    "steps": 58982400,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 7,
+                    "steps": 68812800,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 8,
+                    "steps": 78643200,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                },
+                {
+                    "index": 9,
+                    "steps": 88473600,
+                    "nonFinite": {
+                        "parameters": 0,
+                        "firstMoment": 0,
+                        "secondMoment": 0,
+                        "mean": 0,
+                        "variance": 0,
+                        "deviation": 0
+                    }
+                }
+            ],
+            "firstNonFinite": {
+                "parameters": null,
+                "firstMoment": null,
+                "secondMoment": null,
+                "mean": null,
+                "variance": null,
+                "deviation": null
+            }
+        }
+    ]
+}

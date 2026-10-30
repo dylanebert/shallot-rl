@@ -61,7 +61,11 @@ Mac runs are sequential, without concurrent project GPU tests or benchmarks.
 
 ## Correctness evidence
 
-`bun check`, `bun run lint`, `bun run test`: 13 tests, 1,963,123 assertions.
+Initial implementation: `bun check`, `bun run lint`, `bun run test`: 13 tests,
+1,963,123 assertions. After the Metal tanh fix and non-finite guards: 40 tests,
+1,963,160 assertions (`/tmp/rl-stage8-fixed-checks.log`). See
+[nonfinite.md](nonfinite.md) for the captured failure, one-pass localization,
+float64 parity proof and checkpoint audits.
 The new evaluator test records all 128 worlds for 600 steps, independently sums
 the recorded rewards, checks all episode counters and endings, requires sampled
 actions, checks repeated/changing evaluation seeds and injects first-step done

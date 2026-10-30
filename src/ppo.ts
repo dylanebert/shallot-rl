@@ -55,6 +55,16 @@ const sigmoid = tgpu.fn(
     "use gpu";
     return 1 / (1 + std.exp(-x));
 });
+// Dawn/Metal here returns NaN from tanh for large positive finite inputs.
+// Float32 tanh has already rounded to +/-1 at |x|=10; bounding only the
+// transcendental's argument preserves that saturation without bounding scale.
+const saturatedTanh = tgpu.fn(
+    [d.f32],
+    d.f32,
+)((x) => {
+    "use gpu";
+    return std.tanh(std.clamp(x, -10, 10));
+});
 const jacobian = tgpu.fn(
     [d.f32],
     d.f32,
@@ -494,7 +504,7 @@ export class PPO {
                         const diff = bindings.$.rollout[offset + d.u32(o) + j] - mu;
                         const noise =
                             bindings.$.noise[bindings.$.batch.x * d.u32(n * a) + i * d.u32(a) + j];
-                        const tanh = std.tanh(mu + scale * noise);
+                        const tanh = saturatedTanh(mu + scale * noise);
                         bindings.$.memory[d.u32(policyOut.delta) + i * d.u32(2 * a) + j] =
                             (coefficient * diff) / (scale * scale) + (0.02 * tanh) / n;
                         bindings.$.memory[
@@ -730,7 +740,7 @@ export class PPO {
                     const z = raw / scale - mu / scale;
                     probability +=
                         -0.5 * z * z - 0.9189385332046727 - std.log(scale) - jacobian(raw);
-                    inferenceBindings.$.results[row + j] = std.tanh(raw);
+                    inferenceBindings.$.results[row + j] = saturatedTanh(raw);
                     inferenceBindings.$.results[row + d.u32(a) + j] = raw;
                     inferenceBindings.$.results[row + d.u32(2 * a + 1) + j] = mu;
                     inferenceBindings.$.results[row + d.u32(3 * a + 1) + j] = logit;
@@ -758,6 +768,7 @@ export class PPO {
         first = 0,
         end = this.groups.length,
         timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
+        observe?: (stage: string, batch: number) => void,
     ): void {
         if (
             !Number.isInteger(first) ||
@@ -782,6 +793,7 @@ export class PPO {
             const writes = timestamps?.(stage, batch);
             if (writes) bound = bound.withTimestampWrites(writes);
             bound.dispatchWorkgroups(Math.ceil(count / 128));
+            observe?.(stage, batch);
         };
         if (first === 0) {
             for (const { pipeline, count, name } of this.normalizers)

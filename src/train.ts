@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import { assertFiniteTrainingState } from "./checkpoint";
 import { Evaluator } from "./evaluate";
 import { ITERATION_SHAPE, Iteration } from "./iteration";
 import { ppoLayout } from "./ppo";
@@ -99,7 +100,11 @@ export async function train(seed: number, out: string, threshold?: number) {
             `${out}/checkpoint-${steps}.bin`,
             new Uint8Array(read.getMappedRange()).slice(),
         );
-        read.unmap();
+        try {
+            assertFiniteTrainingState(new Float32Array(read.getMappedRange()), layout, 5, reward);
+        } finally {
+            read.unmap();
+        }
         const wallSeconds = (performance.now() - start) / 1000;
         const evaluation = {
             index,

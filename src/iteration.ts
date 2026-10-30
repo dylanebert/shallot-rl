@@ -17,6 +17,7 @@ export class Iteration {
     private readonly steps: ((e: GPUCommandEncoder) => void)[] = [];
     private readonly draws;
     private readonly initialize;
+    private readonly state: GPUBuffer;
     constructor(
         readonly device: GPUDevice,
         readonly seed = 42,
@@ -35,7 +36,7 @@ export class Iteration {
         const observations = buffer(2048 * 5 * 4);
         const actionNoise = buffer(2048 * 4);
         const results = buffer(2048 * 5 * 4);
-        const state = buffer(16);
+        const state = (this.state = buffer(16));
         device.queue.writeBuffer(state, 0, new Uint32Array([seed, 0, 0, 0]));
         const kernel = (buffers: GPUBuffer[], code: string, count: number) => {
             const module = device.createShaderModule({
@@ -110,8 +111,11 @@ export class Iteration {
             });
         }
     }
-    reset() {
-        this.env.reset(this.seed);
+    // A nonzero iteration reconstructs RNG/reset streams for diagnostic
+    // checkpoint continuation; the caller restores learner buffers separately.
+    reset(iteration = 0) {
+        this.env.reset((this.seed + Math.imul(iteration, 0x9e3779b9)) >>> 0);
+        this.device.queue.writeBuffer(this.state, 0, new Uint32Array([this.seed, iteration, 0, 0]));
         const e = this.device.createCommandEncoder();
         this.initialize(e);
         this.device.queue.submit([e.finish()]);
