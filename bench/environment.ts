@@ -52,6 +52,17 @@ console.log(
         os: `${os.type()} ${os.release()}`,
         bun: Bun.version,
         shallot: shallot.version,
+        physics: (
+            await Bun.file(
+                new URL(
+                    "../node_modules/@dylanebert/shallot-gpu-physics/package.json",
+                    import.meta.url,
+                ),
+            ).json()
+        ).version,
+        webgpu: (
+            await Bun.file(new URL("../node_modules/webgpu/package.json", import.meta.url)).json()
+        ).version,
         adapter: Object.fromEntries(
             ["vendor", "architecture", "device", "description", "isFallbackAdapter"].map((k) => [
                 k,

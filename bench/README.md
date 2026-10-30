@@ -8,7 +8,13 @@ bash bench/qualify-all.sh
 
 Run detached through `bun /Users/dylan.ebert/kex/scripts/herdr/notify.ts <label> -- ssh omarchy '<command>'` from the Mac. The all-pairs wrapper checks the unchanged interval gate once a minute and starts at its first pass. Each pair then gets one attempt; preserve failed logs before another attempt. Individual pairs can also run with `bash bench/qualify.sh playground|port|physics`. It excludes its own process tree from the copied stage-2 interval-CPU gate, rejects a whole run above 100% competing CPU, and requires two load-valid runs agreeing within 5% on every throughput row. It does not qualify the port against Playground automatically: compare simulated seconds per wall second at 2048 worlds, retaining every other row.
 
-`playground.py` runs with `~/kex/reference/mujoco-playground/.venv/bin/python` from that reference checkout. Use uv to install its CUDA dependencies in that venv. The reference's lockfile may not provide mutually compatible MJX, Warp and JAX CUDA plugin versions; record the actual installed versions with the results. Do not substitute system Python or CPU JAX.
+`playground.py` runs with `~/kex/reference/mujoco-playground/.venv/bin/python` from that reference checkout. Use uv to install its CUDA dependencies in that venv. The measured setup, after `uv sync --extra cuda`, uses:
+
+```sh
+uv pip install 'mujoco==3.17.0' 'mujoco-mjx==3.17.0' 'mujoco-warp==3.17.0' 'warp-lang==1.18.0' 'jax[cuda12]==0.12.0.1'
+```
+
+The standalone `mujoco-warp` package is also required by Playground's model setup. The reference's lockfile may not provide mutually compatible MJX, Warp and JAX CUDA plugin versions; record the actual installed versions with the results. Do not substitute system Python or CPU JAX.
 
 Port standalone commands require the TypeGPU preload:
 

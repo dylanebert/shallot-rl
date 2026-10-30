@@ -36,13 +36,13 @@ if load("start") > 100:
 clocks()
 print(json.dumps(dict(host=platform.node(), platform=platform.platform(), python=sys.version,
     revision=command("git", "rev-parse", "HEAD"), devices=str(jax.devices()),
-    versions={p: importlib.metadata.version(p) for p in ["playground", "brax", "jax", "jaxlib", "mujoco-mjx", "mujoco", "warp-lang", "numpy"]})), flush=True)
+    versions={p: importlib.metadata.version(p) for p in ["playground", "brax", "jax", "jaxlib", "jax-cuda12-plugin", "jax-cuda12-pjrt", "mujoco-mjx", "mujoco", "mujoco-warp", "warp-lang", "numpy"]})), flush=True)
 print("Boundary: CartpoleBalance impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default, cached first data/obs). Fixed zero actions. Jitted lax.scan length 30, emitting observation/reward/done transitions; 34 asynchronous calls (1020 steps), final block_until_ready. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. No policy or learner. dt=0.01; default episode_length=1000, action_repeat=1. Port dt=1/60, four substeps, episode=600, fresh random resets, no damping and different limit response.", flush=True)
 params = dm_control_suite_params.brax_ppo_config("CartpoleBalance", impl="warp")
 for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]):
     env = wrapper.wrap_for_brax_training(registry.load("CartpoleBalance", config_overrides={"impl": "warp"}), episode_length=params.episode_length, action_repeat=params.action_repeat)
     reset = jax.jit(env.reset)
-    initial = jax.block_until_ready(reset(jax.random.split(jax.random.key(0), count)))
+    initial = jax.block_until_ready(reset(jax.random.split(jax.random.PRNGKey(0), count)))
     actions = jp.zeros((count, env.action_size))
     @jax.jit
     def unroll(state):
