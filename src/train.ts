@@ -96,12 +96,10 @@ export async function train(seed: number, out: string, threshold?: number) {
         e.copyBufferToBuffer(iteration.ppo.counters, 0, read, snapshotBytes, 12);
         device.queue.submit([e.finish()]);
         await read.mapAsync(GPUMapMode.READ);
-        await Bun.write(
-            `${out}/checkpoint-${steps}.bin`,
-            new Uint8Array(read.getMappedRange()).slice(),
-        );
+        const checkpoint = read.getMappedRange();
         try {
-            assertFiniteTrainingState(new Float32Array(read.getMappedRange()), layout, 5, reward);
+            await Bun.write(`${out}/checkpoint-${steps}.bin`, new Uint8Array(checkpoint).slice());
+            assertFiniteTrainingState(new Float32Array(checkpoint), layout, 5, reward);
         } finally {
             read.unmap();
         }
