@@ -2,7 +2,7 @@
 # One attempt; a load-invalid run or >5% disagreement stops qualification.
 set -eu
 root=$(pwd)
-export BENCH_ROOT_PID=$$
+export BENCH_ROOT_PID=${BENCH_ROOT_PID:-$$}
 mode=${1:?usage: bash bench/qualify.sh playground|port|physics}
 case "$mode" in playground|port|physics) ;; *) exit 2 ;; esac
 finish() { printf '%s mode=%s exit=%s\n' "$(date -u +%FT%TZ)" "$mode" "$?" > "$root/$mode.done"; }
