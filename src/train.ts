@@ -6,6 +6,7 @@ import { assertFiniteTrainingState } from "./checkpoint";
 import { Evaluator } from "./evaluate";
 import { ITERATION_SHAPE, Iteration } from "./iteration";
 import { ppoLayout } from "./ppo";
+import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { headerBytes, RolloutRecorder } from "./record";
 
 export async function train(seed: number, out: string, threshold?: number) {
@@ -80,6 +81,12 @@ export async function train(seed: number, out: string, threshold?: number) {
     const fd = openSync(`${out}/train.slrl`, "wx");
     writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
     const metrics = openSync(`${out}/evaluations.jsonl`, "wx");
+    const trainingMetrics = openSync(`${out}/metrics.jsonl`, "wx");
+    const lossRead = device.createBuffer({
+        size: LOSS_METRICS.length * 4,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    let trainingWalltime = 0;
     let firstThreshold: unknown = null;
     let steps = 0;
     const snapshotBytes = (layout.deviation + 5) * 4;
@@ -131,12 +138,14 @@ export async function train(seed: number, out: string, threshold?: number) {
                 2,
             ),
         );
+        return reward;
     }
     try {
         iteration.reset();
         await evaluate(0);
         for (let index = 1; index <= 9; index++) {
             for (let reset = 0; reset < 10; reset++) {
+                const iterationStart = performance.now();
                 for (let first = 0; first < 480; first += 30) {
                     const e = device.createCommandEncoder();
                     iteration.encodeRollout(e, first, first + 30, (e) => recorder.encode(e));
@@ -150,7 +159,43 @@ export async function train(seed: number, out: string, threshold?: number) {
                     await new Promise<void>((resolve) => setImmediate(resolve));
                 }
                 await device.queue.onSubmittedWorkDone();
+                const seconds = (performance.now() - iterationStart) / 1000;
+                trainingWalltime += seconds;
                 steps += 983040;
+                let losses: Record<string, number>;
+                let evaluation: Record<string, number> = {};
+                if (reset === 9) {
+                    const reward = await evaluate(index);
+                    losses = reward.losses;
+                    evaluation = {
+                        "eval/episode_reward": reward.episodeReward,
+                        "eval/episode_reward_per_step": reward.rewardPerStep,
+                    };
+                } else {
+                    const e = device.createCommandEncoder();
+                    e.copyBufferToBuffer(
+                        iteration.ppo.memory,
+                        layout.metrics * 4,
+                        lossRead,
+                        0,
+                        LOSS_METRICS.length * 4,
+                    );
+                    device.queue.submit([e.finish()]);
+                    await lossRead.mapAsync(GPUMapMode.READ);
+                    losses = trainingLosses(new Float32Array(lossRead.getMappedRange()));
+                    lossRead.unmap();
+                }
+                const record = {
+                    iteration: (index - 1) * 10 + reset + 1,
+                    steps,
+                    ...losses,
+                    "training/sps": 983040 / seconds,
+                    "training/walltime": trainingWalltime,
+                    ...evaluation,
+                };
+                const line = JSON.stringify(record);
+                console.log(line);
+                writeSync(trainingMetrics, `${line}\n`);
                 writeSync(fd, await recorder.drain());
                 // Brax num_resets_per_eval=10 resets the training worlds after
                 // each training_epoch, without reinitializing policy/optimizer.
@@ -158,7 +203,6 @@ export async function train(seed: number, out: string, threshold?: number) {
                     (seed + Math.imul((index - 1) * 10 + reset + 1, 0x9e3779b9)) >>> 0,
                 );
             }
-            await evaluate(index);
         }
         writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
         console.log(
@@ -171,6 +215,8 @@ export async function train(seed: number, out: string, threshold?: number) {
     } finally {
         closeSync(fd);
         closeSync(metrics);
+        closeSync(trainingMetrics);
+        lossRead.destroy();
         read.destroy();
         recorder.dispose();
         evaluator.dispose();

@@ -1,5 +1,6 @@
 import { CartpoleBalance } from "./cartpole";
 import type { PPO } from "./ppo";
+import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 
 export function kernel(device: GPUDevice, buffers: GPUBuffer[], code: string, count: number) {
     const module = device.createShaderModule({
@@ -24,7 +25,8 @@ export function kernel(device: GPUDevice, buffers: GPUBuffer[], code: string, co
 }
 
 /** Brax's stochastic evaluator: 128 independent worlds, one full episode each.
- * Only the 128 episode returns leave the device, after all 600 steps.
+ * Episode returns, lengths and the learner's loss metrics share one readback
+ * after all 600 steps.
  */
 export class Evaluator {
     readonly env: CartpoleBalance;
@@ -56,7 +58,7 @@ export class Evaluator {
         const obs = buffer(128 * 5 * 4),
             noise = buffer(128 * 4),
             out = buffer(128 * 5 * 4);
-        this.returns = buffer(128 * 4);
+        this.returns = buffer(256 * 4);
         this.state = buffer(4);
         this.active = buffer(128 * 4);
         this.resetActive = kernel(device, [this.active], "if(i<128u){b0[i]=1u;}", 128);
@@ -78,12 +80,12 @@ export class Evaluator {
         this.sum = kernel(
             device,
             [this.env.results, this.returns, this.active],
-            "if(i<128u && b2[i]!=0u){b1[i]=bitcast<u32>(bitcast<f32>(b1[i])+bitcast<f32>(b0[i*15u+10u])); if(b0[i*15u+11u]!=0u || b0[i*15u+12u]!=0u){b2[i]=0u;}}",
+            "if(i<128u && b2[i]!=0u){b1[i]=bitcast<u32>(bitcast<f32>(b1[i])+bitcast<f32>(b0[i*15u+10u])); b1[128u+i]++; if(b0[i*15u+11u]!=0u || b0[i*15u+12u]!=0u){b2[i]=0u;}}",
             128,
         );
         this.advance = kernel(device, [this.state], "b0[0]++;", 1);
         this.read = device.createBuffer({
-            size: 512,
+            size: 1024 + LOSS_METRICS.length * 4,
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
     }
@@ -103,13 +105,26 @@ export class Evaluator {
             this.sum(e);
             this.advance(e);
         }
-        e.copyBufferToBuffer(this.returns, 0, this.read, 0, 512);
+        e.copyBufferToBuffer(this.returns, 0, this.read, 0, 1024);
+        e.copyBufferToBuffer(
+            this.ppo.memory,
+            this.ppo.layout.metrics * 4,
+            this.read,
+            1024,
+            LOSS_METRICS.length * 4,
+        );
         device.queue.submit([e.finish()]);
         await this.read.mapAsync(GPUMapMode.READ);
         const values = new Float32Array(this.read.getMappedRange());
-        const reward = values.reduce((a, b) => a + b, 0) / 128;
+        const reward = values.subarray(0, 128).reduce((a, b) => a + b, 0) / 128;
+        const lengths = new Uint32Array(values.buffer, 512, 128);
+        const rewardPerStep =
+            values
+                .subarray(0, 128)
+                .reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) / 128;
+        const losses = trainingLosses(values.subarray(256));
         this.read.unmap();
-        return { episodeReward: reward, rewardPerStep: reward / 600 };
+        return { episodeReward: reward, rewardPerStep, losses };
     }
     dispose() {
         this.env.dispose();

@@ -11,6 +11,7 @@ import {
 import { gaeMean } from "./ppo-advantage";
 import { matmul, type rawCompute, reduction } from "./ppo-kernels";
 import { lossFinish } from "./ppo-loss";
+import { LOSS_METRICS, lossMetrics } from "./ppo-metrics";
 import { finishAdam } from "./ppo-optimizer";
 import { packedMatmul, packedRead } from "./ppo-packed";
 import { packedTileFor } from "./ppo-tiles";
@@ -108,6 +109,7 @@ export function ppoLayout(shape: PPOShape) {
     const returns = reserve(n),
         advantage = reserve(n),
         terms = reserve(4);
+    const metrics = reserve(LOSS_METRICS.length);
     const sampleTerms = reserve(n * 3);
     const scratch = reserve(
         Math.max(n * 3, Math.ceil((shape.trajectories * shape.steps) / 1024) * o),
@@ -129,6 +131,8 @@ export function ppoLayout(shape: PPOShape) {
         terms,
         scratch,
         sampleTerms,
+        metrics,
+        oldDistribution: shape.trajectories * shape.steps * row + shape.trajectories * o,
         size: Math.ceil(cursor / 4) * 4,
         n,
         b,
@@ -162,6 +166,7 @@ export class PPO {
     constructor(
         readonly device: GPUDevice,
         readonly shape: PPOShape,
+        public metrics = true,
     ) {
         for (const size of [
             shape.observations,
@@ -187,7 +192,7 @@ export class PPO {
                 usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
             });
         this.memory = buffer(l.size);
-        this.rollout = buffer(l.terminal + trajectories * o);
+        this.rollout = buffer(l.oldDistribution + trajectories * t * 2 * a);
         this.noise = buffer(shape.epochs * shape.minibatches * n * a);
         this.permutation = buffer(shape.epochs * trajectories);
         this.counters = buffer(3);
@@ -501,6 +506,22 @@ export class PPO {
             "loss/sum/partial",
         );
         add(lossFinish(lossChunks, l.scratch, l.terms, bindings.$), 128, "loss/sum/finish");
+        add(
+            lossMetrics(
+                n,
+                a,
+                t,
+                trajectories,
+                shape.minibatches,
+                policyOut.activation,
+                l.oldDistribution,
+                l.terms,
+                l.metrics,
+                bindings.$,
+            ),
+            128,
+            "loss/metrics",
+        );
         for (const network of [l.p, l.v]) {
             for (let i = network.layers.length - 1; i >= 0; i--) {
                 const layer = network.layers[i];
@@ -733,7 +754,8 @@ export class PPO {
         for (let batch = first; batch < end; batch++)
             for (let stage = 1; stage < this.dispatches.length; stage++) {
                 const { pipeline, count, name, group } = this.dispatches[stage];
-                dispatch(pipeline, count, name, batch, group);
+                if (this.metrics || name !== "loss/metrics")
+                    dispatch(pipeline, count, name, batch, group);
             }
     }
     dispose(): void {

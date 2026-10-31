@@ -226,6 +226,35 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
     adam(state.value, vg, state.step);
     return {
         terms: [policyLoss + valueLoss + entropyLoss, policyLoss, valueLoss, entropyLoss],
+        metrics: (() => {
+            const a = transitions[0].raw.length;
+            const loc = logits.flatMap((x) => x.slice(0, a));
+            const scale = logits.flatMap((x) => x.slice(a).map((v) => softplus(v) + 0.001));
+            const oldLoc = transitions.flatMap((x) => x.raw);
+            const oldScale = oldLoc.map((x) => softplus(Math.fround(x * 0.3)) + 0.001);
+            const kl =
+                scale.reduce(
+                    (sum, s, i) =>
+                        sum +
+                        Math.log(s / oldScale[i] + 1e-5) +
+                        (oldScale[i] ** 2 + (oldLoc[i] - loc[i]) ** 2) / (2 * s ** 2) -
+                        0.5,
+                    0,
+                ) / n;
+            return [
+                policyLoss + valueLoss + entropyLoss,
+                policyLoss,
+                valueLoss,
+                entropyLoss,
+                kl,
+                scale.reduce((sum, s) => sum + s, 0) / scale.length,
+                Math.max(...scale),
+                Math.min(...scale),
+                loc.reduce((sum, x) => sum + x, 0) / loc.length,
+                Math.max(...loc),
+                Math.min(...loc),
+            ];
+        })(),
         pg,
         vg,
         targets,

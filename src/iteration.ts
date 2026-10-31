@@ -21,8 +21,9 @@ export class Iteration {
     constructor(
         readonly device: GPUDevice,
         readonly seed = 42,
+        metrics = true,
     ) {
-        this.ppo = new PPO(device, ITERATION_SHAPE);
+        this.ppo = new PPO(device, ITERATION_SHAPE, metrics);
         this.env = new CartpoleBalance(device, 2048);
         const p = this.ppo;
         const buffer = (size: number) => {
@@ -102,8 +103,8 @@ export class Iteration {
                 2048,
             );
             const before = kernel(
-                [observations, results, this.env.actions, p.rollout],
-                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*10u;for(var j=0u;j<5u;j++){b3[row+j]=b0[i*5u+j];} b3[row+5u]=b1[i*5u+1u];b3[row+6u]=b1[i*5u+2u];b2[i]=b1[i*5u];`,
+                [observations, results, this.env.actions, p.rollout, state],
+                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*10u;for(var j=0u;j<5u;j++){b3[row+j]=b0[i*5u+j];} b3[row+5u]=b1[i*5u+1u];b3[row+6u]=b1[i*5u+2u];b2[i]=b1[i*5u]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+((${outer}u*2048u+i)*30u+${time}u)*2u]=b1[i*5u+3u];b3[${p.layout.oldDistribution}u+((${outer}u*2048u+i)*30u+${time}u)*2u+1u]=b1[i*5u+4u];}`,
                 2048,
             );
             const after = kernel(
@@ -124,7 +125,11 @@ export class Iteration {
     // checkpoint continuation; the caller restores learner buffers separately.
     reset(iteration = 0) {
         this.env.reset((this.seed + Math.imul(iteration, 0x9e3779b9)) >>> 0);
-        this.device.queue.writeBuffer(this.state, 0, new Uint32Array([this.seed, iteration, 0, 0]));
+        this.device.queue.writeBuffer(
+            this.state,
+            0,
+            new Uint32Array([this.seed, iteration, Number(this.ppo.metrics), 0]),
+        );
         const e = this.device.createCommandEncoder();
         this.initialize(e);
         this.device.queue.submit([e.finish()]);

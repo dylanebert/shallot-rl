@@ -42,9 +42,25 @@ bun run cli train cartpole --seed 0 --out runs/cartpole-0
 bun run cli watch runs/cartpole-0/train.slrl
 ```
 
-Training uses Playground's Brax PPO configuration: 2048 worlds, 16×30-step rollouts, 16 epochs of 32 minibatches, policy widths `[32,32,32,32]` and value widths `[256,256,256,256,256]`. Its 60M requested steps round up to 90 iterations (88,473,600 actual steps): ten training-world resets between each of nine evaluations after the initial evaluation. Evaluation uses a **stochastic** policy over 128 worlds for one full 600-step episode, as Playground's training evaluator does, and reports mean episode reward divided by 600. Stage 9's deployed policy is deterministic; this evaluator is not.
+Training uses Playground's Brax PPO configuration: 2048 worlds, 16×30-step rollouts, 16 epochs of 32 minibatches, policy widths `[32,32,32,32]` and value widths `[256,256,256,256,256]`. Its 60M requested steps round up to 90 iterations (88,473,600 actual steps): ten training-world resets between each of nine evaluations after the initial evaluation. Evaluation uses a **stochastic** policy over 128 worlds for one full 600-step episode, as Playground's training evaluator does, and reports the mean of each episode's reward divided by its length (normally 600 steps). Stage 9's deployed policy is deterministic; this evaluator is not.
 
-Each evaluation prints JSON with environment steps, reward per step, wall seconds (including compilation) and environment samples per second. `--threshold R` additionally reports the first evaluation reaching R; it does not shorten the schedule. The output directory must not contain a previous run. It receives `evaluations.jsonl`, a four-world `train.slrl` record appended between iterations, and a checkpoint at every evaluation, including step zero. No readback occurs inside a PPO iteration. Before printing an evaluation score, training aborts on non-finite checkpoint parameters, moments, normalizer statistics or reward.
+Each evaluation prints JSON with environment steps, reward per step, wall seconds (including compilation) and environment samples per second. `--threshold R` additionally reports the first evaluation reaching R; it does not shorten the schedule. The output directory must not contain a previous run. It receives `evaluations.jsonl`, a four-world `train.slrl` record appended between iterations, and a checkpoint at every evaluation, including step zero. No loss readback occurs between PPO minibatches; metrics are read once after each iteration, sharing the evaluation reward's map on evaluation iterations. Before printing an evaluation score, training aborts on non-finite checkpoint parameters, moments, normalizer statistics or reward.
+
+`metrics.jsonl` is plain JSON Lines beside the checkpoints: one object per training iteration (1–90), also printed by the CLI. `iteration` is 1-based and `steps` counts environment transitions (983,040 per iteration). Initial evaluation remains in `evaluations.jsonl`; it is not a training iteration. Evaluation fields occur every tenth iteration, not as carried-forward scores.
+
+All loss fields use Brax 0.14.2's `training/` names and definitions (`losses.py` 240–303):
+
+- `total_loss`: sum of `policy_loss`, `v_loss`, and `entropy_loss`.
+- `policy_loss`: negative mean of the minimum of the unclipped and clipped importance-ratio surrogates (clip range 0.7–1.3), using normalized GAE advantages.
+- `v_loss`: mean squared value error times 0.25 (Brax's 0.5 times the configured value coefficient 0.5).
+- `entropy_loss`: negative mean sampled tanh-normal entropy times 0.01.
+- `kl_mean`: mean KL(old normal || new normal), before tanh, including Brax's `1e-5` inside the log (`distribution.py` 118–126).
+- `policy_dist_mean_std`, `policy_dist_max_std`, `policy_dist_min_std`: mean/max/min of the normal scales, `softplus(raw_scale) + 0.001`.
+- `policy_dist_mean_loc`, `policy_dist_max_loc`, `policy_dist_min_loc`: mean/max/min of the normal locations.
+
+The device averages each minibatch's statistics over all 512 minibatches, equally, as Brax's `train.py` 660–688 does. In particular, distribution max/min fields are **averages of minibatch extrema**, not iteration-wide extrema. Brax's loss dictionary has no clip-fraction statistic. `training/sps` counts environment transitions once per iteration divided by its rollout/update seconds; `training/walltime` accumulates those seconds, excluding initialization, evaluation, checkpoint and recording I/O (`train.py` 691–701). At evaluation, `eval/episode_reward` is the mean episode return and `eval/episode_reward_per_step` is the mean of per-episode return/length over 128 worlds (`acting.py` 79–85, 155–167). Evaluation and training use separate worlds.
+
+`bun --preload ./bench/preload.ts bench/metrics.ts` measures complete 2048-world iterations with loss collection on/off in eight alternating pairs after four off/on warmup pairs, including the enabled condition's final metrics copy/map. It compares total enabled/disabled time across the pairs against 1%. No per-minibatch readback is added.
 
 Checkpoint `checkpoint-STEPS.json` describes the `shallot-ppo-1` layout and matching `.bin`: little-endian float32 parameter/gradient/Adam-moment/normalizer storage through `deviation`, followed at `countersOffset` by three uint32 counters (normalizer count low/high and Adam step). Scratch activations and rollouts are not saved. Checkpoints support policy loading; the CLI does not resume training.
 

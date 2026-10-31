@@ -47,7 +47,7 @@ test("stochastic evaluation sums exactly one full episode in all 128 worlds", as
         expect(ended).toBe(128);
         expect(moving).toBeGreaterThan(60000);
         expect(Math.abs(result.episodeReward - sum / 128)).toBeLessThan(0.001);
-        expect(result.rewardPerStep).toBe(result.episodeReward / 600);
+        expect(Math.abs(result.rewardPerStep - result.episodeReward / 600)).toBeLessThan(1e-12);
         expect(await evaluator.run(0)).toEqual(result);
         expect((await evaluator.run(1)).rewardPerStep).not.toBe(result.rewardPerStep);
         // Synthetic first-step termination isolates EvalWrapper's active-episode
@@ -70,6 +70,7 @@ test("stochastic evaluation sums exactly one full episode in all 128 worlds", as
                 0,
             ) / 128;
         expect(Math.abs(endedEarly.episodeReward - firstRewards)).toBeLessThan(1e-6);
+        expect(Math.abs(endedEarly.rewardPerStep - firstRewards)).toBeLessThan(1e-6);
     } finally {
         recorder.dispose();
         evaluator.dispose();

@@ -245,6 +245,12 @@ for (const [name, shape, continued, observationShift = 0] of [
                 ]),
             );
             rollout.push(...data.flatMap((seq) => seq.terminal));
+            // Nonuniform old distributions exercise the shuffled trajectory lookup.
+            rollout.push(
+                ...data.flatMap((seq) =>
+                    seq.transitions.flatMap((x) => [...x.raw, ...x.raw.map((v) => f(v * 0.3))]),
+                ),
+            );
             device.queue.writeBuffer(learner.rollout, 0, new Float32Array(rollout));
             device.queue.writeBuffer(learner.noise, 0, new Float32Array(noise.flat()));
             device.queue.writeBuffer(learner.permutation, 0, new Uint32Array(permutations.flat()));
@@ -284,6 +290,7 @@ for (const [name, shape, continued, observationShift = 0] of [
             updateStatistics(state.statistics, data);
             let expected!: ReturnType<typeof referenceMinibatch>;
             let noiseOffset = 0;
+            const metricMean = new Array<number>(11).fill(0);
             for (const permutation of permutations)
                 for (let batch = 0; batch < shape.minibatches; batch++) {
                     const size = shape.trajectories / shape.minibatches;
@@ -295,6 +302,9 @@ for (const [name, shape, continued, observationShift = 0] of [
                         selected,
                         noise.slice(noiseOffset, noiseOffset + size * shape.steps),
                     );
+                    expected.metrics.forEach((value, i) => {
+                        metricMean[i] += value / (shape.epochs * shape.minibatches);
+                    });
                     noiseOffset += size * shape.steps;
                 }
             const failures: string[] = [];
@@ -308,6 +318,8 @@ for (const [name, shape, continued, observationShift = 0] of [
                 if (!(error <= 1e-4 * largest))
                     failures.push(`${label}: ${error} > ${1e-4 * largest}`);
             };
+            for (let i = 0; i < metricMean.length; i++)
+                tensor(`iteration.metric.${i}`, l.metrics + i, [metricMean[i]]);
             for (let i = 0; i < 4; i++)
                 tensor(
                     ["loss.total", "loss.policy", "loss.value", "loss.entropy"][i],
