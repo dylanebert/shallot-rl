@@ -28,7 +28,10 @@ export function assertFiniteTrainingState(
                 throw new Error(`Non-finite ${name}[${i}]; refusing to report evaluation reward`);
         }
     }
-    for (const [name, value] of Object.entries(reward)) {
+    for (const [name, value] of Object.entries({
+        episodeReward: reward.episodeReward,
+        rewardPerStep: reward.rewardPerStep,
+    })) {
         if (!Number.isFinite(value))
             throw new Error(`Non-finite evaluation ${name}; refusing to report evaluation reward`);
     }

@@ -14,6 +14,12 @@ const reward = { episodeReward: 599, rewardPerStep: 599 / 600 };
 test("checkpoint guard accepts finite tensors and reward", () => {
     expect(() => assertFiniteTrainingState(new Float32Array(12), layout, 2, reward)).not.toThrow();
 });
+test("checkpoint guard accepts evaluator reward with its nested loss dictionary", () => {
+    const evaluation = { ...reward, losses: { "training/total_loss": 0.1 } };
+    expect(() =>
+        assertFiniteTrainingState(new Float32Array(12), layout, 2, evaluation),
+    ).not.toThrow();
+});
 for (const [name, offset] of Object.entries({
     parameters: 0,
     firstMoment: 2,

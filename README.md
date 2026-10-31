@@ -39,7 +39,7 @@ The environment imports `CartpoleBatch` and `BODY_LAYOUT` through the pinned phy
 
 ```sh
 bun run cli train cartpole --seed 0 --out runs/cartpole-0
-bun run cli watch runs/cartpole-0/train.slrl
+bun run cli watch runs/cartpole-0
 ```
 
 Training uses Playground's Brax PPO configuration: 2048 worlds, 16×30-step rollouts, 16 epochs of 32 minibatches, policy widths `[32,32,32,32]` and value widths `[256,256,256,256,256]`. Its 60M requested steps round up to 90 iterations (88,473,600 actual steps): ten training-world resets between each of nine evaluations after the initial evaluation. Evaluation uses a **stochastic** policy over 128 worlds for one full 600-step episode, as Playground's training evaluator does, and reports the mean of each episode's reward divided by its length (normally 600 steps). Stage 9's deployed policy is deterministic; this evaluator is not.
@@ -65,6 +65,12 @@ The device averages each minibatch's statistics over all 512 minibatches, equall
 Checkpoint `checkpoint-STEPS.json` describes the `shallot-ppo-1` layout and matching `.bin`: little-endian float32 parameter/gradient/Adam-moment/normalizer storage through `deviation`, followed at `countersOffset` by three uint32 counters (normalizer count low/high and Adam step). Scratch activations and rollouts are not saved. Checkpoints support policy loading; the CLI does not resume training.
 
 `bench/qualify-training.sh playground` and `BENCH_THRESHOLD=R bash bench/qualify-training.sh port` run seeds 0, 1 and 2 on omarchy, with the existing interval-CPU gate, once-a-minute load monitoring, invalid-run retries and a total 60-minute cap per job. These are benchmarks, not tests. The reference wrapper enters Playground's CLI trainer without changing its training/evaluation configuration or precision, skips post-training video, and records compatibility accommodations in its source. See `bench/README.md` for comparison setup and measurement boundaries; results belong in the commit that records the run.
+
+## Training page
+
+`bun run cli watch <run-directory>` follows `metrics.jsonl`, `evaluations.jsonl`, the checkpoint list and `train.slrl`. The page draws evaluation reward per step and total, policy, value and entropy losses against environment transitions. Losses are unitless; the vertical labels give each plot's range. Incomplete JSON Lines are held until their newline arrives. The initial evaluation at step zero is included; scores are not carried forward between evaluations. Curves show trends without hover readouts.
+
+Choose a checkpoint and **Replay checkpoint** to record one 600-tick episode on standard physics, seed 0, through the same CLI path as `standard`. The source output names the playing checkpoint and backend; choosing another checkpoint alone does not change the scene. **Show live training** returns to the training worlds. Curves continue following the run during a replay. Replay files are temporary outputs in `.replay`, not training checkpoints. `watch <record>` still opens a single record with play/pause, step scrub and live follow.
 
 ## Deterministic policy on standard physics
 

@@ -129,8 +129,12 @@ if (command === "train" && target === "cartpole") {
         device.destroy();
     }
 } else if (command === "watch" && target) {
-    const file = resolve(target);
-    statSync(file);
+    const targetPath = resolve(target);
+    const directory = statSync(targetPath).isDirectory() ? targetPath : undefined;
+    const file = directory ? resolve(directory, "train.slrl") : targetPath;
+    const { runFiles, replayCheckpoint } = await import("./src/training-page");
+    const replays = new Map<string, string>();
+    let replaying = false;
     const out = resolve(import.meta.dir, ".replay");
     mkdirSync(out, { recursive: true });
     const build = await Bun.build({
@@ -145,15 +149,38 @@ if (command === "train" && target === "cartpole") {
         port: integer("port", 3000),
         async fetch(request) {
             const url = new URL(request.url);
+            if (url.pathname === "/run")
+                return Response.json(directory ? runFiles(directory) : null, {
+                    headers: { "Cache-Control": "no-store" },
+                });
+            if (url.pathname === "/replay" && request.method === "POST" && directory) {
+                if (replaying) return new Response("Replay in progress", { status: 409 });
+                replaying = true;
+                try {
+                    const { checkpoint, seed = 0 } = await request.json();
+                    const id = crypto.randomUUID();
+                    const output = resolve(out, `${id}.slrl`);
+                    await replayCheckpoint(directory, checkpoint, seed, output);
+                    replays.set(id, output);
+                    return Response.json({ id });
+                } catch (error) {
+                    return new Response(String(error), { status: 400 });
+                } finally {
+                    replaying = false;
+                }
+            }
             if (url.pathname === "/record") {
+                const id = url.searchParams.get("replay");
+                const recordFile = id ? replays.get(id) : file;
+                if (!recordFile) return new Response("Unknown replay", { status: 404 });
                 const offset = Number(url.searchParams.get("offset") ?? 0);
                 if (!Number.isSafeInteger(offset) || offset < 0)
                     return new Response("Invalid offset", { status: 400 });
-                const fd = openSync(file, "r");
+                const fd = openSync(recordFile, "r");
                 try {
                     const size = Math.min(
                         4 * 1024 * 1024,
-                        Math.max(0, statSync(file).size - offset),
+                        Math.max(0, statSync(recordFile).size - offset),
                     );
                     const bytes = new Uint8Array(size);
                     const count = readSync(fd, bytes, 0, size, offset);
@@ -185,7 +212,7 @@ if (command === "train" && target === "cartpole") {
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record> [--port 3000]",
+        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }
