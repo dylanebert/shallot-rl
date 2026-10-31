@@ -13,7 +13,7 @@ const size = frameBytes(header);
 const scene = new ReplayScene(header.worlds);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
 function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createApp>>): void {
-    for (const aspect of [16 / 9, 9 / 16]) {
+    for (const aspect of [16 / 9, 9 / 16, (1440 - 408) / 900, 390 / (844 * 0.4 - 32)]) {
         scene.resize(app.world, aspect * 900, 900);
         const camera = app.world.storage(Camera);
         assert.equal(camera.mode.get(scene.camera), CameraMode.Orthographic);

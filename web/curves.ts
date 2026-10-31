@@ -32,58 +32,79 @@ export function trainingPoints(
         .find((record) => record.steps === 0);
     return initial ? [[0, initial.rewardPerStep], ...points] : points;
 }
+export function plotSeries(metrics: string, evaluations: string) {
+    const curves = series.map(([key, title]) => ({
+        key,
+        title,
+        points: trainingPoints(metrics, evaluations, key),
+    }));
+    const end = Math.max(1, ...curves.flatMap((curve) => curve.points.map((point) => point[0])));
+    return curves.map((curve) => {
+        const logarithmic = curve.points.length > 0 && curve.points.every((point) => point[1] > 0);
+        const transform = (value: number) => (logarithmic ? Math.log10(value) : value);
+        const values = curve.points.map((point) => point[1]);
+        const min = Math.min(...values),
+            max = Math.max(...values);
+        return {
+            ...curve,
+            end,
+            min,
+            max,
+            scale: logarithmic ? "Logarithmic" : "Linear",
+            coordinates: curve.points.map(([x, y]) => [
+                72 + (x / end) * 240,
+                88 -
+                    ((transform(y) - transform(min)) / (transform(max) - transform(min) || 1)) * 64,
+            ]),
+        };
+    });
+}
 export function drawCurves(metrics: string, evaluations: string, host: HTMLElement) {
     host.replaceChildren(
-        ...series.map(([key, title]) => {
-            const points = trainingPoints(metrics, evaluations, key);
-            const section = document.createElement("div");
-            const heading = document.createElement("h2");
-            heading.textContent = key.startsWith("training/") ? `${title} (unitless)` : title;
-            section.append(heading);
-            if (!points.length) {
-                section.append("Waiting for measurements…");
+        ...plotSeries(metrics, evaluations).map(
+            ({ key, title, points, min, max, end, scale, coordinates }) => {
+                const section = document.createElement("div");
+                const heading = document.createElement("h2");
+                heading.textContent = key.startsWith("training/") ? `${title} (unitless)` : title;
+                section.append(heading);
+                if (!points.length) {
+                    section.append("Waiting for measurements…");
+                    return section;
+                }
+
+                const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                svg.setAttribute("viewBox", "0 0 320 152");
+                svg.dataset.scale = scale;
+                svg.dataset.end = String(end);
+                svg.setAttribute("role", "img");
+                svg.setAttribute("aria-label", `${title} against environment steps`);
+                const path = document.createElementNS(svg.namespaceURI, "polyline");
+                path.setAttribute("points", coordinates.map(([x, y]) => `${x},${y}`).join(" "));
+                svg.append(path);
+                for (const [x, y] of coordinates) {
+                    const dot = document.createElementNS(svg.namespaceURI, "circle");
+                    dot.setAttribute("cx", String(x));
+                    dot.setAttribute("cy", String(y));
+                    dot.setAttribute("r", "2");
+                    svg.append(dot);
+                }
+                for (const [x, y, label] of [
+                    [72, 12, `${scale} value`],
+                    [0, 32, max.toPrecision(3)],
+                    [0, 88, min.toPrecision(3)],
+                    [72, 108, "0"],
+                    [240, 108, end.toLocaleString()],
+                    [96, 132, "Environment steps"],
+                ] as const) {
+                    const text = document.createElementNS(svg.namespaceURI, "text");
+                    text.setAttribute("x", String(x));
+                    text.setAttribute("y", String(y));
+                    text.textContent = label;
+                    svg.append(text);
+                }
+                section.append(svg);
                 return section;
-            }
-            const min = Math.min(...points.map((p) => p[1]));
-            const max = Math.max(...points.map((p) => p[1]));
-            const end = Math.max(1, ...points.map((p) => p[0]));
-            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            svg.setAttribute("viewBox", "0 0 320 128");
-            svg.setAttribute("role", "img");
-            svg.setAttribute("aria-label", `${title} against environment steps`);
-            const path = document.createElementNS(svg.namespaceURI, "polyline");
-            path.setAttribute(
-                "points",
-                points
-                    .map(
-                        ([x, y]) =>
-                            `${48 + (x / end) * 264},${88 - ((y - min) / (max - min || 1)) * 72}`,
-                    )
-                    .join(" "),
-            );
-            svg.append(path);
-            for (const [x, y] of points) {
-                const dot = document.createElementNS(svg.namespaceURI, "circle");
-                dot.setAttribute("cx", String(48 + (x / end) * 264));
-                dot.setAttribute("cy", String(88 - ((y - min) / (max - min || 1)) * 72));
-                dot.setAttribute("r", "2");
-                svg.append(dot);
-            }
-            for (const [x, y, label] of [
-                [0, 20, max.toPrecision(3)],
-                [0, 88, min.toPrecision(3)],
-                [48, 108, "0"],
-                [240, 108, end.toLocaleString()],
-                [96, 128, "Environment steps"],
-            ] as const) {
-                const text = document.createElementNS(svg.namespaceURI, "text");
-                text.setAttribute("x", String(x));
-                text.setAttribute("y", String(y));
-                text.textContent = label;
-                svg.append(text);
-            }
-            section.append(svg);
-            return section;
-        }),
+            },
+        ),
     );
 }

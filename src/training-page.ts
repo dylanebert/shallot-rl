@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export function runFiles(directory: string) {
     const text = (name: string) => {
@@ -11,6 +11,7 @@ export function runFiles(directory: string) {
         }
     };
     return {
+        name: basename(directory),
         metrics: text("metrics.jsonl"),
         evaluations: text("evaluations.jsonl"),
         checkpoints: readdirSync(directory)

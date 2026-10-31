@@ -2,12 +2,12 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cartpole · Shallot</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<canvas id="canvas"></canvas>
-<aside><details open><summary>Cartpole · replay</summary><section>
+<div id="scene"><canvas id="canvas"></canvas><div id="worlds" aria-live="off"></div></div>
+<aside><details open><summary id="title">Cartpole</summary><section>
 <output id="source"></output>
 <div id="run" hidden>
 <label class="row" for="checkpoint"><span>Checkpoint</span><select id="checkpoint"></select></label>
-<div class="row"><span>Standard · seed 0</span><button id="replay">Replay checkpoint</button></div>
+<button id="replay">Replay checkpoint</button>
 <button id="training">Show live training</button>
 <div id="curves"></div>
 </div>
@@ -16,6 +16,5 @@
 <output id="status">Loading record…</output>
 <button id="live" hidden>Live</button>
 </section></details></aside>
-<div id="worlds" aria-live="off"></div>
 <script type="module" src="/main.js"></script>
 </body></html>

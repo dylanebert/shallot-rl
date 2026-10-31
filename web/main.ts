@@ -47,6 +47,7 @@ async function updateRun() {
         if (!replay) source.value = "Recorded worlds";
         return;
     }
+    document.querySelector<HTMLElement>("#title")!.textContent = run.name;
     drawCurves(run.metrics, run.evaluations, document.querySelector<HTMLElement>("#curves")!);
     const previous = checkpointSelect.value || params.get("checkpoint") || "";
     if (
@@ -151,7 +152,7 @@ function show(): void {
     document.querySelector<HTMLOutputElement>("#step-value")!.value = String(index + 1);
     frame.forEach((world, w) => {
         const label = readout.children[w] as HTMLOutputElement;
-        label.textContent = `episode ${episodes[index][w]}, step ${world.episodeStep}\nreward ${world.reward.toFixed(3)}`;
+        label.textContent = `episode ${episodes[index][w]}\nstep ${world.episodeStep}\nreward ${world.reward.toFixed(3)}`;
         const bounds = scene.readoutBounds(w);
         const topLeft = worldToViewport(app.world, scene.camera, [bounds.left, bounds.top, 0]);
         const bottomRight = worldToViewport(app.world, scene.camera, [
@@ -164,8 +165,6 @@ function show(): void {
             label.style.left = `${topLeft[0]}px`;
             label.style.top = `${topLeft[1]}px`;
             label.style.width = `${bottomRight[0] - topLeft[0]}px`;
-            label.style.height = `${bottomRight[1] - topLeft[1]}px`;
-            label.style.fontSize = `${(bottomRight[1] - topLeft[1]) / 2.8}px`;
         }
     });
     document.body.dataset.frame = String(index);
