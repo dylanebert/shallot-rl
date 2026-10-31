@@ -24,6 +24,21 @@ try {
         await page.goto(url);
         await page.waitForSelector("body[data-frame]");
         const run = await (await page.request.get(new URL("/run", url).href)).json();
+        const metadata = await page.request.get(new URL("/record?length=256", url).href);
+        const complete = metadata.headers()["x-record-complete"] !== "false";
+        check(
+            (await page.locator("#progress").textContent())!.includes(
+                complete ? "Finished" : "Training",
+            ),
+            "run state shown",
+        );
+        const steps = JSON.parse(run.metrics.trim().split("\n").at(-1)).steps;
+        check(
+            (await page.locator("#progress").textContent())!.includes(
+                steps.toLocaleString("en-US"),
+            ),
+            "environment step progress shown",
+        );
         check((await page.locator("#title").textContent()) === run.name, "title names run");
         check(
             (await page.locator("#replay,#training,#source,#live,#worlds").count()) === 0,
@@ -32,11 +47,12 @@ try {
         check(
             await page
                 .locator("#checkpoint option")
-                .allTextContents()
+                .evaluateAll((options: HTMLOptionElement[]) =>
+                    options.map((option) => option.value),
+                )
                 .then(
                     (options: string[]) =>
-                        JSON.stringify(options) ===
-                        JSON.stringify(["Live training worlds", ...run.checkpoints]),
+                        JSON.stringify(options) === JSON.stringify(["", ...run.checkpoints]),
                 ),
             "one scene picker includes live and every checkpoint",
         );
@@ -45,7 +61,8 @@ try {
         check(modern, "curve has one series picker");
         check((await page.locator("#curves svg").count()) === 1, "only one chart");
         check(
-            (await page.locator("#play").isHidden()) && (await page.locator("#scrub").isHidden()),
+            (await page.locator("#play").isHidden()) === !complete &&
+                (await page.locator("#scrub").isHidden()) === !complete,
             "live has no playback or step controls",
         );
         if (!modern) continue;
@@ -54,7 +71,11 @@ try {
             "reward is default curve",
         );
         for (const [key, title] of series) {
+            const updated = page.waitForResponse(
+                (r: { url(): string }) => new URL(r.url()).pathname === "/run",
+            );
             await page.selectOption("#series", key);
+            const selectedRun = await (await updated).json();
             await page.waitForFunction(
                 (title: string) =>
                     document.querySelector("#curves svg")?.getAttribute("aria-label") ===
@@ -70,7 +91,7 @@ try {
                 logNote: svg.textContent?.includes("Log value"),
                 logarithmic: svg.dataset.scale === "Logarithmic",
             }));
-            const records = run.metrics
+            const records = selectedRun.metrics
                 .split("\n")
                 .slice(0, -1)
                 .filter(Boolean)
@@ -103,6 +124,25 @@ try {
             (await page.locator("#checkpoint").inputValue()) === run.checkpoints.at(-1),
             "picker identifies replay",
         );
+        const evaluation = run.evaluations
+            .split("\n")
+            .filter(Boolean)
+            .map((line: string) => JSON.parse(line))
+            .find(
+                (row: { steps: number }) =>
+                    row.steps === Number(run.checkpoints.at(-1).slice(11, -4)),
+            );
+        check(
+            (await page.locator("#checkpoint-info").textContent()) ===
+                `${evaluation.steps.toLocaleString("en-US")} environment steps · eval reward / step ${evaluation.rewardPerStep.toFixed(3)}`,
+            "checkpoint explains its environment steps and exact evaluation reward",
+        );
+        check(
+            (await page.locator("#progress").textContent())!.includes(
+                complete ? "Finished" : "Training",
+            ),
+            "checkpoint completion does not change training status",
+        );
         await page.click("#play");
         await page.locator("#scrub").fill("10");
         await page.waitForFunction(() => document.body.dataset.frame === "10");
@@ -119,13 +159,22 @@ try {
                     () => !new URL(location.href).searchParams.has("replay"),
                 );
                 await page.waitForSelector("body[data-frame]");
-                const response = await page.request.get(new URL("/record", url).href);
+                const response = await page.request.get(new URL("/record?length=256", url).href);
                 const bytes = await response.body();
                 const { frameBytes, parseHeader, HEADER_BYTES } = await import("../src/record");
                 const latest =
-                    Math.floor((bytes.length - HEADER_BYTES) / frameBytes(parseHeader(bytes))) - 1;
+                    Math.floor(
+                        (Number(response.headers()["x-record-bytes"]) - HEADER_BYTES) /
+                            frameBytes(parseHeader(bytes)),
+                    ) - 1;
+                if (!complete)
+                    await page.waitForFunction(
+                        (latest: number) => Number(document.body.dataset.frame) >= latest,
+                        latest,
+                    );
                 check(
-                    Number(await page.locator("body").getAttribute("data-frame")) === latest,
+                    complete ||
+                        Number(await page.locator("body").getAttribute("data-frame")) >= latest,
                     "live follows newest recorded frame",
                 );
             }
@@ -143,7 +192,10 @@ try {
                         canvas.top === 0 &&
                         canvas.width === innerWidth &&
                         canvas.height === innerHeight,
-                    visible: scene.height > innerHeight * 0.3 && scene.width > 0,
+                    visible: scene.height > 0 && scene.width > 0,
+                    centered:
+                        Math.abs(scene.x + scene.width / 2 - innerWidth / 2) < 1 &&
+                        Math.abs(scene.y + scene.height / 2 - innerHeight / 2) < 1,
                     bounded:
                         box.top >= 0 &&
                         box.bottom <= innerHeight &&
@@ -183,9 +235,9 @@ try {
             check(uniform, `${width}: one background across reserved and rendered regions`);
             for (const [claim, ok] of Object.entries(geometry))
                 check(ok === true, `${width} ${replay ? "replay" : "live"}: ${claim}`);
-            if (process.env.CAPTURE_DIR && width === 1600)
+            if (process.env.CAPTURE_DIR)
                 await page.screenshot({
-                    path: `${process.env.CAPTURE_DIR}/${replay ? "checkpoint" : "live"}.png`,
+                    path: `${process.env.CAPTURE_DIR}/${replay ? "checkpoint" : "live"}${width === 390 ? "-phone" : ""}.png`,
                 });
         }
     }

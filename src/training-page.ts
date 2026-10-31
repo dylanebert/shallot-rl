@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { basename, join } from "node:path";
 
 export function runFiles(directory: string) {
@@ -10,8 +10,22 @@ export function runFiles(directory: string) {
             throw error;
         }
     };
+    let complete = false;
+    try {
+        const fd = openSync(join(directory, "train.slrl"), "r");
+        try {
+            const header = new Uint8Array(256);
+            readSync(fd, header, 0, header.length, 0);
+            complete = JSON.parse(new TextDecoder().decode(header)).complete !== false;
+        } finally {
+            closeSync(fd);
+        }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     return {
         name: basename(directory),
+        complete,
         metrics: text("metrics.jsonl"),
         evaluations: text("evaluations.jsonl"),
         checkpoints: readdirSync(directory)

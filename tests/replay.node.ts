@@ -73,8 +73,8 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
         }
     }
     for (const [width, height, region] of [
-        [1600, 1400, { x: 0, y: 0, width: 1192, height: 1400 }],
-        [390, 844, { x: 0, y: 538.4, width: 390, height: 305.6 }],
+        [1600, 1400, { x: 408, y: 0, width: 784, height: 1400 }],
+        [390, 844, { x: 0, y: 369.6, width: 390, height: 104.8 }],
     ] as const) {
         scene.resize(app.world, width, height, region);
         const transforms = app.world.storage(Transform);
@@ -87,12 +87,12 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
         ];
         const center = project(0, 1);
         assert.ok(
-            Math.abs(center[0] - (region.x + region.width / 2)) < 0.001,
-            "worlds centered in free region horizontally",
+            Math.abs(center[0] - width / 2) < 0.001,
+            "worlds centered in full viewport horizontally",
         );
         assert.ok(
-            Math.abs(center[1] - (region.y + region.height / 2)) < 0.001,
-            "worlds centered in free region vertically",
+            Math.abs(center[1] - height / 2) < 0.001,
+            "worlds centered in full viewport vertically",
         );
         for (const x of [scene.offset(0) - 3.045, scene.offset(scene.worlds - 1) + 3.045]) {
             for (const y of [-0.045, 2.045]) {

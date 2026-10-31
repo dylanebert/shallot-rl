@@ -176,12 +176,12 @@ if (command === "train" && target === "cartpole") {
                 const offset = Number(url.searchParams.get("offset") ?? 0);
                 if (!Number.isSafeInteger(offset) || offset < 0)
                     return new Response("Invalid offset", { status: 400 });
+                const length = Number(url.searchParams.get("length") ?? 4 * 1024 * 1024);
+                if (!Number.isSafeInteger(length) || length < 1 || length > 4 * 1024 * 1024)
+                    return new Response("Invalid length", { status: 400 });
                 const fd = openSync(recordFile, "r");
                 try {
-                    const size = Math.min(
-                        4 * 1024 * 1024,
-                        Math.max(0, statSync(recordFile).size - offset),
-                    );
+                    const size = Math.min(length, Math.max(0, statSync(recordFile).size - offset));
                     const bytes = new Uint8Array(size);
                     const count = readSync(fd, bytes, 0, size, offset);
                     const header = new Uint8Array(256);
@@ -192,6 +192,7 @@ if (command === "train" && target === "cartpole") {
                         headers: {
                             "Cache-Control": "no-store",
                             "X-Record-Complete": String(complete),
+                            "X-Record-Bytes": String(statSync(recordFile).size),
                         },
                     });
                 } finally {

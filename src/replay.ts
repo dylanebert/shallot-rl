@@ -37,16 +37,8 @@ export class ReplayScene {
             (Math.max(2, halfWidth / (region.width / region.height)) * 1.12 * height) /
             region.height;
         world.storage(Camera).size.set(this.camera, size);
-        // Move the subject into the free region without clipping the full-canvas clear.
-        const unitsPerPixel = (2 * size) / height;
-        world
-            .storage(Transform)
-            .translation.set(
-                this.camera,
-                (width / 2 - region.x - region.width / 2) * unitsPerPixel,
-                1 + (region.y + region.height / 2 - height / 2) * unitsPerPixel,
-                10,
-            );
+        // Overlay margins constrain scale, never the full-viewport scene center.
+        world.storage(Transform).translation.set(this.camera, 0, 1, 10);
     }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {

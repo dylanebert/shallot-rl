@@ -1,8 +1,9 @@
 import { runApp } from "@dylanebert/shallot";
-import { frameBytes, HEADER_BYTES, parseHeader, type RecordHeader, readFrame } from "../src/record";
+import { readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 import { drawCurves, series } from "./curves";
 import { Playback } from "./playback";
+import { RecordSource } from "./record-source";
 
 const replay = new URL(location.href).searchParams.get("replay");
 const params = new URL(location.href).searchParams;
@@ -40,14 +41,38 @@ checkpointSelect.onchange = async () => {
         checkpointSelect.disabled = false;
     }
 };
+let runComplete = false;
 async function updateRun() {
     const response = await fetch("/run", { cache: "no-store" });
     const run = await response.json();
     document.querySelector<HTMLElement>("#run")!.hidden = !run;
     if (!run) {
+        runComplete = true;
         return;
     }
+    runComplete = run.complete;
     document.querySelector<HTMLElement>("#title")!.textContent = run.name;
+    const metrics = run.metrics
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line: string) => JSON.parse(line));
+    const steps = metrics.at(-1)?.steps ?? 0;
+    document.querySelector<HTMLOutputElement>("#progress")!.value =
+        `${runComplete ? "Finished" : "Training"} · ${steps.toLocaleString("en-US")} environment steps`;
+    const evaluations = run.evaluations
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line: string) => JSON.parse(line));
+    const evaluation = evaluations.find(
+        (row: { steps: number }) => row.steps === Number(params.get("checkpoint")?.slice(11, -4)),
+    );
+    const checkpointInfo = document.querySelector<HTMLOutputElement>("#checkpoint-info")!;
+    checkpointInfo.hidden = !replay;
+    checkpointInfo.value = evaluation
+        ? `${evaluation.steps.toLocaleString("en-US")} environment steps · eval reward / step ${evaluation.rewardPerStep.toFixed(3)}`
+        : "Evaluation unavailable";
     drawCurves(
         run.metrics,
         run.evaluations,
@@ -62,10 +87,22 @@ async function updateRun() {
         ["", ...run.checkpoints].join("\n")
     ) {
         checkpointSelect.replaceChildren(
-            new Option("Live training worlds", ""),
-            ...run.checkpoints.map((name: string) => new Option(name, name)),
+            new Option(runComplete ? "Recorded training worlds" : "Live training worlds", ""),
+            ...run.checkpoints.map((name: string) => {
+                const steps = Number(name.slice(11, -4));
+                const evaluation = evaluations.find(
+                    (row: { steps: number }) => row.steps === steps,
+                );
+                return new Option(
+                    `${steps.toLocaleString("en-US")} steps · reward ${evaluation ? evaluation.rewardPerStep.toFixed(3) : "unavailable"}`,
+                    name,
+                );
+            }),
         );
     }
+    checkpointSelect.options[0].textContent = runComplete
+        ? "Recorded training worlds"
+        : "Live training worlds";
     checkpointSelect.value = previous;
 }
 
@@ -73,30 +110,15 @@ const status = document.querySelector<HTMLOutputElement>("#status")!;
 const scrub = document.querySelector<HTMLInputElement>("#scrub")!;
 const play = document.querySelector<HTMLButtonElement>("#play")!;
 document.querySelector<HTMLElement>("#transport")!.hidden = !replay;
-const frames: Uint8Array[] = [];
-let pending = new Uint8Array();
-let offset = 0;
-let header: RecordHeader | undefined;
+const record = new RecordSource(`/record?${replay ? `replay=${encodeURIComponent(replay)}` : ""}`);
 let scene: ReplayScene;
 let app: Awaited<ReturnType<typeof runApp>>;
 const playback = new Playback();
 let last = performance.now();
 async function poll(): Promise<void> {
-    const response = await fetch(
-        `/record?offset=${offset}${replay ? `&replay=${encodeURIComponent(replay)}` : ""}`,
-        { cache: "no-store" },
-    );
-    if (!response.ok) throw new Error(`Record fetch: ${response.status}`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    offset += bytes.length;
-    const joined = new Uint8Array(pending.length + bytes.length);
-    joined.set(pending);
-    joined.set(bytes, pending.length);
-    pending = joined;
-    if (!header && pending.length >= HEADER_BYTES) {
-        header = parseHeader(pending);
-        pending = pending.slice(HEADER_BYTES);
-        scene = new ReplayScene(header.worlds);
+    await record.refresh();
+    if (!scene) {
+        scene = new ReplayScene(record.header.worlds);
         app = await runApp({ plugins: [scene.plugin] });
         const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
         const framing = document.querySelector<HTMLElement>("#framing")!;
@@ -112,19 +134,11 @@ async function poll(): Promise<void> {
         resize.observe(canvas);
         resize.observe(framing);
     }
-    if (header) {
-        const size = frameBytes(header);
-        let used = 0;
-        while (pending.length - used >= size) {
-            const frame = pending.slice(used, used + size);
-            frames.push(frame);
-            used += size;
-        }
-        pending = pending.slice(used);
-        scrub.max = String(Math.max(0, frames.length - 1));
-        playback.update(frames.length, response.headers.get("X-Record-Complete") === "false");
-        if (!replay) playback.live();
-    }
+    scrub.max = String(Math.max(0, record.length - 1));
+    playback.update(record.length, !record.complete);
+    if (!replay && !record.complete) playback.live();
+    document.querySelector<HTMLElement>("#transport")!.hidden = !replay && !record.complete;
+    await record.load(playback.index);
 }
 play.onclick = () => {
     playback.playing = !playback.playing;
@@ -138,9 +152,15 @@ for (const control of document.querySelectorAll<HTMLElement>("button,input,selec
     control.addEventListener("pointerup", () => control.blur());
 }
 function show(): void {
-    if (!header || !frames.length) return;
+    if (!scene || !record.length) return;
     const index = playback.index;
-    const frame = readFrame(header, frames[index]);
+    const bytes = record.frame(index);
+    if (!bytes) {
+        void record.load(index).catch(showError);
+        return;
+    }
+    if (playback.playing) void record.load(index + 60).catch(showError);
+    const frame = readFrame(record.header, bytes);
     scene.pose(app.world, frame);
     status.hidden = true;
     play.textContent = playback.playing ? "Pause" : "Play";
@@ -149,11 +169,11 @@ function show(): void {
     document.body.dataset.frame = String(index);
 }
 function tick(now: number): void {
-    if (frames.length && header) {
-        if (playback.playing && now - last >= 1000 / header.hz) {
-            const advance = Math.floor(((now - last) * header.hz) / 1000);
+    if (record.length && scene) {
+        if (playback.playing && now - last >= 1000 / record.header.hz) {
+            const advance = Math.floor(((now - last) * record.header.hz) / 1000);
             playback.advance(advance);
-            last += (advance * 1000) / header.hz;
+            last += (advance * 1000) / record.header.hz;
         }
         if (!playback.playing) last = now;
         show();
@@ -161,14 +181,17 @@ function tick(now: number): void {
     requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
+function showError(error: unknown): void {
+    status.hidden = false;
+    status.value = String(error);
+}
 async function follow(): Promise<void> {
     try {
-        await updateRun();
         await poll();
+        await updateRun();
     } catch (error) {
-        status.hidden = false;
-        status.value = String(error);
+        showError(error);
     }
-    setTimeout(follow, 250);
+    if (!record.complete || !runComplete) setTimeout(follow, 250);
 }
 void follow();
