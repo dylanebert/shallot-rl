@@ -14,11 +14,6 @@ button { font: inherit; color: inherit; background: #3c322c; border: 1px solid #
 button:hover { border-color: #a08c78; }
 button:active { background: #2a2420; }
 input { cursor: pointer; accent-color: #d49560; min-width: 0; }
-input[type=checkbox] { appearance: none; width: 16px; height: 16px; background: #3c322c; border: 1px solid #a08c78; border-radius: 2px; }
-input[type=checkbox]:hover { border-color: #f0e6d6; }
-input[type=checkbox]:checked { background: #7a5a3a; }
-input[type=checkbox]:checked::after { content: '✓'; display: block; color: #f0e6d6; font: 400 13px/13px Plex, system-ui, sans-serif; text-align: center; }
-input[type=checkbox]:active { background: #2a2420; }
 .slider { display: grid; grid-template-columns: 1fr 48px; align-items: center; gap: 8px; }
 .slider output { text-align: right; }
 input[type=range] { appearance: none; width: 100%; height: 4px; background: #2a2420; border-radius: 2px; }
@@ -28,18 +23,16 @@ input[type=range]:active::-webkit-slider-thumb { background: #d49560; }
 output { font: 400 12px/20px Mono, ui-monospace, monospace; }
 :focus { outline: none; }
 #scene { position: fixed; top: 0; left: 0; width: calc(100% - 408px - env(safe-area-inset-right)); height: 100%; }
-#worlds { position: absolute; inset: 0; pointer-events: none; color: #a08c78; }
-#worlds output { position: absolute; text-align: center; white-space: pre-line; overflow-wrap: anywhere; font: 400 12px/20px Mono, ui-monospace, monospace; }
 @media (max-width: 480px), (pointer: coarse) { .row, button, summary { min-height: 44px; } }
 @media (max-width: 480px) { #scene { top: calc(60dvh + 32px + env(safe-area-inset-top)); width: 100%; height: calc(40dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); } aside { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-height: 60dvh; } }
 
 select { width: 100%; min-width: 0; min-height: 32px; color: inherit; background: #3c322c; border: 1px solid #2a2420; border-radius: 2px; font: inherit; cursor: pointer; }
 button:disabled, select:disabled { color: #a08c78; background: #1c1917; cursor: default; }
-h2 { font: 400 12px/20px Mono, ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; color: #a08c78; margin-top: 16px; }
 svg { width: 100%; display: block; }
 svg polyline { stroke: #d49560; stroke-width: 1; fill: none; }
 svg text { fill: #a08c78; font: 12px Mono, ui-monospace, monospace; }
-#source { display: block; overflow-wrap: anywhere; margin-bottom: 16px; }
+#transport { margin-top: 16px; }
+select:hover { border-color: #a08c78; }
 @media (max-width: 480px), (pointer: coarse) { select { min-height: 44px; } }
 
 svg circle { fill: #d49560; }

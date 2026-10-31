@@ -1,5 +1,6 @@
 // Run against `watch <run-directory>`; PLAYWRIGHT_MODULE points to an existing Playwright install.
 import assert from "node:assert/strict";
+import { series } from "../web/curves";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE!);
 const browser = await chromium.launch({
@@ -7,6 +8,10 @@ const browser = await chromium.launch({
     args: ["--enable-unsafe-webgpu", "--use-angle=metal"],
 });
 const url = process.argv[2];
+const failures: string[] = [];
+function check(ok: boolean, claim: string) {
+    if (!ok) failures.push(claim);
+}
 try {
     const page = await browser.newPage();
     const errors: string[] = [];
@@ -19,88 +24,149 @@ try {
         await page.goto(url);
         await page.waitForSelector("body[data-frame]");
         const run = await (await page.request.get(new URL("/run", url).href)).json();
-        assert.equal(await page.locator("#title").textContent(), run.name);
-        assert.equal(await page.getByText("Standard · seed 0", { exact: true }).count(), 0);
-        await page.click("#replay");
+        check((await page.locator("#title").textContent()) === run.name, "title names run");
+        check(
+            (await page.locator("#replay,#training,#source,#live,#worlds").count()) === 0,
+            "no duplicate scene actions, source line or per-world debug readouts",
+        );
+        check(
+            await page
+                .locator("#checkpoint option")
+                .allTextContents()
+                .then(
+                    (options: string[]) =>
+                        JSON.stringify(options) ===
+                        JSON.stringify(["Live training worlds", ...run.checkpoints]),
+                ),
+            "one scene picker includes live and every checkpoint",
+        );
+        // Collect the new structural failures even on the old page for the red run.
+        const modern = (await page.locator("#series").count()) === 1;
+        check(modern, "curve has one series picker");
+        check((await page.locator("#curves svg").count()) === 1, "only one chart");
+        check(
+            (await page.locator("#play").isHidden()) && (await page.locator("#scrub").isHidden()),
+            "live has no playback or step controls",
+        );
+        if (!modern) continue;
+        check(
+            (await page.locator("#series").inputValue()) === series[0][0],
+            "reward is default curve",
+        );
+        for (const [key, title] of series) {
+            await page.selectOption("#series", key);
+            await page.waitForFunction(
+                (title: string) =>
+                    document.querySelector("#curves svg")?.getAttribute("aria-label") ===
+                    `${title} against environment steps`,
+                title,
+            );
+            const plotted = await page.locator("#curves svg").evaluate((svg: SVGElement) => ({
+                points: svg.querySelectorAll("circle").length,
+                steps: [...svg.querySelectorAll("text")].filter(
+                    (t) => t.textContent === "Environment steps",
+                ).length,
+                linear: svg.textContent?.includes("Linear"),
+            }));
+            const records = run.metrics
+                .split("\n")
+                .slice(0, -1)
+                .filter(Boolean)
+                .map((line: string) => JSON.parse(line));
+            const initial =
+                key.startsWith("eval/") &&
+                run.evaluations
+                    .split("\n")
+                    .filter(Boolean)
+                    .some((line: string) => JSON.parse(line).steps === 0)
+                    ? 1
+                    : 0;
+            check(
+                plotted.points ===
+                    records.filter((r: Record<string, number>) => Number.isFinite(r[key])).length +
+                        initial,
+                `selected ${key} points equal metrics`,
+            );
+            check(
+                plotted.steps === 1 && !plotted.linear,
+                "steps labeled once; no redundant linear label",
+            );
+        }
+        await page.selectOption("#series", series[0][0]);
+        await page.selectOption("#checkpoint", run.checkpoints.at(-1));
         await page.waitForURL(/replay=/);
         await page.waitForSelector("body[data-frame]");
+        check(
+            (await page.locator("#checkpoint").inputValue()) === run.checkpoints.at(-1),
+            "picker identifies replay",
+        );
+        await page.click("#play");
+        await page.locator("#scrub").fill("10");
+        await page.waitForFunction(() => document.body.dataset.frame === "10");
+        check(
+            (await page.locator("#step-value").textContent()) === "11",
+            "scrub poses chosen replay step",
+        );
+        await page.click("#play");
+        await page.waitForFunction(() => Number(document.body.dataset.frame) > 10);
         for (const replay of [true, false]) {
             if (!replay) {
-                await page.click("#training");
+                await page.selectOption("#checkpoint", "");
                 await page.waitForFunction(
                     () => !new URL(location.href).searchParams.has("replay"),
                 );
                 await page.waitForSelector("body[data-frame]");
+                const response = await page.request.get(new URL("/record", url).href);
+                const bytes = await response.body();
+                const { frameBytes, parseHeader, HEADER_BYTES } = await import("../src/record");
+                const latest =
+                    Math.floor((bytes.length - HEADER_BYTES) / frameBytes(parseHeader(bytes))) - 1;
+                check(
+                    Number(await page.locator("body").getAttribute("data-frame")) === latest,
+                    "live follows newest recorded frame",
+                );
             }
-            await page.waitForTimeout(300);
-            await page.evaluate(() => {
-                const check = (ok: boolean, message: string) => {
-                    if (!ok) throw new Error(message);
-                };
+            const geometry = await page.evaluate(() => {
                 const scene = document.querySelector("#scene")!.getBoundingClientRect();
-                const panel = document.querySelector("aside")!.getBoundingClientRect();
-                check(
-                    scene.right <= panel.left || scene.top >= panel.bottom,
-                    "scene region must not intersect panel",
-                );
+                const panel = document.querySelector("aside")!;
+                const box = panel.getBoundingClientRect();
                 const canvas = document.querySelector("canvas")!.getBoundingClientRect();
-                check(
-                    canvas.width === scene.width && canvas.height === scene.height,
-                    "framing uses scene region, not full viewport",
-                );
-                const labels = [...document.querySelectorAll("#worlds output")];
-                const boxes = labels.map((label) => {
-                    const style = getComputedStyle(label);
-                    check(
-                        style.fontSize === "12px" && style.lineHeight === "20px",
-                        "readout uses fixed example-controls text size",
-                    );
-                    const box = label.getBoundingClientRect();
-                    check(
-                        box.left >= scene.left &&
-                            box.right <= scene.right &&
-                            box.top >= scene.top &&
-                            box.bottom <= scene.bottom,
-                        "readout fits scene region",
-                    );
-                    return box;
-                });
-                boxes.slice(1).forEach((box, i) => {
-                    check(box.left >= boxes[i].right, "readouts do not overlap");
-                });
-                const svgs = [...document.querySelectorAll("#curves svg")];
-                check(
-                    new Set(svgs.map((svg) => (svg as SVGElement).dataset.end)).size === 1,
-                    "shared x range",
-                );
-                for (const svg of svgs) {
-                    const box = svg.getBoundingClientRect();
-                    for (const text of svg.querySelectorAll("text")) {
-                        const label = text.getBoundingClientRect();
-                        check(
-                            label.bottom <= box.bottom && label.top >= box.top,
-                            "axis labels contained by plot",
-                        );
-                    }
-                    const section = svg.parentElement!;
-                    const next =
-                        section.nextElementSibling ??
-                        document.querySelector("#run")!.nextElementSibling;
-                    if (next)
-                        check(
-                            box.bottom <= next.getBoundingClientRect().top,
-                            "plot must not overlap next heading or Playback",
-                        );
-                }
-                check(panel.bottom <= innerHeight && panel.top >= 0, "panel bounded by viewport");
-                const scroll = document.querySelector("aside")!;
-                check(scroll.scrollWidth <= scroll.clientWidth, "no horizontal panel overflow");
+                const svg = document.querySelector("svg")!;
+                const plot = svg.getBoundingClientRect();
+                return {
+                    separate: scene.right <= box.left || scene.top >= box.bottom,
+                    canvas: canvas.width === scene.width && canvas.height === scene.height,
+                    visible: scene.height > innerHeight * 0.3 && scene.width > 0,
+                    bounded:
+                        box.top >= 0 &&
+                        box.bottom <= innerHeight &&
+                        panel.scrollWidth <= panel.clientWidth,
+                    labels: [...svg.querySelectorAll("text")].every((t) => {
+                        const b = t.getBoundingClientRect();
+                        return b.top >= plot.top && b.bottom <= plot.bottom;
+                    }),
+                    targets: [...document.querySelectorAll("select,button,.row")]
+                        .filter((e) => e.getBoundingClientRect().height > 0)
+                        .every(
+                            (e) =>
+                                e.getBoundingClientRect().height >= (innerWidth <= 480 ? 44 : 32),
+                        ),
+                    sections:
+                        document.querySelectorAll("details details, section summary").length === 0,
+                };
             });
+            for (const [claim, ok] of Object.entries(geometry))
+                check(ok === true, `${width} ${replay ? "replay" : "live"}: ${claim}`);
+            if (process.env.CAPTURE_DIR && width === 1600)
+                await page.screenshot({
+                    path: `${process.env.CAPTURE_DIR}/${replay ? "checkpoint" : "live"}.png`,
+                });
         }
     }
     assert.deepEqual(errors, []);
+    assert.deepEqual(failures, []);
     console.log(
-        "Browser: desktop/phone scene region, fixed readouts, shared axes and contained plots; replay and four training worlds",
+        "Browser: scene picker, selected metric, replay transport, newest live frame and desktop/phone geometry pass",
     );
 } finally {
     await browser.close();

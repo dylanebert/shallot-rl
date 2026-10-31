@@ -59,14 +59,17 @@ export function plotSeries(metrics: string, evaluations: string) {
         };
     });
 }
-export function drawCurves(metrics: string, evaluations: string, host: HTMLElement) {
+export function drawCurves(
+    metrics: string,
+    evaluations: string,
+    host: HTMLElement,
+    selected: string,
+) {
     host.replaceChildren(
-        ...plotSeries(metrics, evaluations).map(
-            ({ key, title, points, min, max, end, scale, coordinates }) => {
+        ...plotSeries(metrics, evaluations)
+            .filter(({ key }) => key === selected)
+            .map(({ title, points, min, max, end, scale, coordinates }) => {
                 const section = document.createElement("div");
-                const heading = document.createElement("h2");
-                heading.textContent = key.startsWith("training/") ? `${title} (unitless)` : title;
-                section.append(heading);
                 if (!points.length) {
                     section.append("Waiting for measurements…");
                     return section;
@@ -89,7 +92,7 @@ export function drawCurves(metrics: string, evaluations: string, host: HTMLEleme
                     svg.append(dot);
                 }
                 for (const [x, y, label] of [
-                    [72, 12, `${scale} value`],
+                    [72, 12, scale === "Logarithmic" ? "Log value" : ""],
                     [0, 32, max.toPrecision(3)],
                     [0, 88, min.toPrecision(3)],
                     [72, 108, "0"],
@@ -104,7 +107,6 @@ export function drawCurves(metrics: string, evaluations: string, host: HTMLEleme
                 }
                 section.append(svg);
                 return section;
-            },
-        ),
+            }),
     );
 }

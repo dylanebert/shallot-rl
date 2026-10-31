@@ -1,72 +1,78 @@
 import { runApp } from "@dylanebert/shallot";
-import { worldToViewport } from "@dylanebert/shallot/rendering";
 import { frameBytes, HEADER_BYTES, parseHeader, type RecordHeader, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
-import { drawCurves } from "./curves";
+import { drawCurves, series } from "./curves";
 import { Playback } from "./playback";
 
 const replay = new URL(location.href).searchParams.get("replay");
-const source = document.querySelector<HTMLOutputElement>("#source")!;
 const params = new URL(location.href).searchParams;
-source.value = replay
-    ? `Standard physics · ${params.get("checkpoint")} · seed 0`
-    : "Live training worlds";
 const checkpointSelect = document.querySelector<HTMLSelectElement>("#checkpoint")!;
-const replayButton = document.querySelector<HTMLButtonElement>("#replay")!;
-let replayBusy = false;
-replayButton.onclick = async () => {
-    replayBusy = true;
-    replayButton.disabled = true;
-    source.value = `Recording standard physics · ${checkpointSelect.value}…`;
+const seriesSelect = document.querySelector<HTMLSelectElement>("#series")!;
+seriesSelect.replaceChildren(
+    ...series.map(
+        ([key, title]) => new Option(key.startsWith("eval/") ? "Eval reward / step" : title, key),
+    ),
+);
+seriesSelect.onchange = () => void updateRun();
+checkpointSelect.onchange = async () => {
+    if (!checkpointSelect.value) {
+        location.search = "";
+        return;
+    }
+    const checkpoint = checkpointSelect.value;
+    checkpointSelect.disabled = true;
+    status.hidden = false;
+    status.value = "Recording standard physics…";
     try {
         const response = await fetch("/replay", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ checkpoint: checkpointSelect.value, seed: 0 }),
+            body: JSON.stringify({ checkpoint, seed: 0 }),
         });
         if (!response.ok) throw new Error(await response.text());
         const { id } = await response.json();
         location.search = new URLSearchParams({
             replay: id,
-            checkpoint: checkpointSelect.value,
+            checkpoint,
         }).toString();
     } catch (error) {
-        source.value = String(error);
-        replayBusy = false;
-        replayButton.disabled = false;
+        status.value = String(error);
+        checkpointSelect.disabled = false;
     }
-};
-document.querySelector<HTMLButtonElement>("#training")!.onclick = () => {
-    location.search = "";
 };
 async function updateRun() {
     const response = await fetch("/run", { cache: "no-store" });
     const run = await response.json();
     document.querySelector<HTMLElement>("#run")!.hidden = !run;
     if (!run) {
-        if (!replay) source.value = "Recorded worlds";
         return;
     }
     document.querySelector<HTMLElement>("#title")!.textContent = run.name;
-    drawCurves(run.metrics, run.evaluations, document.querySelector<HTMLElement>("#curves")!);
-    const previous = checkpointSelect.value || params.get("checkpoint") || "";
+    drawCurves(
+        run.metrics,
+        run.evaluations,
+        document.querySelector<HTMLElement>("#curves")!,
+        seriesSelect.value,
+    );
+    const previous = checkpointSelect.disabled
+        ? checkpointSelect.value
+        : params.get("checkpoint") || "";
     if (
         Array.from(checkpointSelect.options, (option) => option.value).join("\n") !==
-        run.checkpoints.join("\n")
+        ["", ...run.checkpoints].join("\n")
     ) {
         checkpointSelect.replaceChildren(
+            new Option("Live training worlds", ""),
             ...run.checkpoints.map((name: string) => new Option(name, name)),
         );
     }
-    if (run.checkpoints.includes(previous)) checkpointSelect.value = previous;
-    replayButton.disabled = replayBusy || !run.checkpoints.length;
+    checkpointSelect.value = previous;
 }
 
 const status = document.querySelector<HTMLOutputElement>("#status")!;
 const scrub = document.querySelector<HTMLInputElement>("#scrub")!;
-const live = document.querySelector<HTMLButtonElement>("#live")!;
 const play = document.querySelector<HTMLButtonElement>("#play")!;
-const readout = document.querySelector<HTMLElement>("#worlds")!;
+document.querySelector<HTMLElement>("#transport")!.hidden = !replay;
 const frames: Uint8Array[] = [];
 let pending = new Uint8Array();
 let offset = 0;
@@ -74,8 +80,6 @@ let header: RecordHeader | undefined;
 let scene: ReplayScene;
 let app: Awaited<ReturnType<typeof runApp>>;
 const playback = new Playback();
-const episodes: number[][] = [];
-let episodeCounts: number[] = [];
 let last = performance.now();
 async function poll(): Promise<void> {
     const response = await fetch(
@@ -98,31 +102,19 @@ async function poll(): Promise<void> {
         new ResizeObserver(() =>
             scene.resize(app.world, canvas.clientWidth, canvas.clientHeight),
         ).observe(canvas);
-        episodeCounts = Array(header.worlds).fill(0);
-        readout.replaceChildren(
-            ...Array.from({ length: header.worlds }, (_, w) => {
-                const row = document.createElement("output");
-                row.dataset.world = String(w);
-                return row;
-            }),
-        );
     }
     if (header) {
         const size = frameBytes(header);
         let used = 0;
         while (pending.length - used >= size) {
             const frame = pending.slice(used, used + size);
-            // Poses are post-autoreset; a boundary frame belongs to the new episode.
-            readFrame(header, frame).forEach((world, w) => {
-                if (world.ended) episodeCounts[w]++;
-            });
-            episodes.push([...episodeCounts]);
             frames.push(frame);
             used += size;
         }
         pending = pending.slice(used);
         scrub.max = String(Math.max(0, frames.length - 1));
         playback.update(frames.length, response.headers.get("X-Record-Complete") === "false");
+        if (!replay) playback.live();
     }
 }
 play.onclick = () => {
@@ -130,10 +122,6 @@ play.onclick = () => {
 };
 scrub.oninput = () => {
     playback.scrub(Number(scrub.value));
-    show();
-};
-live.onclick = () => {
-    playback.live();
     show();
 };
 for (const control of document.querySelectorAll<HTMLElement>("button,input,select,summary")) {
@@ -146,27 +134,9 @@ function show(): void {
     const frame = readFrame(header, frames[index]);
     scene.pose(app.world, frame);
     status.hidden = true;
-    live.hidden = !playback.showLive;
     play.textContent = playback.playing ? "Pause" : "Play";
     scrub.value = String(index);
     document.querySelector<HTMLOutputElement>("#step-value")!.value = String(index + 1);
-    frame.forEach((world, w) => {
-        const label = readout.children[w] as HTMLOutputElement;
-        label.textContent = `episode ${episodes[index][w]}\nstep ${world.episodeStep}\nreward ${world.reward.toFixed(3)}`;
-        const bounds = scene.readoutBounds(w);
-        const topLeft = worldToViewport(app.world, scene.camera, [bounds.left, bounds.top, 0]);
-        const bottomRight = worldToViewport(app.world, scene.camera, [
-            bounds.right,
-            bounds.bottom,
-            0,
-        ]);
-        label.hidden = !topLeft || !bottomRight;
-        if (topLeft && bottomRight) {
-            label.style.left = `${topLeft[0]}px`;
-            label.style.top = `${topLeft[1]}px`;
-            label.style.width = `${bottomRight[0] - topLeft[0]}px`;
-        }
-    });
     document.body.dataset.frame = String(index);
 }
 function tick(now: number): void {
