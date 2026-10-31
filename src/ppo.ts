@@ -1,6 +1,13 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import * as std from "typegpu/std";
+import {
+    tanhLogJacobian as jacobian,
+    saturatedTanh,
+    sigmoid,
+    softplus,
+    swishProduct,
+} from "./math";
 import { matmul, rawCompute, reduction } from "./ppo-kernels";
 import { packedMatmul, packedRead } from "./ppo-packed";
 
@@ -40,37 +47,6 @@ const inferenceBindings = tgpu.bindGroupLayout({
     observations: { storage: d.arrayOf(d.f32), access: "readonly" },
     noise: { storage: d.arrayOf(d.f32), access: "readonly" },
     results: { storage: d.arrayOf(d.f32), access: "mutable" },
-});
-const softplus = tgpu.fn(
-    [d.f32],
-    d.f32,
-)((x) => {
-    "use gpu";
-    return std.max(x, 0) + std.log(1 + std.exp(-std.abs(x)));
-});
-const sigmoid = tgpu.fn(
-    [d.f32],
-    d.f32,
-)((x) => {
-    "use gpu";
-    return 1 / (1 + std.exp(-x));
-});
-// Dawn/Metal here returns NaN from tanh for large positive finite inputs.
-// Float32 tanh has already rounded to +/-1 at |x|=10; bounding only the
-// transcendental's argument preserves that saturation without bounding scale.
-const saturatedTanh = tgpu.fn(
-    [d.f32],
-    d.f32,
-)((x) => {
-    "use gpu";
-    return std.tanh(std.clamp(x, -10, 10));
-});
-const jacobian = tgpu.fn(
-    [d.f32],
-    d.f32,
-)((x) => {
-    "use gpu";
-    return 2 * (Math.LN2 - x - softplus(-2 * x));
 });
 const compute = (fn: (input: { id: d.v3u }) => undefined) =>
     tgpu.computeFn({
@@ -367,7 +343,7 @@ export class PPO {
                     k: layer.input,
                     left: (row, k) => `bound.memory[${inputOffset}u+${row}*${layer.input}u+${k}]`,
                     right: (k, col) => `bound.memory[${layer.weight}u+${k}*${layer.width}u+${col}]`,
-                    store: `let z=value+bound.memory[${layer.bias}u+col]; let index=row*${layer.width}u+col; bound.memory[${layer.pre}u+index]=z; bound.memory[${layer.activation}u+index]=${last ? "z" : "z/(1.0+exp(-z))"};`,
+                    store: `let z=value+bound.memory[${layer.bias}u+col]; let index=row*${layer.width}u+col; bound.memory[${layer.pre}u+index]=z; bound.memory[${layer.activation}u+index]=${last ? "z" : "swish(z)"};`,
                 });
                 const name = `${network === l.p ? "policy" : "value"}/forward/${i}`;
                 if (layer.samples % 4 === 0 && layer.width % 4 === 0 && layer.input % 4 === 0) {
@@ -381,7 +357,7 @@ export class PPO {
                             leftStride: layer.input,
                             rightOffset: layer.weight,
                             rightStride: layer.width,
-                            store: `let index=row*${layer.width}u+col;let z=value+${packedRead(layer.bias, "col")};bound.memory[(${layer.pre}u+index)/4u]=z;bound.memory[(${layer.activation}u+index)/4u]=${last ? "z" : "z/(vec4f(1.0)+exp(-z))"};`,
+                            store: `let index=row*${layer.width}u+col;let z=value+${packedRead(layer.bias, "col")};bound.memory[(${layer.pre}u+index)/4u]=z;bound.memory[(${layer.activation}u+index)/4u]=${last ? "z" : "swish4(z)"};`,
                         }),
                         name,
                     );
@@ -609,7 +585,7 @@ export class PPO {
                             `bound.memory[${layer.delta}u+${row}*${layer.width}u+${k}]`,
                         right: (k, col) =>
                             `bound.memory[${layer.weight}u+${col}*${layer.width}u+${k}]`,
-                        store: `let index=row*${layer.input}u+col; let z=bound.memory[${previous.pre}u+index]; let s=1.0/(1.0+exp(-z)); bound.memory[${previous.delta}u+index]=value*(s+z*s*(1.0-s));`,
+                        store: `let index=row*${layer.input}u+col; let z=bound.memory[${previous.pre}u+index]; bound.memory[${previous.delta}u+index]=value*swishDerivative(z);`,
                     });
                     if (samples % 4 === 0 && layer.input % 4 === 0 && layer.width % 4 === 0) {
                         addPacked(
@@ -623,7 +599,7 @@ export class PPO {
                                 leftStride: layer.width,
                                 rightOffset: layer.weight,
                                 rightStride: layer.width,
-                                store: `let index=row*${layer.input}u+col;let z=bound.memory[(${previous.pre}u+index)/4u];let s=vec4f(1.0)/(vec4f(1.0)+exp(-z));bound.memory[(${previous.delta}u+index)/4u]=value*(s+z*s*(vec4f(1.0)-s));`,
+                                store: `let index=row*${layer.input}u+col;let z=bound.memory[(${previous.pre}u+index)/4u];bound.memory[(${previous.delta}u+index)/4u]=value*swishDerivative4(z);`,
                             }),
                             `${name}/delta`,
                         );
@@ -716,7 +692,7 @@ export class PPO {
                             ];
                     inferenceBindings.$.memory[d.u32(layer.activation) + id.x] = last
                         ? z
-                        : z * sigmoid(z);
+                        : swishProduct(z);
                 }),
                 count * layer.width,
             );

@@ -2,6 +2,7 @@ import { BODY_LAYOUT, CartpoleBatch } from "@dylanebert/shallot-gpu-physics";
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import * as std from "typegpu/std";
+import { gaussianTolerance } from "./math";
 
 export interface BoxSpace {
     readonly shape: readonly number[];
@@ -142,10 +143,9 @@ const evaluate = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globa
         const omega = layout.$.results[w].observation[4];
         const action = layout.$.actions[w];
         // Playground tolerance: Gaussian with value_at_margin=0.1; quadratic control.
-        const centered = (1 + std.exp(-0.5 * (x / 2) * (x / 2) * 4.605170185988092)) / 2;
+        const centered = (1 + gaussianTolerance(x / 2)) / 2;
         const smallControl = (4 + std.max(0, 1 - action * action)) / 5;
-        const smallVelocity =
-            (1 + std.exp(-0.5 * (omega / 5) * (omega / 5) * 4.605170185988092)) / 2;
+        const smallVelocity = (1 + gaussianTolerance(omega / 5)) / 2;
         layout.$.results[w].reward = std.select(
             0,
             ((cosine + 1) / 2) * centered * smallControl * smallVelocity,

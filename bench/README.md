@@ -1,73 +1,163 @@
-# Cartpole environment throughput
+# Benchmarks
 
-Run qualification on omarchy from a scratch checkout, after the package checks:
+Run from a Linux scratch checkout on omarchy after the package checks:
+
+```sh
+bun check
+bun run lint
+bun run test
+```
+
+These are benchmarks, not tests. Keep logs outside tracked source and record
+hosts, adapters, drivers, versions, seeds, boundaries and results in the commit
+that uses them. Do not pool load-invalid attempts with valid runs.
+
+## Reference setup
+
+The reference scripts use `~/kex/reference/mujoco-playground/.venv/bin/python`.
+Install the reference's CUDA dependencies in that venv, not system Python or
+CPU JAX. Check that its MJX, Warp and JAX CUDA packages are compatible; the
+reference lockfile alone may not provide a working combination. For example:
+
+```sh
+uv sync --extra cuda
+uv pip install 'mujoco==3.17.0' 'mujoco-mjx==3.17.0' 'mujoco-warp==3.17.0' 'warp-lang==1.18.0' 'jax[cuda12]==0.12.0.1'
+```
+
+`train_playground.py` documents its initialization/import compatibility shims.
+Check those paths and installed versions before running the comparison; do not
+edit the reference training math or silently override its precision.
+
+## Environment throughput
+
+Rerun the reference rollout sweep when comparing environment changes:
 
 ```sh
 bash bench/qualify-playground.sh
 ```
 
-Run detached through `bun /Users/dylan.ebert/kex/scripts/herdr/notify.ts <label> -- ssh omarchy '<command>'` from the Mac. The Playground-only supervisor retries fresh runs for at most 60 minutes total, stopping at the first whole-run load-valid result. Each attempt starts on the unchanged once-a-minute interval gate. Its own process tree is excluded; any sampled competing interval CPU above 100% invalidates the whole run. Every attempt's log and outcome is retained under `playground-correction/<session>/`. It does not rerun the port or physics, or require within-pair 5% agreement. Compare the corrected Playground result with the standing load-valid port evidence at 2048 worlds, retaining every other row; commit `34a128d` records the revised dominance criterion and earlier evidence.
+`qualify-playground.sh` retries fresh attempts for at most 60 minutes total,
+stopping at the first whole-run load-valid sweep. Each attempt starts on the
+once-a-minute interval gate; any sampled competing interval CPU above 100%
+invalidates the run. Its own process tree is excluded. Logs and outcomes stay
+under `playground-correction/<session>/`.
 
-The old pair/all-pairs/24-hour scripts remain as historical tooling, not this correction's procedure. Earlier Playground logs with a Python boundary every 30 steps are superseded, not reclassified or overwritten.
-
-`playground.py` runs with `~/kex/reference/mujoco-playground/.venv/bin/python` from that reference checkout. Use uv to install its CUDA dependencies in that venv. The measured setup, after `uv sync --extra cuda`, uses:
-
-```sh
-uv pip install 'mujoco==3.17.0' 'mujoco-mjx==3.17.0' 'mujoco-warp==3.17.0' 'warp-lang==1.18.0' 'jax[cuda12]==0.12.0.1'
-```
-
-The standalone `mujoco-warp` package is also required by Playground's model setup. The reference's lockfile may not provide mutually compatible MJX, Warp and JAX CUDA plugin versions; record the actual installed versions with the results. Do not substitute system Python or CPU JAX.
-
-Port standalone commands require the TypeGPU preload:
+Rerun port environment or physics-only sweeps with the TypeGPU preload:
 
 ```sh
 bun --preload ./bench/preload.ts bench/environment.ts
 bun --preload ./bench/preload.ts bench/environment.ts --physics-only
 ```
 
-Both accept explicit world counts after the options. `--diagnostic` must precede `--physics-only` and permits ungated Mac diagnostics, not qualification. No optimization should go to the 4090 without alternating Mac before/after pairs and stage timestamps supporting it.
+These refuse a busy start and mark load-invalid runs; retry rather than pool
+them. Both accept explicit world counts after the options. Mac diagnostics
+require `--diagnostic` before `--physics-only`; they are not qualification.
+
+Environment boundaries:
+
+- Port synchronized: sum of submit-through-completion intervals, encoding excluded.
+- Port asynchronous: first submit through final completion, subsequent encoding/submission included, no intermediate waits.
+- Playground: Vmap/Episode/AutoReset wrappers, `full_reset=False`, `impl="warp"`; one compiled call nests 16 unrolls of 30 steps. Policy and learner are excluded. Twenty-two asynchronous calls end with one synchronization.
+- Throughput excludes reset, compilation and at least two seconds of warmup. Actions are zero. Timestamp profiling is a separate original-start rollout; query readback is not part of stage durations. Normal stepping has no profiling/readback.
+- Physics-only omits environment kernels and automatic reset and starts upright. The environment sweep starts randomized. Compare individual stages as well as totals because trajectories affect cost.
 
 ## Learner throughput
 
-From a Linux scratch checkout with the reference venv above:
+Rerun the default-versus-highest reference precision comparison and the port
+under one load-gated 60-minute cap:
 
 ```sh
 bash bench/qualify-precision.sh
 ```
 
-This runs package checks, then load-gated Brax default precision, Brax `highest`,
-and port measurements under one 60-minute cap. Logs, source hashes and attempt
-outcomes stay under `learner-runs/`. `qualify-learner.sh brax|port|profile`
-runs one boundary separately; `profile` is a short kernel diagnostic, not a
-whole-update throughput measurement.
+For a focused repeat of one boundary, use `qualify-learner.sh`:
 
-`learner.ts` times alternating whole iterations and update-only calls after
-warmup at 2048 environments. `iteration.ts` supplies benchmark-only device RNG,
-network initialization and rollout coupling; it is not a training CLI.
+```sh
+bash bench/qualify-learner.sh brax
+bash bench/qualify-learner.sh port
+bash bench/qualify-learner.sh profile
+```
+
+`profile` is a short kernel diagnostic, not whole-update throughput. Logs,
+source hashes and attempt outcomes stay under `learner-runs/`.
+
+`learner.ts` alternates whole iterations and update-only calls after warmup at
+2048 worlds. `iteration.ts` re-exports the production device rollout coupling.
 `learner_brax.py` times the original Brax epoch and an AST-extracted unchanged
-update suffix. It records installed versions, precision and compiled matmul
-lines; the initialization-only JAX replication compatibility shim is outside
-timing. Both count the 983040-sample batch once despite sixteen SGD epochs.
-Update-only inputs are already resident; whole iterations include rollout.
-Port timings include command encoding/submission and final completion, with no
-intermediate readback. Random draws and permutations are included in updates.
+update suffix, recording precision and compiled matmul lines. Initialization
+compatibility work is outside timing. Count the 983040-sample batch once,
+despite sixteen SGD epochs. Update-only inputs are resident; whole iterations
+include rollout. Port times include encoding/submission and final completion,
+without intermediate readback. Random draws and permutations are included.
 
-For Mac diagnostics only:
+For ungated Mac diagnostics:
 
 ```sh
 bun --preload ./bench/preload.ts bench/learner.ts --diagnostic
 bun --preload ./bench/preload.ts bench/learner.ts --diagnostic --profile
 ```
 
-Each run also samples one minibatch's per-kernel GPU timestamps separately from
-wall timing. Dawn timestamp quantization can report zero for short kernels;
-these samples are not summed or substituted for full-update wall time.
+Per-kernel timestamps sample one minibatch separately. Dawn quantization can
+report zero for short kernels; do not sum these instead of whole-update wall time.
 
-## Boundaries
+## Full-training comparison
 
-- Port synchronized: sum of 10200 submit-through-completion intervals, encoding excluded.
-- Port asynchronous: first submit through final completion of 10200 steps, subsequent encoding/submission included, no intermediate waits.
-- Playground: trainer Vmap/Episode/AutoReset wrappers, default `full_reset=False`, `impl="warp"`. One compiled call nests an outer scan of 16 unrolls, each containing a 30-step scan, returning observation/reward/done transitions: 16 × 30 = 480 steps/call. This is PPO's `batch_size * num_minibatches // num_envs` at 2048 (1024 × 32 / 2048 = 16), held fixed at every sweep count. Twenty-two asynchronous calls (10560 steps, at least 10200) end with one synchronization. This matches the trainer's rollout nesting within its compiled epoch, not the complete epoch: policy and learner remain excluded. The earlier 340 Python calls of only 30 steps paid host boundaries that PPO does not and are superseded.
-- All exclude initial reset, compilation and at least two seconds of warmup. All use fixed zero actions. The port resets freshly at 600 steps; Playground restores cached initial data/observations at 1000. Port dt=1/60 with four substeps; Playground dt=0.01. The port omits joint damping and has Shallot's rather than MuJoCo's limit response.
-- Timestamp profiling is a separate 1020-step original-start rollout, not throughput. `resetSpan` includes two empty bracketing passes because the upstream reset has no timestamp hook. Other stages sum pass durations. Query resolve/readback is excluded from stage sums. Normal `encode` has no timestamp instrumentation or readback.
-- Physics-only uses the upstream upright initial state and omits environment kernels and automatic reset; the environment starts from its seeded randomized state. Report the individual physics stages on both, not just their total difference, so trajectory-dependent stage costs are visible.
+Rerun three seeded reference and port jobs with `qualify-training.sh`:
+
+```sh
+bash bench/qualify-training.sh playground
+BENCH_THRESHOLD=R bash bench/qualify-training.sh port
+```
+
+Each job runs seeds 0, 1 and 2, with the interval-CPU start gate, once-minute
+monitoring, invalid-run retries and one 60-minute cap including gates/retries.
+Set R to 95% of the median of the three reference final rewards per step.
+Record first-observed threshold time and schedule-end time, plus actual
+training steps divided by each full wall interval. Do not use Brax's reported
+`training/sps`, whose numerator includes resets not timed by its denominator.
+Logs and checkpoints stay under `training-runs/`.
+
+The reference wrapper enters Playground's unchanged CLI PPO trainer and
+stochastic evaluator, observing progress and skipping post-training video.
+The port trains and writes checkpoints plus a four-world live record:
+
+```sh
+bun run cli train cartpole --seed 0 --out training-runs/mac-0 --threshold R
+bun run cli watch training-runs/mac-0/train.slrl
+```
+
+Repeat Mac seeds sequentially, without concurrent project GPU tests or
+benchmarks. Do not claim Linux load qualification for Mac diagnostics.
+
+Training requests 60M steps at 2048 worlds, with 128 stochastic evaluation
+worlds and ten evaluations including initial. Reproduce Brax's rounding:
+`ceil(60M / (9 * 983040 * 10))` iterations per reset epoch, ten reset epochs
+per evaluation. Reset training worlds after each iteration, retaining learner
+state. Compare mean reward per episode step, not raw returns. Deployment's
+deterministic policy is a separate evaluation.
+
+Reference wall starts on entering the trainer, after environment/config
+construction; port wall starts on entering `train`, before GPU construction.
+Both include compilation, training, evaluation and checkpoints; the port also
+includes recording readback/file append between iterations. Imports, CLI
+startup and gate waits are outside. Persistent compilation caches are not
+cleared. No port readback occurs inside production PPO iterations.
+
+Name task differences when reporting comparisons: port 60 Hz/four substeps
+and 600-step episodes versus reference 100 Hz/1000-step episodes (both 10 s);
+no joint damping versus 2e-6/5e-4; Box3D versus MuJoCo limit response; fresh
+versus cached autoresets; float32 port kernels versus JAX default precision
+permitting TF32. This is not a cross-engine physics-parity claim.
+
+## Recording overhead
+
+Rerun alternating recording-off/on pairs on Mac after changing the recorder:
+
+```sh
+bun --preload ./bench/preload.ts bench/recording.ts
+```
+
+This measures the same port workload with and without four recorded worlds.
+Keep its end-to-end append/readback boundary distinct from GPU timestamps.
+Historical one-shot capture/localization tools and their evidence are in the
+commits that used them; permanent numerical regressions live in `tests/`.

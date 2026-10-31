@@ -48,7 +48,7 @@ Each evaluation prints JSON with environment steps, reward per step, wall second
 
 Checkpoint `checkpoint-STEPS.json` describes the `shallot-ppo-1` layout and matching `.bin`: little-endian float32 parameter/gradient/Adam-moment/normalizer storage through `deviation`, followed at `countersOffset` by three uint32 counters (normalizer count low/high and Adam step). Scratch activations and rollouts are not saved. Checkpoints support policy loading; the CLI does not resume training.
 
-`bench/qualify-training.sh playground` and `BENCH_THRESHOLD=R bash bench/qualify-training.sh port` run seeds 0, 1 and 2 on omarchy, with the existing interval-CPU gate, once-a-minute load monitoring, invalid-run retries and a total 60-minute cap per job. These are benchmarks, not tests. The reference wrapper enters Playground's CLI trainer without changing its training/evaluation configuration or precision, skips post-training video, and records compatibility accommodations in its source. See `bench/training.md` for the measured boundaries and results.
+`bench/qualify-training.sh playground` and `BENCH_THRESHOLD=R bash bench/qualify-training.sh port` run seeds 0, 1 and 2 on omarchy, with the existing interval-CPU gate, once-a-minute load monitoring, invalid-run retries and a total 60-minute cap per job. These are benchmarks, not tests. The reference wrapper enters Playground's CLI trainer without changing its training/evaluation configuration or precision, skips post-training video, and records compatibility accommodations in its source. See `bench/README.md` for comparison setup and measurement boundaries; results belong in the commit that records the run.
 
 ## Watch and replay
 

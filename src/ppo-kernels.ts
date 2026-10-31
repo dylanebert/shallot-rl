@@ -1,5 +1,6 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
+import { swish, swishDerivative } from "./math";
 
 export const rawCompute = (source: string, workgroupSize = 128) =>
     tgpu.computeFn({
@@ -66,7 +67,7 @@ export function matmul(options: {
             workgroupBarrier();
         }
         ${Array.from({ length: tm / 8 }, (_, r) => Array.from({ length: tn / 16 }, (_, c) => `{let row=rowBase+local/16u+${r * 8}u;let col=colBase+local%16u+${c * 16}u;let value=acc${(r * tn) / 16 + c};${output}}`).join("\n")).join("\n")}
-    }`).$uses({ a, b, bound: options.bound });
+    }`).$uses({ a, b, bound: options.bound, swish, swishDerivative });
     return { kernel, count: tiles * Math.ceil(k / split) * 128 };
 }
 

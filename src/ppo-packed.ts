@@ -1,5 +1,6 @@
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
+import { swish4, swishDerivative4 } from "./math";
 import { rawCompute } from "./ppo-kernels";
 
 export function packedRead(offset: number, index: string) {
@@ -106,6 +107,6 @@ export function packedMatmul(options: {
         ${Array.from({ length: 4 }, (_, r) => `{let row=rowBase+lr*4u+${r}u;let col=colBase+lc*4u;if(row<${m}u && col<${n}u){let value=acc${r};${store}}}`).join("\n")}
     }`,
         64,
-    ).$uses({ a, b, bound });
+    ).$uses({ a, b, bound, swish4, swishDerivative4 });
     return { kernel, count: tiles * Math.ceil(k / split) * 128 };
 }
