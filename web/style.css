@@ -33,7 +33,7 @@ svg { width: 100%; display: block; }
 svg polyline { stroke: #d49560; stroke-width: 1; fill: none; }
 svg text { fill: #a08c78; font: 12px Mono, ui-monospace, monospace; }
 #transport { margin-top: 16px; }
-#progress, #checkpoint-info { display: block; }
+#progress { display: block; }
 [hidden] { display: none !important; }
 select:hover { border-color: #a08c78; }
 @media (max-width: 480px), (pointer: coarse) { select { min-height: 44px; } }

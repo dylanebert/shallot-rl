@@ -9,6 +9,10 @@ const replay = new URL(location.href).searchParams.get("replay");
 const params = new URL(location.href).searchParams;
 const checkpointSelect = document.querySelector<HTMLSelectElement>("#checkpoint")!;
 const seriesSelect = document.querySelector<HTMLSelectElement>("#series")!;
+const compactSteps = new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+});
 seriesSelect.replaceChildren(
     ...series.map(
         ([key, title]) => new Option(key.startsWith("eval/") ? "Eval reward / step" : title, key),
@@ -65,14 +69,6 @@ async function updateRun() {
         .split("\n")
         .filter(Boolean)
         .map((line: string) => JSON.parse(line));
-    const evaluation = evaluations.find(
-        (row: { steps: number }) => row.steps === Number(params.get("checkpoint")?.slice(11, -4)),
-    );
-    const checkpointInfo = document.querySelector<HTMLOutputElement>("#checkpoint-info")!;
-    checkpointInfo.hidden = !replay;
-    checkpointInfo.value = evaluation
-        ? `${evaluation.steps.toLocaleString("en-US")} environment steps · eval reward / step ${evaluation.rewardPerStep.toFixed(3)}`
-        : "Evaluation unavailable";
     drawCurves(
         run.metrics,
         run.evaluations,
@@ -94,7 +90,7 @@ async function updateRun() {
                     (row: { steps: number }) => row.steps === steps,
                 );
                 return new Option(
-                    `${steps.toLocaleString("en-US")} steps · reward ${evaluation ? evaluation.rewardPerStep.toFixed(3) : "unavailable"}`,
+                    `${compactSteps.format(steps)} steps · ${evaluation ? evaluation.rewardPerStep.toFixed(3) : "n/a"}`,
                     name,
                 );
             }),

@@ -133,9 +133,13 @@ try {
                     row.steps === Number(run.checkpoints.at(-1).slice(11, -4)),
             );
         check(
-            (await page.locator("#checkpoint-info").textContent()) ===
-                `${evaluation.steps.toLocaleString("en-US")} environment steps · eval reward / step ${evaluation.rewardPerStep.toFixed(3)}`,
-            "checkpoint explains its environment steps and exact evaluation reward",
+            (await page.locator("#checkpoint option:checked").textContent()) ===
+                `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(evaluation.steps)} steps · ${evaluation.rewardPerStep.toFixed(3)}`,
+            "checkpoint option states compact environment steps and evaluation reward",
+        );
+        check(
+            (await page.locator("#checkpoint-info, #run output:not(#progress)").count()) === 0,
+            "checkpoint facts appear once, without a repeated output line",
         );
         check(
             (await page.locator("#progress").textContent())!.includes(
@@ -178,6 +182,7 @@ try {
                     "live follows newest recorded frame",
                 );
             }
+            await page.evaluate(() => document.fonts.ready);
             const geometry = await page.evaluate(() => {
                 const scene = document.querySelector("#framing")!.getBoundingClientRect();
                 const panel = document.querySelector("aside")!;
@@ -185,7 +190,30 @@ try {
                 const canvas = document.querySelector("canvas")!.getBoundingClientRect();
                 const svg = document.querySelector("svg")!;
                 const plot = svg.getBoundingClientRect();
+                const select = document.querySelector<HTMLSelectElement>("#checkpoint")!;
+                const style = getComputedStyle(select);
+                const measure = document.createElement("span");
+                measure.style.font = style.font;
+                measure.style.whiteSpace = "pre";
+                document.body.append(measure);
+                // Keep 24px clear for the native select arrow as well as authored padding.
+                const fieldWidth =
+                    select.clientWidth -
+                    parseFloat(style.paddingLeft) -
+                    parseFloat(style.paddingRight) -
+                    24;
+                const optionsFit = [...select.options].every((option) => {
+                    measure.textContent = option.text;
+                    return measure.getBoundingClientRect().width <= fieldWidth;
+                });
+                measure.remove();
                 return {
+                    optionsFit,
+                    fixedField:
+                        box.width === Math.min(360, innerWidth - 32) &&
+                        getComputedStyle(select.parentElement!).gridTemplateColumns.split(
+                            " ",
+                        )[0] === "144px",
                     separate: scene.right <= box.left || scene.top >= box.bottom,
                     canvas:
                         canvas.left === 0 &&
