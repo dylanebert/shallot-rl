@@ -80,7 +80,7 @@ async function updateRun() {
     const checkpointStep = Number(params.get("checkpoint")?.slice(11, -4));
     evaluationMean = evaluations.find(
         (row: { steps: number }) => row.steps === checkpointStep,
-    )?.episodeReward;
+    )?.rewardPerStep;
     const remaining = steps
         ? Math.max(
               0,
@@ -91,7 +91,7 @@ async function updateRun() {
         `${runComplete ? "Finished" : "Training"} · Eval reward / step ${latest ? latest.rewardPerStep.toFixed(3) : "pending"}` +
         (runComplete
             ? ""
-            : ` · ${steps.toLocaleString("en-US")} / ${SCHEDULE_STEPS.toLocaleString("en-US")} environment steps · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
+            : `\n${compactSteps.format(steps)} of ${compactSteps.format(SCHEDULE_STEPS)} steps · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
     drawCurves(
         run.metrics,
         run.evaluations,
@@ -203,9 +203,9 @@ function show(): void {
         : environmentStep(index);
     markStep();
     scrub.value = String(replay ? index : shownStep);
-    document.querySelector<HTMLOutputElement>("#step-value")!.value = (
-        replay ? index + 1 : shownStep
-    ).toLocaleString("en-US");
+    document.querySelector<HTMLOutputElement>("#step-value")!.value = replay
+        ? String(index + 1)
+        : compactSteps.format(shownStep);
     void showRewards(index).catch(showError);
     document.body.dataset.frame = String(index);
 }
@@ -239,20 +239,22 @@ async function showRewards(index: number): Promise<void> {
             if (!bytes) return;
             frames.push(readFrame(record.header, bytes));
         }
-        const rewards = episodeRewards(frames);
+        const rewards = episodeRewards(frames).map((sum, w) => sum / frames.at(-1)![w].episodeStep);
         const host = document.querySelector<HTMLElement>("#episode-rewards")!;
         host.style.gridTemplateColumns = `repeat(${rewards.length}, 1fr)`;
         host.replaceChildren(
-            ...rewards.map((reward, w) => {
+            ...rewards.map((reward) => {
                 const output = document.createElement("output");
                 output.dataset.reward = String(reward);
-                output.textContent = `World ${w + 1} · Episode reward ${reward.toFixed(2)}`;
+                output.textContent = reward.toFixed(3);
                 return output;
             }),
         );
         const closing = document.querySelector<HTMLOutputElement>("#closing-reward")!;
         closing.hidden = !replay || index !== record.length - 1;
-        closing.value = `Replay episode reward ${rewards[0].toFixed(2)} · Evaluation mean ${evaluationMean?.toFixed(2) ?? "pending"}`;
+        host.hidden = !closing.hidden;
+        document.querySelector<HTMLElement>("#reward-label")!.hidden = !closing.hidden;
+        closing.value = `Replay reward / step ${rewards[0].toFixed(3)} · Evaluation ${evaluationMean?.toFixed(3) ?? "pending"}`;
         rewardIndex = index;
         host.dataset.frame = String(index);
     } finally {

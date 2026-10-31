@@ -66,7 +66,7 @@ try {
             );
             check(
                 progress.includes(
-                    `${metric.steps.toLocaleString("en-US")} / 88,473,600 environment steps`,
+                    `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(metric.steps)} of 88.5M steps`,
                 ) &&
                     progress.includes(
                         `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`,
@@ -124,8 +124,28 @@ try {
             rewardFrame
         )
             check(
-                JSON.stringify(displayedRewards) === JSON.stringify(sums),
-                "each training reward equals its current recorded episode sum",
+                JSON.stringify(displayedRewards) ===
+                    JSON.stringify(sums.map((sum, w) => sum / previousSteps[w])),
+                "each training reward is mean reward per step over its current episode",
+            );
+        const rewardRow = await page.locator("#episode-rewards").evaluate((host: HTMLElement) => ({
+            label: document.querySelector("#reward-label")?.textContent,
+            values: [...host.querySelectorAll("output")].every(
+                (output) =>
+                    /^\d+\.\d{3}$/.test(output.textContent!) &&
+                    output.getBoundingClientRect().height <= 28,
+            ),
+        }));
+        check(
+            rewardRow.label === "Episode reward / step" && rewardRow.values,
+            "quantity named once; values alone under carts without wrapping",
+        );
+        if (!complete)
+            check(
+                await page
+                    .locator("#progress")
+                    .evaluate((output: HTMLElement) => output.getBoundingClientRect().height <= 40),
+                "training status at most two lines",
             );
         const moment = await page.locator("body").getAttribute("data-frame");
         check(
@@ -138,7 +158,7 @@ try {
             await page.locator("#scrub").fill("1966080");
             await page.waitForFunction(() => document.body.dataset.frame === "480");
             check(
-                (await page.locator("#step-value").textContent()) === "1,966,080",
+                (await page.locator("#step-value").textContent()) === "2M",
                 "training slider reads environment steps",
             );
         }
@@ -302,13 +322,18 @@ try {
         }
         check(
             (await page.locator("#closing-reward").textContent()) ===
-                `Replay episode reward ${sum.toFixed(2)} · Evaluation mean ${evaluation.episodeReward.toFixed(2)}`,
+                `Replay reward / step ${(sum / (lastFrame + 1)).toFixed(3)} · Evaluation ${evaluation.rewardPerStep.toFixed(3)}`,
             "replay ends beside checkpoint evaluation mean with summed episode reward",
         );
         check(
             Number(await page.locator("#episode-rewards output").getAttribute("data-reward")) ===
-                sum,
-            "scene episode reward sums recorded rewards",
+                sum / (lastFrame + 1),
+            "replay scene uses mean reward per step",
+        );
+        check(
+            (await page.locator("#episode-rewards").isHidden()) &&
+                (await page.locator("#closing-reward").isVisible()),
+            "replay closing reward appears once",
         );
         for (const replay of [true, false]) {
             if (!replay) {
@@ -363,6 +388,46 @@ try {
                 measure.remove();
                 return {
                     optionsFit,
+                    slider: (() => {
+                        const input = document.querySelector<HTMLInputElement>("#scrub")!;
+                        if (!input.getBoundingClientRect().height) return true;
+                        const track = input.getBoundingClientRect();
+                        const output = document
+                            .querySelector("#step-value")!
+                            .getBoundingClientRect();
+                        const slider = input.parentElement!;
+                        const thumb = [...document.styleSheets]
+                            .flatMap((sheet) => [...sheet.cssRules])
+                            .find(
+                                (rule) =>
+                                    rule instanceof CSSStyleRule &&
+                                    rule.selectorText.includes("::-webkit-slider-thumb") &&
+                                    rule.style.height !== "",
+                            ) as CSSStyleRule;
+                        const trackRule = [...document.styleSheets]
+                            .flatMap((sheet) => [...sheet.cssRules])
+                            .find(
+                                (rule) =>
+                                    rule instanceof CSSStyleRule &&
+                                    rule.selectorText.includes("::-webkit-slider-runnable-track"),
+                            ) as CSSStyleRule | undefined;
+                        const trackHeight = trackRule
+                            ? parseFloat(trackRule.style.height)
+                            : track.height;
+                        const thumbTop =
+                            track.y +
+                            (track.height - trackHeight) / 2 +
+                            (parseFloat(thumb.style.marginTop) || 0);
+                        return (
+                            thumbTop >= track.top &&
+                            thumbTop + parseFloat(thumb.style.height) <= track.bottom &&
+                            Math.abs(track.y + track.height / 2 - output.y - output.height / 2) <
+                                1 &&
+                            getComputedStyle(slider).gridTemplateColumns.split(" ")[1] === "48px" &&
+                            getComputedStyle(document.querySelector("#step-value")!).textAlign ===
+                                "right"
+                        );
+                    })(),
                     fixedField:
                         box.width === Math.min(360, innerWidth - 32) &&
                         getComputedStyle(select.parentElement!).gridTemplateColumns.split(

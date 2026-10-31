@@ -16,8 +16,9 @@ button:active { background: #2a2420; }
 input { cursor: pointer; accent-color: #d49560; min-width: 0; }
 .slider { display: grid; grid-template-columns: 1fr 48px; align-items: center; gap: 8px; }
 .slider output { text-align: right; }
-input[type=range] { appearance: none; width: 100%; height: 4px; background: #2a2420; border-radius: 2px; }
-input[type=range]::-webkit-slider-thumb { appearance: none; width: 8px; height: 16px; border-radius: 2px; background: #a08c78; }
+input[type=range] { appearance: none; width: 100%; height: 16px; background: none; border-radius: 2px; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; background: #2a2420; border-radius: 2px; }
+input[type=range]::-webkit-slider-thumb { appearance: none; width: 8px; height: 16px; margin-top: -6px; border-radius: 2px; background: #a08c78; }
 input[type=range]:hover::-webkit-slider-thumb { background: #f0e6d6; }
 input[type=range]:active::-webkit-slider-thumb { background: #d49560; }
 output { font: 400 12px/20px Mono, ui-monospace, monospace; }
@@ -33,7 +34,7 @@ svg { width: 100%; display: block; }
 svg polyline { stroke: #d49560; stroke-width: 1; fill: none; }
 svg text { fill: #a08c78; font: 12px Mono, ui-monospace, monospace; }
 #transport { margin-top: 16px; }
-#progress { display: block; }
+#progress { display: block; white-space: pre-line; }
 [hidden] { display: none !important; }
 select:hover { border-color: #a08c78; }
 @media (max-width: 480px), (pointer: coarse) { select { min-height: 44px; } }
@@ -44,5 +45,9 @@ svg circle { fill: #d49560; }
 #episode-rewards { position: absolute; top: 100%; width: 100%; display: grid; gap: 8px; text-align: center; }
 #episode-rewards output { padding: 4px; }
 #closing-reward { position: absolute; top: calc(100% + 64px); width: 100%; text-align: center; }
-.slider { grid-template-columns: 1fr; gap: 4px; }
+#reward-label { position: absolute; top: calc(100% + 32px); width: 100%; text-align: center; font: 400 12px/20px Mono, ui-monospace, monospace; }
+#episode-rewards output { white-space: nowrap; }
+@media (min-width: 481px) { #reward-label { top: calc(50% + 152px); } }
+#closing-reward { white-space: nowrap; }
+@media (max-width: 480px) { #closing-reward { white-space: normal; } }
 @media (min-width: 481px) { #episode-rewards { top: calc(50% + 120px); } #closing-reward { top: calc(50% + 160px); } }
