@@ -3,11 +3,10 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cartpole · Shallot</title><link rel="stylesheet" href="/style.css"></head>
 <body>
 <main id="shell">
-<aside id="context"><h1 id="title">Cartpole</h1><section id="run"><output id="progress"></output></section><h2>Scenes</h2><div id="scene-columns"><span>Steps</span><span>Reward / step</span></div><nav id="scenes" aria-label="Scenes"></nav><output id="status">Loading record…</output></aside>
-<div id="scene"><canvas id="canvas"></canvas><div id="episode-rewards"></div></div>
+<div id="scene"><canvas id="canvas"></canvas></div>
 <section id="timeline" aria-label="Timeline">
-<div id="transport"><span id="axis-label">Environment steps</span><div id="buttons"><button id="start" aria-label="Start" title="Start">|◀</button><button id="back" aria-label="Step back" title="Step back">‹</button><button id="play">Pause</button><button id="forward" aria-label="Step forward" title="Step forward">›</button><button id="end" aria-label="End" title="End">▶|</button></div><output id="position"></output></div>
-<div class="lane"><div class="gutter">Reward / step<output id="reward-range"></output></div><div id="reward-track" class="track"><svg id="reward-curve" preserveAspectRatio="none"></svg><div id="checkpoints"></div><div id="ruler"></div></div></div>
-<div class="lane"><div class="gutter"><select id="series" aria-label="Loss"></select><output id="loss-range"></output></div><div id="loss-track" class="track"><svg id="loss-curve" preserveAspectRatio="none"></svg></div></div>
+<button id="play">Pause</button>
+<div id="reward-track" aria-label="Environment steps"><svg id="reward-curve" preserveAspectRatio="none"></svg><div id="checkpoints"></div><div class="playhead"></div></div>
+<output id="readout">Loading…</output>
 </section></main><script type="module" src="/main.js"></script>
 </body></html>
