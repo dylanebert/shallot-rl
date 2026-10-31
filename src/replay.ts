@@ -25,12 +25,28 @@ export class ReplayScene {
     readoutBounds(w: number): { left: number; right: number; top: number; bottom: number } {
         return { left: this.offset(w) - 2.9, right: this.offset(w) + 2.9, top: -0.3, bottom: -1 };
     }
-    resize(world: World, width: number, height: number): void {
+    resize(
+        world: World,
+        width: number,
+        height: number,
+        region = { x: 0, y: 0, width, height },
+    ): void {
         // Travel, cart half-width, and a flat pole including its capsule cap.
         const halfWidth = ((this.worlds - 1) * 6.6) / 2 + 3.045;
+        const size =
+            (Math.max(2, halfWidth / (region.width / region.height)) * 1.12 * height) /
+            region.height;
+        world.storage(Camera).size.set(this.camera, size);
+        // Move the subject into the free region without clipping the full-canvas clear.
+        const unitsPerPixel = (2 * size) / height;
         world
-            .storage(Camera)
-            .size.set(this.camera, Math.max(2, halfWidth / (width / height)) * 1.12);
+            .storage(Transform)
+            .translation.set(
+                this.camera,
+                (width / 2 - region.x - region.width / 2) * unitsPerPixel,
+                1 + (region.y + region.height / 2 - height / 2) * unitsPerPixel,
+                10,
+            );
     }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {
@@ -50,12 +66,12 @@ export class ReplayScene {
         const camera = world.create();
         this.camera = camera;
         world.add(camera, Camera, { clearColor: 0x191816, mode: CameraMode.Orthographic });
-        this.resize(world, 1, 1);
         world.add(camera, StandardRenderer);
         world.add(camera, Transform, {
             translation: [0, 1, 10],
             rotation: lookAtRotation(0, 1, 10, 0, 1, 0),
         });
+        this.resize(world, 1, 1);
         const materials = world.resource(Materials);
         const cart = materials.add(
             StandardMaterial({ baseColor: [0.72, 0.4, 0.05, 1], perceptualRoughness: 0.38 }),

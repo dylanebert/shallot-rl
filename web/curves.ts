@@ -40,11 +40,11 @@ export function plotSeries(metrics: string, evaluations: string) {
     }));
     const end = Math.max(1, ...curves.flatMap((curve) => curve.points.map((point) => point[0])));
     return curves.map((curve) => {
-        const logarithmic = curve.points.length > 0 && curve.points.every((point) => point[1] > 0);
-        const transform = (value: number) => (logarithmic ? Math.log10(value) : value);
         const values = curve.points.map((point) => point[1]);
         const min = Math.min(...values),
             max = Math.max(...values);
+        const logarithmic = values.length > 0 && min > 0 && max / min >= 100;
+        const transform = (value: number) => (logarithmic ? Math.log10(value) : value);
         return {
             ...curve,
             end,

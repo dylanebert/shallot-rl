@@ -72,6 +72,41 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
             }
         }
     }
+    for (const [width, height, region] of [
+        [1600, 1400, { x: 0, y: 0, width: 1192, height: 1400 }],
+        [390, 844, { x: 0, y: 538.4, width: 390, height: 305.6 }],
+    ] as const) {
+        scene.resize(app.world, width, height, region);
+        const transforms = app.world.storage(Transform);
+        const halfHeight = app.world.storage(Camera).size.get(scene.camera);
+        const project = (x: number, y: number) => [
+            width / 2 +
+                ((x - transforms.translation.x.get(scene.camera)) * height) / (2 * halfHeight),
+            height / 2 -
+                ((y - transforms.translation.y.get(scene.camera)) * height) / (2 * halfHeight),
+        ];
+        const center = project(0, 1);
+        assert.ok(
+            Math.abs(center[0] - (region.x + region.width / 2)) < 0.001,
+            "worlds centered in free region horizontally",
+        );
+        assert.ok(
+            Math.abs(center[1] - (region.y + region.height / 2)) < 0.001,
+            "worlds centered in free region vertically",
+        );
+        for (const x of [scene.offset(0) - 3.045, scene.offset(scene.worlds - 1) + 3.045]) {
+            for (const y of [-0.045, 2.045]) {
+                const point = project(x, y);
+                assert.ok(
+                    point[0] >= region.x &&
+                        point[0] <= region.x + region.width &&
+                        point[1] >= region.y &&
+                        point[1] <= region.y + region.height,
+                    "full pole extents inside free region on full canvas",
+                );
+            }
+        }
+    }
 }
 try {
     checkFraming(scene, app);

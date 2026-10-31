@@ -67,6 +67,8 @@ try {
                     (t) => t.textContent === "Environment steps",
                 ).length,
                 linear: svg.textContent?.includes("Linear"),
+                logNote: svg.textContent?.includes("Log value"),
+                logarithmic: svg.dataset.scale === "Logarithmic",
             }));
             const records = run.metrics
                 .split("\n")
@@ -91,6 +93,7 @@ try {
                 plotted.steps === 1 && !plotted.linear,
                 "steps labeled once; no redundant linear label",
             );
+            check(plotted.logNote === plotted.logarithmic, "axis note appears only for log");
         }
         await page.selectOption("#series", series[0][0]);
         await page.selectOption("#checkpoint", run.checkpoints.at(-1));
@@ -127,7 +130,7 @@ try {
                 );
             }
             const geometry = await page.evaluate(() => {
-                const scene = document.querySelector("#scene")!.getBoundingClientRect();
+                const scene = document.querySelector("#framing")!.getBoundingClientRect();
                 const panel = document.querySelector("aside")!;
                 const box = panel.getBoundingClientRect();
                 const canvas = document.querySelector("canvas")!.getBoundingClientRect();
@@ -135,7 +138,11 @@ try {
                 const plot = svg.getBoundingClientRect();
                 return {
                     separate: scene.right <= box.left || scene.top >= box.bottom,
-                    canvas: canvas.width === scene.width && canvas.height === scene.height,
+                    canvas:
+                        canvas.left === 0 &&
+                        canvas.top === 0 &&
+                        canvas.width === innerWidth &&
+                        canvas.height === innerHeight,
                     visible: scene.height > innerHeight * 0.3 && scene.width > 0,
                     bounded:
                         box.top >= 0 &&
@@ -155,6 +162,25 @@ try {
                         document.querySelectorAll("details details, section summary").length === 0,
                 };
             });
+            const screenshot = await page.screenshot();
+            const uniform = await page.evaluate(async (base64: string) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${base64}`;
+                await image.decode();
+                const canvas = document.createElement("canvas");
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const context = canvas.getContext("2d")!;
+                context.drawImage(image, 0, 0);
+                const pixel = (x: number, y: number) => context.getImageData(x, y, 1, 1).data;
+                const same = (other: Uint8ClampedArray) =>
+                    pixel(8, 8).every((value, channel) => Math.abs(value - other[channel]) <= 1);
+                // The renderer dithers even a constant clear by one channel level.
+                return (
+                    same(pixel(innerWidth - 8, 8)) && same(pixel(8, Math.floor(innerHeight * 0.64)))
+                );
+            }, screenshot.toString("base64"));
+            check(uniform, `${width}: one background across reserved and rendered regions`);
             for (const [claim, ok] of Object.entries(geometry))
                 check(ok === true, `${width} ${replay ? "replay" : "live"}: ${claim}`);
             if (process.env.CAPTURE_DIR && width === 1600)

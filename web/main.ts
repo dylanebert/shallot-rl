@@ -99,9 +99,18 @@ async function poll(): Promise<void> {
         scene = new ReplayScene(header.worlds);
         app = await runApp({ plugins: [scene.plugin] });
         const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
-        new ResizeObserver(() =>
-            scene.resize(app.world, canvas.clientWidth, canvas.clientHeight),
-        ).observe(canvas);
+        const framing = document.querySelector<HTMLElement>("#framing")!;
+        const resize = new ResizeObserver(() => {
+            const region = framing.getBoundingClientRect();
+            scene.resize(app.world, canvas.clientWidth, canvas.clientHeight, {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+            });
+        });
+        resize.observe(canvas);
+        resize.observe(framing);
     }
     if (header) {
         const size = frameBytes(header);

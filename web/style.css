@@ -22,9 +22,10 @@ input[type=range]:hover::-webkit-slider-thumb { background: #f0e6d6; }
 input[type=range]:active::-webkit-slider-thumb { background: #d49560; }
 output { font: 400 12px/20px Mono, ui-monospace, monospace; }
 :focus { outline: none; }
-#scene { position: fixed; top: 0; left: 0; width: calc(100% - 408px - env(safe-area-inset-right)); height: 100%; }
+#scene { position: fixed; inset: 0; }
+#framing { position: absolute; top: 0; left: 0; width: calc(100% - 408px - env(safe-area-inset-right)); height: 100%; pointer-events: none; }
 @media (max-width: 480px), (pointer: coarse) { .row, button, summary { min-height: 44px; } }
-@media (max-width: 480px) { #scene { top: calc(60dvh + 32px + env(safe-area-inset-top)); width: 100%; height: calc(40dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); } aside { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-height: 60dvh; } }
+@media (max-width: 480px) { #framing { top: calc(60dvh + 32px + env(safe-area-inset-top)); width: 100%; height: calc(40dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); } aside { top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); max-height: 60dvh; } }
 
 select { width: 100%; min-width: 0; min-height: 32px; color: inherit; background: #3c322c; border: 1px solid #2a2420; border-radius: 2px; font: inherit; cursor: pointer; }
 button:disabled, select:disabled { color: #a08c78; background: #1c1917; cursor: default; }
