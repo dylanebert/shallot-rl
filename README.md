@@ -50,6 +50,19 @@ Checkpoint `checkpoint-STEPS.json` describes the `shallot-ppo-1` layout and matc
 
 `bench/qualify-training.sh playground` and `BENCH_THRESHOLD=R bash bench/qualify-training.sh port` run seeds 0, 1 and 2 on omarchy, with the existing interval-CPU gate, once-a-minute load monitoring, invalid-run retries and a total 60-minute cap per job. These are benchmarks, not tests. The reference wrapper enters Playground's CLI trainer without changing its training/evaluation configuration or precision, skips post-training video, and records compatibility accommodations in its source. See `bench/README.md` for comparison setup and measurement boundaries; results belong in the commit that records the run.
 
+## Deterministic policy on standard physics
+
+```sh
+bun run cli standard cartpole --checkpoint runs/cartpole-0/checkpoint-88473600.bin --episodes 100 --seed 0 --record standard.slrl
+bun run cli watch standard.slrl
+# Benchmark, not a test: same initial states on both backends.
+bun bench/standard.ts runs/cartpole-0/checkpoint-88473600.bin 100 0
+```
+
+`standard` builds a Shallot World with `StandardPhysicsPlugin` and the public `spawnCartpole`. Each tick reads public transforms and velocities, normalizes the five observations with the checkpoint statistics, runs an independent float32 CPU MLP, and applies `10 * clamp(tanh(mean), -1, 1)` N to the cart. No GPU inference runs in this scene. Episodes last 600 ticks; seeds increment from `--seed`. The JSON output contains each episode's mean reward per step and their mean. The record refuses overwrite and works with the existing viewer; its episode-ending frame retains the final pose (reset happens before the next episode), unlike the GPU environment's same-step autoreset.
+
+The benchmark evaluates deterministic policies on both backends over the requested seeds. It reads each initial state from the port and supplies those same four float32 values to standard physics, then runs separate closed loops. It prints per-episode differences, means, population standard deviations, ranges, host/versions and the checkpoint SHA-256. It exits nonzero if the means differ by more than 5%. No trained checkpoint is required by the tests.
+
 ## Watch and replay
 
 ```sh

@@ -36,6 +36,12 @@ const packed = activationFunctions(d.vec4f, "vec4f", "vec4f(1.0)");
 export const sigmoid = scalar.sigmoid;
 export const swish = scalar.swish;
 export const swishProduct = scalar.product;
+/** CPU float32 form of the bounded product used by inference kernels. */
+export function swishProductCPU(x: number): number {
+    const f = Math.fround;
+    const z = Math.max(f(x), -120);
+    return f(z * f(1 / f(1 + f(Math.exp(-z)))));
+}
 export const swishDerivative = scalar.derivative;
 export const sigmoid4 = packed.sigmoid;
 export const swish4 = packed.swish;

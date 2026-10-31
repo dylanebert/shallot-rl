@@ -32,6 +32,47 @@ if (command === "train" && target === "cartpole") {
         flag("out", `cartpole-${seed}-${Date.now()}`),
         Number.isNaN(threshold) ? undefined : threshold,
     );
+} else if (command === "standard" && target === "cartpole") {
+    const { loadPolicy } = await import("./src/cpu-policy");
+    const { runStandard } = await import("./src/standard");
+    const { headerBytes } = await import("./src/record");
+    const { BODY_LAYOUT } = await import("@dylanebert/shallot-gpu-physics");
+    const policy = await loadPolicy(flag("checkpoint", ""));
+    const episodes = integer("episodes", 1),
+        seed = integer("seed", 0);
+    if (seed > 0xffffffff) throw new Error("Seed must fit u32");
+    const file = flag("record", "standard.slrl");
+    const fd = openSync(file, "wx");
+    const header = {
+        format: "shallot-cartpole-1" as const,
+        worlds: 1,
+        hz: 60,
+        policy: "deterministic",
+        seed,
+        bodyStride: BODY_LAYOUT.stride,
+        position: BODY_LAYOUT.position,
+        rotation: BODY_LAYOUT.rotation,
+        resultBytes: 60,
+    };
+    try {
+        writeSync(fd, headerBytes({ ...header, complete: false }));
+        const returns = await runStandard(policy, episodes, seed, (frame) => {
+            writeSync(fd, frame);
+        });
+        writeSync(fd, headerBytes({ ...header, complete: true }), 0, 256, 0);
+        console.log(
+            JSON.stringify({
+                backend: "standard",
+                episodes,
+                seed,
+                returns,
+                meanReturnPerStep: returns.reduce((a, b) => a + b, 0) / episodes,
+                record: file,
+            }),
+        );
+    } finally {
+        closeSync(fd);
+    }
 } else if (command === "run" && target === "cartpole") {
     const file = flag("record", "cartpole.slrl");
     const worlds = integer("worlds", 2048);
@@ -143,7 +184,7 @@ if (command === "train" && target === "cartpole") {
     console.log(`Replay ${file}: ${server.url}`);
 } else {
     console.log(
-        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli watch <record> [--port 3000]",
+        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record> [--port 3000]",
     );
     process.exitCode = 1;
 }
