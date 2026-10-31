@@ -9,7 +9,8 @@ const browser = await chromium.launch({
     args: ["--enable-unsafe-webgpu", "--use-angle=metal"],
 });
 const url = process.argv[2];
-const directory = "/tmp/rl-ux/captures-3";
+const directory = "/tmp/rl-ux/captures-3-corrections";
+const corrections = new Set<string>();
 await mkdir(directory, { recursive: true });
 try {
     const page = await browser.newPage();
@@ -72,6 +73,70 @@ try {
                     timeline: bounds("timeline"),
                 };
             });
+            const details = await page.evaluate(() => {
+                const reward = document.getElementById("reward-track")!.getBoundingClientRect();
+                const timeline = document.getElementById("timeline")!.getBoundingClientRect();
+                const transport = document.getElementById("transport")!.getBoundingClientRect();
+                const loss = document.getElementById("loss-track")!;
+                const buttons = [...document.querySelectorAll<HTMLElement>("#scenes button")];
+                const rows = buttons.filter((b) => b.dataset.scene);
+                const flat = rows.every((b) => {
+                    const spans = b.querySelectorAll("span");
+                    const first = spans[0].getBoundingClientRect();
+                    const second = spans[1].getBoundingClientRect();
+                    return (
+                        Math.abs(first.y - second.y) < 1 &&
+                        getComputedStyle(b).backgroundColor ===
+                            getComputedStyle(document.getElementById("context")!).backgroundColor &&
+                        getComputedStyle(spans[1]).textAlign === "right" &&
+                        !b.textContent!.includes("reward / step")
+                    );
+                });
+                const ticks = [...document.querySelectorAll<HTMLElement>("#ruler span")].map(
+                    (s) => ({
+                        step: Number(s.dataset.step),
+                        label: s.textContent!,
+                        left: s.getBoundingClientRect().x,
+                    }),
+                );
+                return {
+                    replayLane:
+                        loss.getBoundingClientRect().height === 0 &&
+                        Math.abs(reward.height - (timeline.height - transport.height - 1)) < 2,
+                    ticks:
+                        ticks.length >= 3 &&
+                        ticks.every((t) => Number.isInteger(t.step) && !t.label.includes(".")) &&
+                        ticks
+                            .slice(1)
+                            .every((t, i) => t.step > ticks[i].step && t.left > ticks[i].left) &&
+                        ticks.slice(1).every((t) => t.step % 10 === 0),
+                    outliner:
+                        flat &&
+                        rows.every(
+                            (b) =>
+                                Math.abs(
+                                    b.querySelectorAll("span")[1].getBoundingClientRect().right -
+                                        rows[0].querySelectorAll("span")[1].getBoundingClientRect()
+                                            .right,
+                                ) < 1,
+                        ) &&
+                        getComputedStyle(
+                            buttons.find((b) => b.getAttribute("aria-pressed") === "true")!,
+                        ).borderColor === "rgb(212, 149, 96)" &&
+                        document
+                            .getElementById("scene-columns")
+                            ?.textContent?.includes("Reward / step") &&
+                        buttons[0].textContent === "Training worlds",
+                };
+            });
+            if (!details.outliner)
+                corrections.add(
+                    "scene list is flat, single-line, with a right-aligned reward column and one unit header",
+                );
+            if (replay && !details.replayLane)
+                corrections.add("replay has no loss lane; reward lane takes its height");
+            if (replay && !details.ticks)
+                corrections.add("replay ticks are whole, round steps positioned along the axis");
             assert.equal(state.rewards, replay ? 1 : 4);
             assert.equal(state.playhead, replay ? state.frame : environmentStep(state.frame));
             assert.equal(state.markerEnvironment, state.environment);
@@ -138,6 +203,7 @@ try {
         );
     }
     assert.deepEqual(errors, []);
+    assert.deepEqual([...corrections], [], "pane corrections");
 } finally {
     await browser.close();
 }

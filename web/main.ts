@@ -105,10 +105,10 @@ async function updateRun() {
                     const step = Number(name.slice(11, -4));
                     const evaluation = evaluations.find((row) => row.steps === step);
                     const label = document.createElement("span");
-                    label.textContent = `${compact(step)} steps`;
+                    label.textContent = compact(step);
                     const value = document.createElement("span");
                     value.className = "number";
-                    value.textContent = `${evaluation?.rewardPerStep.toFixed(3) ?? "pending"} reward / step`;
+                    value.textContent = evaluation?.rewardPerStep.toFixed(3) ?? "pending";
                     button.append(label, value);
                 }
                 button.onclick = () => void selectScene(name);
@@ -171,14 +171,19 @@ function drawTimeline() {
         replay ? [] : trainingPoints(run.metrics, run.evaluations, loss.value),
         "loss-range",
     );
-    loss.disabled = !!replay;
-    el("ruler").replaceChildren(
-        ...[0, 0.25, 0.5, 0.75, 1].map((f) => {
-            const span = document.createElement("span");
-            span.textContent = compact(end * f);
-            return span;
-        }),
-    );
+    loss.closest<HTMLElement>(".lane")!.hidden = !!replay;
+    el("timeline").classList.toggle("replay", !!replay);
+    const magnitude = 10 ** Math.floor(Math.log10(end / 5));
+    const interval = Math.max(1, [1, 2, 5, 10].find((n) => n * magnitude >= end / 5)! * magnitude);
+    const ticks = [];
+    for (let step = 0; step <= end; step += interval) {
+        const span = document.createElement("span");
+        span.dataset.step = String(step);
+        span.textContent = replay ? String(step) : compact(step);
+        span.style.left = `${(step / end) * 100}%`;
+        ticks.push(span);
+    }
+    el("ruler").replaceChildren(...ticks);
     el("checkpoints").replaceChildren(
         ...(replay ? [] : run.checkpoints).map((name: string) => {
             const mark = document.createElement("span");
