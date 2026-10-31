@@ -16,29 +16,47 @@ import {
     Transform,
     type World,
 } from "@dylanebert/shallot";
+import { CameraViewport } from "@dylanebert/shallot/rendering";
 import type { RecordedWorld } from "./record";
 
 /** Pose-only scene. No physics plugin or bodies are installed. */
 export class ReplayScene {
     readonly entities: number[][] = [];
     camera = -1;
-    readoutBounds(w: number): { left: number; right: number; top: number; bottom: number } {
-        return { left: this.offset(w) - 2.9, right: this.offset(w) + 2.9, top: -0.3, bottom: -1 };
-    }
+    readonly cameras: number[] = [];
+    readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
     resize(
         world: World,
         width: number,
         height: number,
         region = { x: 0, y: 0, width, height },
     ): void {
-        // Travel, cart half-width, and a flat pole including its capsule cap.
-        const halfWidth = ((this.worlds - 1) * 6.6) / 2 + 3.045;
-        const size =
-            (Math.max(2, halfWidth / (region.width / region.height)) * 1.12 * height) /
-            region.height;
-        world.storage(Camera).size.set(this.camera, size);
-        // Overlay margins constrain scale, never the full-viewport scene center.
-        world.storage(Transform).translation.set(this.camera, 0, 1, 10);
+        const columns = this.worlds === 1 ? 1 : Math.ceil(Math.sqrt(this.worlds));
+        const rows = Math.ceil(this.worlds / columns);
+        this.tiles.length = 0;
+        for (let w = 0; w < this.worlds; w++) {
+            const x = Math.floor(((w % columns) * region.width) / columns);
+            const y = Math.floor((Math.floor(w / columns) * region.height) / rows);
+            const tileWidth = Math.floor((((w % columns) + 1) * region.width) / columns) - x;
+            const tileHeight =
+                Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
+            // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
+            const span = 6.09 * 1.16;
+            const camera = this.cameras[w];
+            world.storage(Camera).size.set(camera, span / 2 / (tileWidth / tileHeight));
+            const viewport = world.storage(CameraViewport);
+            viewport.x.set(camera, x);
+            viewport.y.set(camera, y);
+            viewport.width.set(camera, tileWidth);
+            viewport.height.set(camera, tileHeight);
+            this.tiles.push({
+                x: viewport.x.get(camera),
+                y: viewport.y.get(camera),
+                width: viewport.width.get(camera),
+                height: viewport.height.get(camera),
+                span: (world.storage(Camera).size.get(camera) * 2 * tileWidth) / tileHeight,
+            });
+        }
     }
     readonly plugin: Plugin;
     constructor(readonly worlds: number) {
@@ -55,15 +73,22 @@ export class ReplayScene {
         const sun = world.create();
         world.add(sun, Transform, { rotation: lookAtRotation(0, 0, 0, 1, -2, -0.35) });
         world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance: 6000 });
-        const camera = world.create();
-        this.camera = camera;
-        world.add(camera, Camera, { clearColor: 0x191816, mode: CameraMode.Orthographic });
-        world.add(camera, StandardRenderer);
-        world.add(camera, Transform, {
-            translation: [0, 1, 10],
-            rotation: lookAtRotation(0, 1, 10, 0, 1, 0),
-        });
-        this.resize(world, 1, 1);
+        for (let w = 0; w < this.worlds; w++) {
+            const camera = world.create();
+            this.cameras.push(camera);
+            if (w === 0) this.camera = camera;
+            world.add(camera, Camera, {
+                clearColor: 0x191816,
+                mode: CameraMode.Orthographic,
+                order: w,
+            });
+            world.add(camera, CameraViewport, { x: 0, y: 0, width: 1, height: 1 });
+            world.add(camera, StandardRenderer);
+            world.add(camera, Transform, {
+                translation: [this.offset(w), 1.3, 10],
+                rotation: lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
+            });
+        }
         const materials = world.resource(Materials);
         const cart = materials.add(
             StandardMaterial({ baseColor: [0.72, 0.4, 0.05, 1], perceptualRoughness: 0.38 }),
@@ -102,7 +127,7 @@ export class ReplayScene {
         }
     }
     offset(w: number): number {
-        return (w - (this.worlds - 1) / 2) * 6.6;
+        return (w - (this.worlds - 1) / 2) * 20;
     }
     pose(world: World, frame: RecordedWorld[]): void {
         if (frame.length !== this.worlds) throw new Error("Record world count changed");

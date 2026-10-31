@@ -1,7 +1,7 @@
 import { runApp } from "@dylanebert/shallot";
-import { readFrame } from "../src/record";
+import { type RecordedWorld, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
-import { drawCurves, series } from "./curves";
+import { series, trainingPoints } from "./curves";
 import {
     environmentStep,
     episodeRewards,
@@ -12,74 +12,73 @@ import {
 import { Playback } from "./playback";
 import { RecordSource } from "./record-source";
 
-const replay = new URL(location.href).searchParams.get("replay");
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URL(location.href).searchParams;
-const checkpointSelect = document.querySelector<HTMLSelectElement>("#checkpoint")!;
-const seriesSelect = document.querySelector<HTMLSelectElement>("#series")!;
-const compactSteps = new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-});
-seriesSelect.replaceChildren(
-    ...series.map(
-        ([key, title]) => new Option(key.startsWith("eval/") ? "Eval reward / step" : title, key),
-    ),
-);
-seriesSelect.onchange = () => void updateRun();
-checkpointSelect.onchange = async () => {
-    if (!checkpointSelect.value) {
+const replay = params.get("replay");
+const checkpoint = params.get("checkpoint") || "";
+const compact = (n: number) =>
+    new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+const loss = el<HTMLSelectElement>("series");
+loss.replaceChildren(...series.slice(1).map(([key, title]) => new Option(title, key)));
+let run: any;
+let runComplete = false;
+let shownStep = 0;
+let end = 1;
+let evaluationMean: number | undefined;
+const status = el<HTMLOutputElement>("status");
+const play = el<HTMLButtonElement>("play");
+const record = new RecordSource(`/record?${replay ? `replay=${encodeURIComponent(replay)}` : ""}`);
+const playback = new Playback();
+let scene: ReplayScene;
+let app: Awaited<ReturnType<typeof runApp>>;
+let last = performance.now();
+function chrome(control: HTMLElement) {
+    control.tabIndex = -1;
+    control.addEventListener("pointerup", () => control.blur());
+    control.addEventListener("focus", () => control.blur());
+}
+for (const control of document.querySelectorAll<HTMLElement>("button,select")) chrome(control);
+async function selectScene(name: string) {
+    if (!name) {
         location.search = "";
         return;
     }
-    const checkpoint = checkpointSelect.value;
-    checkpointSelect.disabled = true;
+    for (const button of el("scenes").querySelectorAll("button")) button.disabled = true;
     status.hidden = false;
     status.value = "Recording standard physics…";
     try {
         const response = await fetch("/replay", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ checkpoint, seed: 0 }),
+            body: JSON.stringify({ checkpoint: name, seed: 0 }),
         });
         if (!response.ok) throw new Error(await response.text());
         const { id } = await response.json();
-        location.search = new URLSearchParams({
-            replay: id,
-            checkpoint,
-        }).toString();
+        location.search = new URLSearchParams({ replay: id, checkpoint: name }).toString();
     } catch (error) {
-        status.value = String(error);
-        checkpointSelect.disabled = false;
+        showError(error);
     }
-};
-let runComplete = false;
-let evaluationMean: number | undefined;
-let shownStep = 0;
+}
 async function updateRun() {
-    const response = await fetch("/run", { cache: "no-store" });
-    const run = await response.json();
-    document.querySelector<HTMLElement>("#run")!.hidden = !run;
+    run = await (await fetch("/run", { cache: "no-store" })).json();
     if (!run) {
         runComplete = true;
         return;
     }
     runComplete = run.complete;
-    document.querySelector<HTMLElement>("#title")!.textContent = run.name;
-    const metrics = run.metrics
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line: string) => JSON.parse(line));
+    el("title").textContent = run.name;
+    const rows = (text: string) =>
+        text
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+    const metrics = rows(run.metrics);
+    const evaluations = rows(run.evaluations);
     const steps = metrics.at(-1)?.steps ?? 0;
-    const evaluations = run.evaluations
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line: string) => JSON.parse(line));
     const latest = evaluations.at(-1);
-    const checkpointStep = Number(params.get("checkpoint")?.slice(11, -4));
     evaluationMean = evaluations.find(
-        (row: { steps: number }) => row.steps === checkpointStep,
+        (row) => row.steps === Number(checkpoint.slice(11, -4)),
     )?.rewardPerStep;
     const remaining = steps
         ? Math.max(
@@ -87,105 +86,198 @@ async function updateRun() {
               Math.ceil((metrics.at(-1)["training/walltime"] / steps) * (SCHEDULE_STEPS - steps)),
           )
         : null;
-    document.querySelector<HTMLOutputElement>("#progress")!.value =
-        `${runComplete ? "Finished" : "Training"} · Eval reward / step ${latest ? latest.rewardPerStep.toFixed(3) : "pending"}` +
+    el<HTMLOutputElement>("progress").value =
+        `${runComplete ? "Finished" : "Training"}\nEval reward / step ${latest ? latest.rewardPerStep.toFixed(3) : "pending"}` +
         (runComplete
             ? ""
-            : `\n${compactSteps.format(steps)} of ${compactSteps.format(SCHEDULE_STEPS)} steps · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
-    drawCurves(
-        run.metrics,
-        run.evaluations,
-        document.querySelector<HTMLElement>("#curves")!,
-        seriesSelect.value,
-    );
-    markStep();
-    const previous = checkpointSelect.disabled
-        ? checkpointSelect.value
-        : params.get("checkpoint") || "";
-    if (
-        Array.from(checkpointSelect.options, (option) => option.value).join("\n") !==
-        ["", ...run.checkpoints].join("\n")
-    ) {
-        checkpointSelect.replaceChildren(
-            new Option(runComplete ? "Recorded training worlds" : "Live training worlds", ""),
-            ...run.checkpoints.map((name: string) => {
-                const steps = Number(name.slice(11, -4));
-                const evaluation = evaluations.find(
-                    (row: { steps: number }) => row.steps === steps,
-                );
-                return new Option(
-                    `${compactSteps.format(steps)} steps · ${evaluation ? evaluation.rewardPerStep.toFixed(3) : "n/a"}`,
-                    name,
-                );
+            : `\n${compact(steps)} of ${compact(SCHEDULE_STEPS)} steps\n${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
+    const names = ["", ...run.checkpoints];
+    const host = el("scenes");
+    if (host.dataset.names !== names.join(",")) {
+        host.dataset.names = names.join(",");
+        host.replaceChildren(
+            ...names.map((name) => {
+                const button = document.createElement("button");
+                button.dataset.scene = name;
+                button.setAttribute("aria-pressed", String(name === checkpoint));
+                if (!name) button.textContent = "Training worlds";
+                else {
+                    const step = Number(name.slice(11, -4));
+                    const evaluation = evaluations.find((row) => row.steps === step);
+                    const label = document.createElement("span");
+                    label.textContent = `${compact(step)} steps`;
+                    const value = document.createElement("span");
+                    value.className = "number";
+                    value.textContent = `${evaluation?.rewardPerStep.toFixed(3) ?? "pending"} reward / step`;
+                    button.append(label, value);
+                }
+                button.onclick = () => void selectScene(name);
+                chrome(button);
+                return button;
             }),
         );
     }
-    checkpointSelect.options[0].textContent = runComplete
-        ? "Recorded training worlds"
-        : "Live training worlds";
-    checkpointSelect.value = previous;
+    drawTimeline();
 }
-
-const status = document.querySelector<HTMLOutputElement>("#status")!;
-const scrub = document.querySelector<HTMLInputElement>("#scrub")!;
-const play = document.querySelector<HTMLButtonElement>("#play")!;
-document.querySelector("#step-label")!.textContent = replay ? "Replay step" : "Environment step";
-document.querySelector<HTMLElement>("#transport")!.hidden = !replay;
-const record = new RecordSource(`/record?${replay ? `replay=${encodeURIComponent(replay)}` : ""}`);
-let scene: ReplayScene;
-let app: Awaited<ReturnType<typeof runApp>>;
-const playback = new Playback();
-let last = performance.now();
-async function poll(): Promise<void> {
+function drawLane(id: string, points: [number, number][], rangeId: string) {
+    const svg = document.getElementById(id)!;
+    svg.setAttribute("viewBox", "0 0 1000 100");
+    const values = points.map((p) => p[1]);
+    const min = Math.min(...values),
+        max = Math.max(...values);
+    const logarithmic = min > 0 && max / min >= 100;
+    const transform = (n: number) => (logarithmic ? Math.log10(n) : n);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    path.setAttribute(
+        "points",
+        points
+            .map(
+                ([x, y]) =>
+                    `${(x / end) * 1000},${90 - ((transform(y) - transform(min)) / (transform(max) - transform(min) || 1)) * 80}`,
+            )
+            .join(" "),
+    );
+    svg.replaceChildren(path);
+    if (points.length === 1) {
+        const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        dot.setAttribute("cx", String((points[0][0] / end) * 1000));
+        dot.setAttribute("cy", "50");
+        dot.setAttribute("r", "3");
+        dot.setAttribute("fill", "var(--gold)");
+        svg.append(dot);
+    }
+    el(rangeId).textContent = values.length
+        ? `${min.toPrecision(3)} — ${max.toPrecision(3)}${logarithmic ? " · log" : ""}`
+        : "No measurements";
+}
+function drawTimeline() {
+    if (!run) return;
+    end = replay
+        ? Math.max(1, record.length - 1)
+        : Math.max(
+              1,
+              ...trainingPoints(run.metrics, run.evaluations, loss.value).map((p) => p[0]),
+              environmentStep(Math.max(0, record.length - 1)),
+          );
+    el("axis-label").textContent = replay ? "Episode steps" : "Environment steps";
+    // A replay's reward lane is populated from its recorded episode, not the run's evaluation curve.
+    drawLane(
+        "reward-curve",
+        replay ? replayRewards : trainingPoints(run.metrics, run.evaluations, series[0][0]),
+        "reward-range",
+    );
+    drawLane(
+        "loss-curve",
+        replay ? [] : trainingPoints(run.metrics, run.evaluations, loss.value),
+        "loss-range",
+    );
+    loss.disabled = !!replay;
+    el("ruler").replaceChildren(
+        ...[0, 0.25, 0.5, 0.75, 1].map((f) => {
+            const span = document.createElement("span");
+            span.textContent = compact(end * f);
+            return span;
+        }),
+    );
+    el("checkpoints").replaceChildren(
+        ...(replay ? [] : run.checkpoints).map((name: string) => {
+            const mark = document.createElement("span");
+            mark.className = "checkpoint-mark";
+            mark.style.left = `${(Number(name.slice(11, -4)) / end) * 100}%`;
+            return mark;
+        }),
+    );
+    markStep();
+}
+loss.onchange = drawTimeline;
+const replayRewards: [number, number][] = [];
+async function poll() {
     await record.refresh();
     if (!scene) {
-        // `tick` poses once `scene` is set, so publish it only with its app.
         const next = new ReplayScene(record.header.worlds);
         app = await runApp({ plugins: [next.plugin] });
         scene = next;
-        const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
-        const framing = document.querySelector<HTMLElement>("#framing")!;
-        const resize = new ResizeObserver(() => {
-            const region = framing.getBoundingClientRect();
-            scene.resize(app.world, canvas.clientWidth, canvas.clientHeight, {
-                x: region.x,
-                y: region.y,
-                width: region.width,
-                height: region.height,
-            });
-        });
-        resize.observe(canvas);
-        resize.observe(framing);
+        const canvas = el<HTMLCanvasElement>("canvas");
+        const resize = () => {
+            scene.resize(app.world, canvas.clientWidth, canvas.clientHeight);
+            const host = el("episode-rewards");
+            const columns = scene.worlds === 1 ? 1 : Math.ceil(Math.sqrt(scene.worlds));
+            host.style.gridTemplateColumns = `repeat(${columns},1fr)`;
+            host.style.gridTemplateRows = `repeat(${Math.ceil(scene.worlds / columns)},1fr)`;
+            host.dataset.tiles = JSON.stringify(scene.tiles);
+        };
+        new ResizeObserver(resize).observe(canvas);
+        resize();
+        if (replay) {
+            const frames: RecordedWorld[][] = [];
+            for (let i = 0; i < record.length; i++) {
+                await record.load(i);
+                const bytes = record.frame(i);
+                if (bytes) frames.push(readFrame(record.header, bytes));
+            }
+            for (let i = 0; i < frames.length; i++)
+                replayRewards.push([
+                    i,
+                    episodeRewards(frames.slice(0, i + 1))[0] / frames[i][0].episodeStep,
+                ]);
+        }
     }
-    scrub.min = replay ? "0" : String(STEPS_PER_ITERATION);
-    scrub.step = replay ? "1" : String(STEPS_PER_ITERATION);
-    scrub.max = String(
-        replay ? Math.max(0, record.length - 1) : environmentStep(Math.max(0, record.length - 1)),
-    );
     playback.update(record.length, !record.complete);
-    if (!replay && !record.complete) playback.live();
-    document.querySelector<HTMLElement>("#transport")!.hidden = !replay && !record.complete;
+    if (!replay && !record.complete && following) playback.live();
     await record.load(playback.index);
 }
+let following = true;
 play.onclick = () => {
+    following = false;
     playback.playing = !playback.playing;
 };
-scrub.oninput = () => {
-    playback.scrub(
-        replay
-            ? Number(scrub.value)
-            : Math.min(
-                  record.length - 1,
-                  (Number(scrub.value) / STEPS_PER_ITERATION - 1) * FRAMES_PER_ITERATION,
-              ),
-    );
+function scrub(index: number) {
+    following = false;
+    playback.scrub(Math.max(0, Math.min(record.length - 1, index)));
     show();
-};
-for (const control of document.querySelectorAll<HTMLElement>("button,input,select,summary")) {
-    control.tabIndex = -1;
-    control.addEventListener("pointerup", () => control.blur());
 }
-function show(): void {
+el("start").onclick = () => scrub(0);
+el("end").onclick = () => scrub(record.length - 1);
+el("back").onclick = () => scrub(playback.index - 1);
+el("forward").onclick = () => scrub(playback.index + 1);
+for (const id of ["reward-track", "loss-track"]) {
+    const track = el(id);
+    const at = (event: PointerEvent) => {
+        const bounds = track.getBoundingClientRect();
+        const position =
+            Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * end;
+        scrub(
+            replay
+                ? Math.round(position)
+                : (Math.round(position / STEPS_PER_ITERATION) - 1) * FRAMES_PER_ITERATION,
+        );
+    };
+    track.onpointerdown = (event) => {
+        track.setPointerCapture(event.pointerId);
+        at(event);
+    };
+    track.onpointermove = (event) => {
+        if (track.hasPointerCapture(event.pointerId)) at(event);
+    };
+    track.onpointerup = (event) => track.releasePointerCapture(event.pointerId);
+}
+function markStep() {
+    const position = replay ? playback.index : shownStep;
+    for (const id of ["reward-track", "loss-track"]) {
+        const track = el(id);
+        let marker = track.querySelector<HTMLElement>(".playhead");
+        if (!marker) {
+            marker = document.createElement("div");
+            marker.className = "playhead";
+            track.append(marker);
+        }
+        marker.style.left = `${(position / end) * 100}%`;
+        marker.dataset.step = String(position);
+        marker.dataset.environmentStep = String(shownStep);
+    }
+    el<HTMLOutputElement>("position").value = `${compact(position)} / ${compact(end)}`;
+}
+function show() {
     if (!scene || !record.length) return;
     const index = playback.index;
     const bytes = record.frame(index);
@@ -194,44 +286,22 @@ function show(): void {
         return;
     }
     if (playback.playing) void record.load(index + 60).catch(showError);
-    const frame = readFrame(record.header, bytes);
-    scene.pose(app.world, frame);
+    scene.pose(app.world, readFrame(record.header, bytes));
     status.hidden = true;
     play.textContent = playback.playing ? "Pause" : "Play";
-    shownStep = replay
-        ? Number(params.get("checkpoint")?.slice(11, -4)) || 0
-        : environmentStep(index);
+    shownStep = replay ? Number(checkpoint.slice(11, -4)) || 0 : environmentStep(index);
+    document.body.dataset.environmentStep = String(shownStep);
     markStep();
-    scrub.value = String(replay ? index : shownStep);
-    document.querySelector<HTMLOutputElement>("#step-value")!.value = replay
-        ? String(index + 1)
-        : compactSteps.format(shownStep);
     void showRewards(index).catch(showError);
     document.body.dataset.frame = String(index);
 }
-function markStep(): void {
-    const svg = document.querySelector<SVGElement>("#curves svg");
-    if (!svg) return;
-    let marker = svg.querySelector<SVGLineElement>(".scene-step");
-    if (!marker) {
-        marker = document.createElementNS(svg.namespaceURI, "line") as SVGLineElement;
-        marker.classList.add("scene-step");
-        marker.setAttribute("y1", "20");
-        marker.setAttribute("y2", "92");
-        svg.append(marker);
-    }
-    const x = String(72 + (shownStep / Number(svg.dataset.end)) * 240);
-    marker.setAttribute("x1", x);
-    marker.setAttribute("x2", x);
-    marker.dataset.step = String(shownStep);
-}
 let rewardIndex = -1;
 let rewardsBusy = false;
-async function showRewards(index: number): Promise<void> {
+async function showRewards(index: number) {
     if (rewardIndex === index || rewardsBusy) return;
     rewardsBusy = true;
     try {
-        const frames = [];
+        const frames: RecordedWorld[][] = [];
         const first = replay ? 0 : Math.floor(index / FRAMES_PER_ITERATION) * FRAMES_PER_ITERATION;
         for (let i = first; i <= index; i++) {
             await record.load(i);
@@ -240,28 +310,28 @@ async function showRewards(index: number): Promise<void> {
             frames.push(readFrame(record.header, bytes));
         }
         const rewards = episodeRewards(frames).map((sum, w) => sum / frames.at(-1)![w].episodeStep);
-        const host = document.querySelector<HTMLElement>("#episode-rewards")!;
-        host.style.gridTemplateColumns = `repeat(${rewards.length}, 1fr)`;
+        const host = el("episode-rewards");
         host.replaceChildren(
-            ...rewards.map((reward) => {
+            ...rewards.map((reward, w) => {
                 const output = document.createElement("output");
                 output.dataset.reward = String(reward);
-                output.textContent = reward.toFixed(3);
+                const label = document.createElement("small");
+                label.textContent = replay
+                    ? "Replay · reward / step"
+                    : `World ${w + 1} · reward / step`;
+                output.append(label, reward.toFixed(3));
+                if (replay && index === record.length - 1)
+                    output.append(` · Evaluation ${evaluationMean?.toFixed(3) ?? "pending"}`);
                 return output;
             }),
         );
-        const closing = document.querySelector<HTMLOutputElement>("#closing-reward")!;
-        closing.hidden = !replay || index !== record.length - 1;
-        host.hidden = !closing.hidden;
-        document.querySelector<HTMLElement>("#reward-label")!.hidden = !closing.hidden;
-        closing.value = `Replay reward / step ${rewards[0].toFixed(3)} · Evaluation ${evaluationMean?.toFixed(3) ?? "pending"}`;
-        rewardIndex = index;
         host.dataset.frame = String(index);
+        rewardIndex = index;
     } finally {
         rewardsBusy = false;
     }
 }
-function tick(now: number): void {
+function tick(now: number) {
     if (record.length && scene) {
         if (playback.playing && now - last >= 1000 / record.header.hz) {
             const advance = Math.floor(((now - last) * record.header.hz) / 1000);
@@ -274,11 +344,11 @@ function tick(now: number): void {
     requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
-function showError(error: unknown): void {
+function showError(error: unknown) {
     status.hidden = false;
     status.value = String(error);
 }
-async function follow(): Promise<void> {
+async function follow() {
     try {
         await poll();
         await updateRun();

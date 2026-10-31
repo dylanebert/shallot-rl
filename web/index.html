@@ -2,19 +2,12 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cartpole · Shallot</title><link rel="stylesheet" href="/style.css"></head>
 <body>
-<div id="scene"><canvas id="canvas"></canvas><div id="framing"><span id="reward-label">Episode reward / step</span><div id="episode-rewards"></div><output id="closing-reward" hidden></output></div></div>
-<aside><details open><summary id="title">Cartpole</summary><section>
-<div id="run" hidden>
-<output id="progress"></output>
-<label class="row" for="checkpoint"><span>Scene</span><select id="checkpoint" title="Checkpoint: environment steps · evaluation reward per step"></select></label>
-<label class="row" for="series"><span>Curve</span><select id="series"></select></label>
-<div id="curves"></div>
-</div>
-<div id="transport" hidden>
-<div class="row"><span>Playback</span><button id="play">Pause</button></div>
-<label class="row" for="scrub"><span id="step-label">Step</span><span class="slider"><input id="scrub" type="range" min="0" max="0" value="0" step="1"><output id="step-value">0</output></span></label>
-</div>
-<output id="status">Loading record…</output>
-</section></details></aside>
-<script type="module" src="/main.js"></script>
+<main id="shell">
+<aside id="context"><h1 id="title">Cartpole</h1><section id="run"><output id="progress"></output></section><h2>Scenes</h2><nav id="scenes" aria-label="Scenes"></nav><output id="status">Loading record…</output></aside>
+<div id="scene"><canvas id="canvas"></canvas><div id="episode-rewards"></div></div>
+<section id="timeline" aria-label="Timeline">
+<div id="transport"><span id="axis-label">Environment steps</span><div id="buttons"><button id="start" aria-label="Start" title="Start">|◀</button><button id="back" aria-label="Step back" title="Step back">‹</button><button id="play">Pause</button><button id="forward" aria-label="Step forward" title="Step forward">›</button><button id="end" aria-label="End" title="End">▶|</button></div><output id="position"></output></div>
+<div class="lane"><div class="gutter">Reward / step<output id="reward-range"></output></div><div id="reward-track" class="track"><svg id="reward-curve" preserveAspectRatio="none"></svg><div id="checkpoints"></div><div id="ruler"></div></div></div>
+<div class="lane"><div class="gutter"><select id="series" aria-label="Loss"></select><output id="loss-range"></output></div><div id="loss-track" class="track"><svg id="loss-curve" preserveAspectRatio="none"></svg></div></div>
+</section></main><script type="module" src="/main.js"></script>
 </body></html>
