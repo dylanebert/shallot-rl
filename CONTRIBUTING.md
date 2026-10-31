@@ -12,3 +12,4 @@ bun run test
 - GPU tests run on headless Dawn and refuse missing/null adapters. Compare environment outputs to a float64 CPU reference from Playground, using the same step's body rows, within 1e-5. Physics rollout parity belongs to shallot-gpu-physics.
 - Show new assertions red with their behavior broken and record the result in the commit.
 - Keep dependencies pinned in `bun.lock`; authenticate private Git dependencies through Git's credential helper, not credentials in package files.
+- `bench/` holds benchmarks, not tests. A measurement's method and result belong in the commit that records it; host runs pass the interval-CPU load gate in `bench/load.ts`.
