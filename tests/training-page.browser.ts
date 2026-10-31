@@ -9,7 +9,7 @@ const browser = await chromium.launch({
     args: ["--enable-unsafe-webgpu", "--use-angle=metal"],
 });
 const url = process.argv[2];
-const directory = "/tmp/rl-ux/captures-4";
+const directory = "/tmp/rl-ux/captures-5";
 await mkdir(directory, { recursive: true });
 try {
     const page = await browser.newPage();
@@ -30,9 +30,106 @@ try {
         await page.goto(url);
         const posed = () => page.waitForSelector("body[data-frame]", { timeout: 120000 });
         await posed();
+        const revisionState = () =>
+            page.evaluate(() => {
+                const box = (s: string) => document.querySelector(s)?.getBoundingClientRect();
+                const color = (s: string) => {
+                    const e = document.querySelector(s);
+                    return e && getComputedStyle(e).color;
+                };
+                const controls = box("#transport-controls"),
+                    track = box("#reward-track");
+                const marks = [...document.querySelectorAll<HTMLElement>(".checkpoint-mark")];
+                const curve = document.querySelector<SVGPolylineElement>("#reward-curve polyline");
+                const curveBox = box("#reward-curve");
+                return {
+                    icons:
+                        document.querySelector("#play svg polygon")?.getAttribute("points") ===
+                            "6 3 20 12 6 21 6 3" &&
+                        document.querySelectorAll("#play svg rect").length === 2 &&
+                        !document.querySelector("#play")!.textContent?.trim() &&
+                        box("#play")?.width === 30 &&
+                        box("#play")?.height === 30 &&
+                        getComputedStyle(document.querySelector("#play")!).borderWidth === "0px",
+                    row:
+                        !!controls &&
+                        !!track &&
+                        controls.bottom <= track.top &&
+                        controls.height === 40 &&
+                        Math.abs(box("#play")!.x + 15 - innerWidth / 2) < 1 &&
+                        !!document.querySelector("#transport-controls #readout") &&
+                        track.x === 0 &&
+                        track.width === innerWidth,
+                    colors:
+                        color(".readout-primary") === "rgb(240, 230, 214)" &&
+                        color(".readout-context") === "rgb(160, 140, 120)",
+                    dots:
+                        marks.length > 0 &&
+                        marks.every((mark) => {
+                            const b = mark.getBoundingClientRect();
+                            const points = curve
+                                ? [...Array(curve.points.numberOfItems)].map((_, i) =>
+                                      curve.points.getItem(i),
+                                  )
+                                : [];
+                            return (
+                                getComputedStyle(mark).borderRadius === "50%" &&
+                                !!curveBox &&
+                                points.some(
+                                    (p) =>
+                                        Math.abs(
+                                            b.x +
+                                                b.width / 2 -
+                                                (curveBox.x + (p.x / 1000) * curveBox.width),
+                                        ) < 1 &&
+                                        Math.abs(
+                                            b.y +
+                                                b.height / 2 -
+                                                (curveBox.y + (p.y / 100) * curveBox.height),
+                                        ) < 1,
+                                )
+                            );
+                        }),
+                    dividers:
+                        [...document.querySelectorAll<HTMLElement>(".tile-divider")].length ===
+                            (new URL(location.href).searchParams.has("replay") ? 0 : 2) &&
+                        [...document.querySelectorAll<HTMLElement>(".tile-divider")].every(
+                            (e) =>
+                                getComputedStyle(e).backgroundColor === "rgb(42, 36, 32)" &&
+                                Math.min(e.offsetWidth, e.offsetHeight) === 1,
+                        ),
+                    ruler:
+                        !!document.querySelector(".timeline-ruler") &&
+                        [...document.querySelectorAll(".timeline-tick-label")].some(
+                            (e) => e.textContent === "0",
+                        ) &&
+                        !!document.querySelector('[data-tick-level="minor"]') &&
+                        !!document.querySelector(".timeline-grid-line") &&
+                        color(".timeline-tick-label") === "rgb(160, 140, 120)" &&
+                        getComputedStyle(document.querySelector(".timeline-tick-label")!)
+                            .fontSize === "12px" &&
+                        [...document.querySelectorAll(".timeline-tick-label")].every((e) =>
+                            /^(0|[\d.]+[KM]?)$/.test(e.textContent!),
+                        ),
+                };
+            });
+        const revision = await revisionState();
+        for (const [name, passed] of Object.entries(revision))
+            console.log(`${passed ? "PASS" : "FAIL"} revision: ${name}`);
+        assert.ok(Object.values(revision).every(Boolean), JSON.stringify(revision));
+        for (let toggle = 0; toggle < 2; toggle++) {
+            await page.locator("#play").click();
+            await page.waitForTimeout(100);
+            const playing = await page.locator("#play").getAttribute("data-playing");
+            assert.equal(await page.locator("#play polygon").isVisible(), playing === "false");
+            assert.equal(await page.locator("#play rect").first().isVisible(), playing === "true");
+        }
+        await page.mouse.move(0, 0);
         const run = await (await page.request.get(new URL("/run", url).href)).json();
         const growing = !run.complete;
         const inspect = async (replay: boolean) => {
+            const revision = await revisionState();
+            assert.ok(Object.values(revision).every(Boolean), JSON.stringify(revision));
             const state = await page.evaluate(() => {
                 const view = document.getElementById("scene")!.getBoundingClientRect();
                 const timeline = document.getElementById("timeline")!.getBoundingClientRect();
@@ -72,6 +169,17 @@ try {
                 "polyline",
                 "circle",
                 "script",
+                "transport-controls",
+                "svg",
+                "polygon",
+                "rect",
+                "readout-primary",
+                "readout-context",
+                "timeline-ruler",
+                "timeline-tick",
+                "timeline-tick-label",
+                "timeline-grid-line",
+                "tile-divider",
             ]);
             assert.ok(
                 state.elements.every((name: string) => allowed.has(name)),
@@ -97,7 +205,7 @@ try {
             assert.equal(state.timeline.bottom, height);
             assert.ok(state.timeline.height >= 112, "reward curve has room to show its rise");
             const curve = (await page.locator("#reward-curve").boundingBox())!;
-            assert.ok(curve.height >= 88, "reward curve is at least 88px high");
+            assert.ok(curve.height >= 64, "reward curve has room below its ruler");
             const pixels = await page.evaluate(
                 async (base64: string) => {
                     const image = new Image();
@@ -112,7 +220,6 @@ try {
                     const points = tiles.flatMap((tile: any) => [
                         [tile.x + 8, tile.y + 8],
                         [tile.x + tile.width - 8, tile.y + tile.height - 8],
-                        [tile.x, tile.y],
                     ]);
                     return points.map(([x, y]: number[]) => [
                         ...context.getImageData(x, y, 1, 1).data,
@@ -124,7 +231,7 @@ try {
                 pixels.every((pixel: number[]) =>
                     pixel.every((value, i) => Math.abs(value - pixels[0][i]) <= 1),
                 ),
-                "one background across every tile and the gaps",
+                "one background inside every tile",
             );
             assert.equal(state.tiles.length, replay ? 1 : 4);
             for (const tile of state.tiles) {

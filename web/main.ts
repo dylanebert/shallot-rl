@@ -87,8 +87,38 @@ async function updateRun() {
         dot.setAttribute("fill", "var(--gold)");
         svg.append(dot);
     }
+    const ruler = document.createElement("div");
+    ruler.className = "timeline-ruler";
+    track.querySelectorAll(".timeline-ruler, .timeline-grid-line").forEach((node) => {
+        node.remove();
+    });
+    const rough = end / 8;
+    const power = 10 ** Math.floor(Math.log10(rough));
+    const interval = [1, 2, 5, 10].find((n) => n * power >= rough)! * power;
+    for (let step = 0; step <= end; step += interval / 4) {
+        const major = Math.round(step / (interval / 4)) % 4 === 0;
+        const tick = document.createElement("span");
+        tick.className = "timeline-tick";
+        tick.dataset.tickLevel = major ? "major" : "minor";
+        tick.style.left = `calc(8px + (100% - 16px) * ${step / end})`;
+        if (major) {
+            const label = document.createElement("span");
+            label.className = "timeline-tick-label";
+            label.textContent = compact(step);
+            tick.append(label);
+        }
+        ruler.append(tick);
+        const grid = document.createElement("span");
+        grid.className = "timeline-grid-line";
+        grid.style.left = tick.style.left;
+        track.insertBefore(grid, svg);
+    }
+    track.prepend(ruler);
     el("checkpoints").replaceChildren(
-        ...run.checkpoints.map((name: string) => {
+        ...run.checkpoints.flatMap((name: string) => {
+            const step = Number(name.slice(11, -4));
+            const point = points.find(([x]) => x === step);
+            if (!point) return [];
             const mark = document.createElement("button");
             mark.className = "checkpoint-mark";
             mark.dataset.checkpoint = name;
@@ -97,18 +127,20 @@ async function updateRun() {
                 `Replay checkpoint at ${Number(name.slice(11, -4))} environment steps`,
             );
             mark.setAttribute("aria-pressed", String(name === checkpoint));
-            mark.style.left = `${(Number(name.slice(11, -4)) / end) * 100}%`;
+            const y = 90 - ((point[1] - min) / (max - min || 1)) * 80;
+            mark.style.left = `calc(8px + (100% - 16px) * ${step / end})`;
+            mark.style.top = `calc(30px + (100% - 38px) * ${y / 100})`;
             mark.onpointerdown = (event) => event.stopPropagation();
             mark.onclick = () => void selectCheckpoint(name);
             chrome(mark);
-            return mark;
+            return [mark];
         }),
     );
     markStep();
 }
 function markStep() {
     const marker = track.querySelector<HTMLElement>(".playhead")!;
-    marker.style.left = `${(shownStep / end) * 100}%`;
+    marker.style.left = `calc(8px + (100% - 16px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
     if (!run) return;
     const evaluation = rows(run.evaluations)
@@ -123,11 +155,17 @@ function markStep() {
               ),
           )
         : null;
-    readout.value =
-        `${evaluation ? evaluation.rewardPerStep.toFixed(3) : "pending"} reward / step · ${compact(shownStep)} steps` +
+    const primary = document.createElement("span");
+    primary.className = "readout-primary";
+    primary.textContent = evaluation ? evaluation.rewardPerStep.toFixed(3) : "pending";
+    const context = document.createElement("span");
+    context.className = "readout-context";
+    context.textContent =
+        `reward / step · ${compact(shownStep)} steps` +
         (run.complete
             ? ""
-            : `\n${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
+            : ` · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
+    readout.replaceChildren(primary, context);
     readout.dataset.reward = evaluation ? String(evaluation.rewardPerStep) : "";
     readout.dataset.step = String(shownStep);
 }
@@ -141,6 +179,23 @@ async function poll() {
         const resize = () => {
             scene.resize(app.world, canvas.clientWidth, canvas.clientHeight);
             canvas.dataset.tiles = JSON.stringify(scene.tiles);
+            el("scene")
+                .querySelectorAll(".tile-divider")
+                .forEach((node) => {
+                    node.remove();
+                });
+            for (const tile of scene.tiles) {
+                for (const vertical of [true, false]) {
+                    if (vertical ? tile.x === 0 || tile.y !== 0 : tile.y === 0 || tile.x !== 0)
+                        continue;
+                    const line = document.createElement("div");
+                    line.className = "tile-divider";
+                    line.style.cssText = vertical
+                        ? `left:${tile.x}px;top:0;width:1px;height:100%`
+                        : `top:${tile.y}px;left:0;height:1px;width:100%`;
+                    el("scene").append(line);
+                }
+            }
         };
         new ResizeObserver(resize).observe(canvas);
         resize();
@@ -169,7 +224,8 @@ function scrub(step: number) {
 }
 const at = (event: PointerEvent) => {
     const bounds = track.getBoundingClientRect();
-    const step = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * end;
+    const step =
+        Math.max(0, Math.min(1, (event.clientX - bounds.left - 8) / (bounds.width - 16))) * end;
     if (replay)
         location.search = new URLSearchParams({ step: String(Math.round(step)) }).toString();
     else scrub(step);
@@ -192,7 +248,8 @@ function show() {
     }
     if (playback.playing) void record.load(index + 60).catch(showError);
     scene.pose(app.world, readFrame(record.header, bytes));
-    play.textContent = playback.playing ? "Pause" : "Play";
+    play.dataset.playing = String(playback.playing);
+    play.setAttribute("aria-label", playback.playing ? "Pause" : "Play");
     shownStep = replay ? Number(checkpoint.slice(11, -4)) : environmentStep(index);
     document.body.dataset.environmentStep = String(shownStep);
     document.body.dataset.frame = String(index);

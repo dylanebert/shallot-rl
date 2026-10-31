@@ -5,8 +5,10 @@
 <main id="shell">
 <div id="scene"><canvas id="canvas"></canvas></div>
 <section id="timeline" aria-label="Timeline">
-<button id="play">Pause</button>
-<div id="reward-track" aria-label="Environment steps"><svg id="reward-curve" preserveAspectRatio="none"></svg><div id="checkpoints"></div><div class="playhead"></div></div>
+<div id="transport-controls">
+<button id="play" aria-label="Pause"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg></button>
 <output id="readout">Loading…</output>
+</div>
+<div id="reward-track" aria-label="Environment steps"><svg id="reward-curve" preserveAspectRatio="none"></svg><div id="checkpoints"></div><div class="playhead"></div></div>
 </section></main><script type="module" src="/main.js"></script>
 </body></html>
