@@ -9,7 +9,7 @@ const browser = await chromium.launch({
     args: ["--enable-unsafe-webgpu", "--use-angle=metal"],
 });
 const url = process.argv[2];
-const directory = "/tmp/rl-ux/captures-5";
+const directory = "/tmp/rl-ux/captures-6";
 await mkdir(directory, { recursive: true });
 try {
     const page = await browser.newPage();
@@ -90,6 +90,29 @@ try {
                                 )
                             );
                         }),
+                    plotPadding:
+                        !!track &&
+                        !!curveBox &&
+                        Math.abs(curveBox.left - track.left - 24) < 1 &&
+                        Math.abs(track.right - curveBox.right - 24) < 1 &&
+                        Math.abs(curveBox.top - track.top - 30 - 24) < 1 &&
+                        Math.abs(track.bottom - curveBox.bottom - 24) < 1 &&
+                        marks.every((mark) => {
+                            const b = mark.getBoundingClientRect();
+                            return (
+                                b.left >= track.left &&
+                                b.right <= track.right &&
+                                b.top >= track.top + 30 &&
+                                b.bottom <= track.bottom
+                            );
+                        }),
+                    dotColors: marks.every(
+                        (mark) =>
+                            getComputedStyle(mark).backgroundColor ===
+                            (mark.getAttribute("aria-pressed") === "true"
+                                ? "rgb(212, 149, 96)"
+                                : "rgb(160, 140, 120)"),
+                    ),
                     dividers:
                         [...document.querySelectorAll<HTMLElement>(".tile-divider")].length ===
                             (new URL(location.href).searchParams.has("replay") ? 0 : 2) &&
@@ -273,6 +296,7 @@ try {
                 timeout: 120000,
             });
             await posed();
+            await page.mouse.move(0, 0);
             await inspect(true);
             assert.equal(await page.locator(".checkpoint-mark[aria-pressed=true]").count(), 1);
             if (i === 1 && !growing)

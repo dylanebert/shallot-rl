@@ -75,14 +75,14 @@ async function updateRun() {
     path.setAttribute(
         "points",
         points
-            .map(([x, y]) => `${(x / end) * 1000},${90 - ((y - min) / (max - min || 1)) * 80}`)
+            .map(([x, y]) => `${(x / end) * 1000},${100 - ((y - min) / (max - min || 1)) * 100}`)
             .join(" "),
     );
     svg.replaceChildren(path);
     if (points.length === 1) {
         const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
         dot.setAttribute("cx", String((points[0][0] / end) * 1000));
-        dot.setAttribute("cy", "90");
+        dot.setAttribute("cy", "100");
         dot.setAttribute("r", "3");
         dot.setAttribute("fill", "var(--gold)");
         svg.append(dot);
@@ -100,7 +100,7 @@ async function updateRun() {
         const tick = document.createElement("span");
         tick.className = "timeline-tick";
         tick.dataset.tickLevel = major ? "major" : "minor";
-        tick.style.left = `calc(8px + (100% - 16px) * ${step / end})`;
+        tick.style.left = `calc(24px + (100% - 48px) * ${step / end})`;
         if (major) {
             const label = document.createElement("span");
             label.className = "timeline-tick-label";
@@ -127,9 +127,9 @@ async function updateRun() {
                 `Replay checkpoint at ${Number(name.slice(11, -4))} environment steps`,
             );
             mark.setAttribute("aria-pressed", String(name === checkpoint));
-            const y = 90 - ((point[1] - min) / (max - min || 1)) * 80;
-            mark.style.left = `calc(8px + (100% - 16px) * ${step / end})`;
-            mark.style.top = `calc(30px + (100% - 38px) * ${y / 100})`;
+            const y = 100 - ((point[1] - min) / (max - min || 1)) * 100;
+            mark.style.left = `calc(24px + (100% - 48px) * ${step / end})`;
+            mark.style.top = `calc(54px + (100% - 78px) * ${y / 100})`;
             mark.onpointerdown = (event) => event.stopPropagation();
             mark.onclick = () => void selectCheckpoint(name);
             chrome(mark);
@@ -140,7 +140,7 @@ async function updateRun() {
 }
 function markStep() {
     const marker = track.querySelector<HTMLElement>(".playhead")!;
-    marker.style.left = `calc(8px + (100% - 16px) * ${shownStep / end})`;
+    marker.style.left = `calc(24px + (100% - 48px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
     if (!run) return;
     const evaluation = rows(run.evaluations)
@@ -225,7 +225,7 @@ function scrub(step: number) {
 const at = (event: PointerEvent) => {
     const bounds = track.getBoundingClientRect();
     const step =
-        Math.max(0, Math.min(1, (event.clientX - bounds.left - 8) / (bounds.width - 16))) * end;
+        Math.max(0, Math.min(1, (event.clientX - bounds.left - 24) / (bounds.width - 48))) * end;
     if (replay)
         location.search = new URLSearchParams({ step: String(Math.round(step)) }).toString();
     else scrub(step);
