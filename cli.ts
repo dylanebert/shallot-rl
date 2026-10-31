@@ -183,8 +183,9 @@ if (command === "train" && target === "cartpole") {
     });
     console.log(`Replay ${file}: ${server.url}`);
 } else {
-    console.log(
-        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record> [--port 3000]",
+    const help = command === "--help" || command === "-h" || command === "help";
+    (help ? console.log : console.error)(
+        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record> [--port 3000]",
     );
-    process.exitCode = 1;
+    if (!help) process.exitCode = 1;
 }
