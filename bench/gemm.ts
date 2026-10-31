@@ -1,4 +1,5 @@
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import { packedTiles } from "../src/ppo-tiles";
 import { gemmCases, gemmFixture } from "./gemm-cases";
 import { hostLoad } from "./load";
 
@@ -37,17 +38,21 @@ const read = device.createBuffer({
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
 });
 for (const shape of gemmCases) {
-    const base = gemmFixture(device, shape, false),
-        fused = gemmFixture(device, shape, true);
-    for (const [name, fixture] of [
-        ["base", base],
-        ["fused", fused],
-    ] as const) {
+    const fixtures: [string, ReturnType<typeof gemmFixture>][] = process.argv.includes("--tiles")
+        ? [packedTiles[1], ...packedTiles.filter((_, i) => i !== 1)].map((tile) => [
+              tile.name,
+              gemmFixture(device, shape, true, tile),
+          ])
+        : [
+              ["base", gemmFixture(device, shape, false)],
+              ["fused", gemmFixture(device, shape, true)],
+          ];
+    for (const [name, fixture] of fixtures) {
         const parity = await fixture.parity();
         if (!(parity.relative <= 1e-4 && parity.biasError <= 1e-4))
             throw new Error(`${shape.name}/${name} parity ${JSON.stringify(parity)}`);
     }
-    async function time(fixture: typeof base) {
+    async function time(fixture: ReturnType<typeof gemmFixture>) {
         const encoder = device.createCommandEncoder();
         let count = 0;
         fixture.encode(
@@ -98,32 +103,25 @@ for (const shape of gemmCases) {
         read.unmap();
         return ms;
     }
-    for (let pair = 0; pair < 3; pair++) {
-        const order =
-            pair % 2 === 0
-                ? ([
-                      ["base", base],
-                      ["fused", fused],
-                  ] as const)
-                : ([
-                      ["fused", fused],
-                      ["base", base],
-                  ] as const);
-        for (const [variant, fixture] of order) {
-            const ms = await time(fixture);
-            console.log(
-                JSON.stringify({
-                    shape: shape.name,
-                    variant,
-                    pair,
-                    ms,
-                    tflops: (2 * shape.m * shape.n * shape.k) / ms / 1e9,
-                }),
-            );
+    for (const candidate of fixtures.slice(1)) {
+        for (let pair = 0; pair < 3; pair++) {
+            const order = pair % 2 === 0 ? [fixtures[0], candidate] : [candidate, fixtures[0]];
+            for (const [variant, fixture] of order) {
+                const ms = await time(fixture);
+                console.log(
+                    JSON.stringify({
+                        shape: shape.name,
+                        variant,
+                        against: candidate[0],
+                        pair,
+                        ms,
+                        tflops: (2 * shape.m * shape.n * shape.k) / ms / 1e9,
+                    }),
+                );
+            }
         }
     }
-    base.destroy();
-    fused.destroy();
+    for (const [, fixture] of fixtures) fixture.destroy();
 }
 if (!diagnostic) load();
 clearInterval(monitor);

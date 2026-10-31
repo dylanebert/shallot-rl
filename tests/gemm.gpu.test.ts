@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { gemmCases, gemmFixture } from "../bench/gemm-cases";
+import { packedTiles } from "../src/ppo-tiles";
 
 for (const shape of gemmCases) {
     test(`GEMM float64 parity: ${shape.name}`, async () => {
@@ -13,14 +14,16 @@ for (const shape of gemmCases) {
             throw new Error(event.error.message);
         });
         try {
-            for (const fused of [false, true]) {
-                const fixture = gemmFixture(device, shape, fused);
-                try {
-                    const result = await fixture.parity();
-                    expect(result.relative).toBeLessThanOrEqual(1e-4);
-                    expect(result.biasError).toBeLessThanOrEqual(1e-4);
-                } finally {
-                    fixture.destroy();
+            for (const tile of packedTiles) {
+                for (const fused of [false, true]) {
+                    const fixture = gemmFixture(device, shape, fused, tile);
+                    try {
+                        const result = await fixture.parity();
+                        expect(result.relative).toBeLessThanOrEqual(1e-4);
+                        expect(result.biasError).toBeLessThanOrEqual(1e-4);
+                    } finally {
+                        fixture.destroy();
+                    }
                 }
             }
         } finally {

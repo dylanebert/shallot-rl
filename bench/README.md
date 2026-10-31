@@ -75,10 +75,31 @@ The bench checks each shape against a float64 binary-fraction fixture before
 three alternating GPU-timestamp pairs. Weight-operation intervals include split-K
 finishes and bias reductions; forward/delta intervals contain only their GEMM.
 `base` uses a separate bias reduction; `fused` accumulates it in the weight GEMM.
+Both use the portable 32 tile. Add `--tiles` to compare the bounded register/shared
+tile candidates against `swizzle32`, with fused bias enabled in every weight
+operation. Each candidate gets three alternating reference/candidate pairs.
+Production chooses from the measured vendor/architecture table in
+`src/ppo-tiles.ts`; an unknown adapter uses the portable 32 tile.
 Inputs are synthetic, not PPO training data. These are narrow comparisons, not
 qualified update or iteration throughput. Linux refuses competing interval CPU
 above 100% at start or end; run under a detached 60-minute cap. Permanent shape
 and fused-bias parity cases also run in `tests/gemm.gpu.test.ts`.
+
+Compare reduction/consumer fusions separately from GEMMs:
+
+```sh
+bun --preload ./bench/preload.ts bench/fusion.ts --diagnostic # Mac
+bun --preload ./bench/preload.ts bench/fusion.ts              # Linux, load gated
+```
+
+This checks synthetic float64 fixtures, warms each case for two seconds, then
+runs three alternating GPU-timestamp pairs. Cases cover gradient finishes plus
+Adam, loss sums plus total and step, and GAE plus advantage statistics. Partial
+and optimizer state are resident; repeated sequences mutate scratch/state and
+are not training updates. The GAE/mean fusion is selected only on the measured
+Lovelace adapter; the Mac and unknown adapters retain separate mean reduction.
+Linux uses the same start, once-minute and end interval-CPU gate. Run detached
+under a 60-minute cap; keep its results separate from whole-update qualification.
 
 Rerun the default-versus-highest reference precision comparison and the port
 under one load-gated 60-minute cap:
@@ -115,14 +136,17 @@ bun --preload ./bench/preload.ts bench/learner.ts --diagnostic
 bun --preload ./bench/preload.ts bench/learner.ts --diagnostic --profile
 ```
 
-`update-profile.ts` captures the encoded update's passes and bind groups. It
-times the in-order full update, then each kernel's 512 minibatch passes as one
-GPU timestamp interval. Once-per-update kernels repeat 512 times and divide.
-This avoids summing quantized single-dispatch timestamps. The diagnostic replays
-reorder work and mutate scratch/state; they are not training or parity evidence.
-Command buffers split every 76 passes to avoid desktop watchdogs; the timestamp
-interval includes any queue gaps, but not final query readback. The run fails
-if the unscaled kernel sum differs from the full-update GPU interval by over 5%.
+`update-profile.ts` captures the encoded update's passes and bind groups, then
+replays one update in order. Each pass gets start/end GPU timestamps; intervals
+are aggregated by kernel name, without isolated kernel replays or scaling.
+Command buffers split every 76 passes to avoid desktop watchdogs. Queries are
+resolved per chunk and read back once after the update. The full interval includes
+queue gaps; individual pass intervals do not. No gap or residual is assigned to a
+kernel. Zero means below/coincident with the timer quantum, not free work. The
+run fails if the unscaled kernel sum differs from the full-update GPU interval by
+over 5%. Per-pass instrumentation can slow this diagnostic; its full interval is
+not an uninstrumented update measurement. Scratch/state are mutated; this is not
+training or parity evidence.
 The table reports logical GEMM FLOPs (FMA=2) and compulsory f32 operand/output
 bytes, including split-K partial outputs. Its arithmetic intensity is not a
 measurement of DRAM traffic or a count of activation/derivative epilogue work.

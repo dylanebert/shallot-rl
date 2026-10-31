@@ -2,6 +2,7 @@ import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import { matmul, rawCompute, reduction } from "../src/ppo-kernels";
 import { packedMatmul } from "../src/ppo-packed";
+import type { PackedTile } from "../src/ppo-tiles";
 
 export const gemmCases = [
     ...[256, 32].flatMap((width) => [
@@ -35,7 +36,7 @@ export type GemmCase = (typeof gemmCases)[number] & {
 };
 
 /** Exact binary-fraction inputs give an independent float64 separable oracle. */
-export function gemmFixture(device: GPUDevice, shape: GemmCase, fused: boolean) {
+export function gemmFixture(device: GPUDevice, shape: GemmCase, fused: boolean, tile?: PackedTile) {
     const { m, n, k, transposeLeft: tl, transposeRight: tr } = shape;
     const root = tgpu.initFromDevice({ device });
     const scalar = tgpu.bindGroupLayout({
@@ -92,6 +93,7 @@ export function gemmFixture(device: GPUDevice, shape: GemmCase, fused: boolean) 
         tl && fused ? `bound.memory[${scratch}u+part*${stride}u+${m * n}u+col]=value;` : undefined;
     if (m % 4 === 0 && n % 4 === 0 && k % 4 === 0) {
         const mm = packedMatmul({
+            tile,
             m,
             n,
             k,

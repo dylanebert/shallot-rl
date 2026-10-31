@@ -1,9 +1,8 @@
 import type { Iteration } from "../src/iteration";
 
-// Capture the actual encoded passes, including RNG, rather than maintaining a
-// second dispatch inventory. Replay preserves pass boundaries and bind groups.
+// Capture actual encoding, including RNG, without a second dispatch inventory.
 type Dispatch = { name: string; commands: ((pass: GPUComputePassEncoder) => void)[] };
-export async function profileUpdate(device: GPUDevice, iteration: Iteration) {
+export function captureUpdate(iteration: Iteration) {
     const dispatches: Dispatch[] = [];
     let name = "";
     const capture = {
@@ -36,88 +35,90 @@ export async function profileUpdate(device: GPUDevice, iteration: Iteration) {
         name = stage;
         return undefined;
     });
-    const query = device.createQuerySet({ type: "timestamp", count: 2 });
+    return dispatches;
+}
+
+export async function profileUpdate(device: GPUDevice, iteration: Iteration) {
+    const dispatches = captureUpdate(iteration);
+    const chunkSize = 76;
+    const chunks = Math.ceil(dispatches.length / chunkSize);
+    // Each chunk resolves before reusing queries. Read back only after the update.
+    const stride = Math.ceil((chunkSize * 16) / 256) * 256;
+    const query = device.createQuerySet({ type: "timestamp", count: chunkSize * 2 });
     const resolve = device.createBuffer({
-        size: 256,
+        size: stride,
         usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
     });
     const read = device.createBuffer({
-        size: 16,
+        size: chunks * stride,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
-    async function time(passes: Dispatch[], repeats = 1) {
-        let encoder = device.createCommandEncoder();
-        async function submit() {
+    try {
+        for (let chunk = 0; chunk < chunks; chunk++) {
+            const encoder = device.createCommandEncoder();
+            const count = Math.min(chunkSize, dispatches.length - chunk * chunkSize);
+            for (let local = 0; local < count; local++) {
+                const pass = encoder.beginComputePass({
+                    timestampWrites: {
+                        querySet: query,
+                        beginningOfPassWriteIndex: local * 2,
+                        endOfPassWriteIndex: local * 2 + 1,
+                    },
+                });
+                for (const command of dispatches[chunk * chunkSize + local].commands) command(pass);
+                pass.end();
+            }
+            encoder.resolveQuerySet(query, 0, count * 2, resolve, 0);
+            encoder.copyBufferToBuffer(resolve, 0, read, chunk * stride, count * 16);
             device.queue.submit([encoder.finish()]);
             void device.queue.onSubmittedWorkDone();
-            await new Promise<void>((resolve) => setImmediate(resolve));
-            encoder = device.createCommandEncoder();
+            await new Promise<void>((done) => setImmediate(done));
         }
-        let encoded = 0;
-        for (let r = 0; r < repeats; r++) {
-            for (let i = 0; i < passes.length; i++) {
-                const pass = encoder.beginComputePass({
-                    timestampWrites:
-                        (r === 0 && i === 0) || (r === repeats - 1 && i === passes.length - 1)
-                            ? {
-                                  querySet: query,
-                                  ...(r === 0 && i === 0 ? { beginningOfPassWriteIndex: 0 } : {}),
-                                  ...(r === repeats - 1 && i === passes.length - 1
-                                      ? { endOfPassWriteIndex: 1 }
-                                      : {}),
-                              }
-                            : undefined,
-                });
-                for (const command of passes[i].commands) command(pass);
-                pass.end();
-                if (++encoded % 76 === 0) {
-                    await submit();
-                }
-            }
-        }
-        encoder.resolveQuerySet(query, 0, 2, resolve, 0);
-        encoder.copyBufferToBuffer(resolve, 0, read, 0, 16);
-        await submit();
         await read.mapAsync(GPUMapMode.READ);
         const ns = new BigUint64Array(read.getMappedRange());
-        const ms = Number(ns[1] - ns[0]) / 1e6 / repeats;
+        const groups = new Map<string, { dispatches: number; ns: bigint }>();
+        let first = 0n,
+            last = 0n;
+        for (let i = 0; i < dispatches.length; i++) {
+            const offset = (Math.floor(i / chunkSize) * stride) / 8 + (i % chunkSize) * 2;
+            const start = ns[offset],
+                end = ns[offset + 1];
+            if (end < start) throw new Error(`Nonmonotonic timestamps at pass ${i}`);
+            if (i === 0) first = start;
+            last = end;
+            const group = groups.get(dispatches[i].name) ?? { dispatches: 0, ns: 0n };
+            group.dispatches++;
+            group.ns += end - start;
+            groups.set(dispatches[i].name, group);
+        }
         read.unmap();
-        return ms;
-    }
-    try {
-        // Whole-update timestamp interval: no query/readback between minibatches.
-        const updateMs = await time(dispatches);
-        const groups = Map.groupBy(dispatches, (d) => d.name);
-        const rows = [];
-        for (const [kernel, passes] of groups) {
-            // Singleton kernels also need an interval well above Dawn's quantum.
-            const repeats = passes.length === 1 ? 512 : 1;
-            const ms = await time(passes, repeats);
+        const updateMs = Number(last - first) / 1e6;
+        const rows = [...groups].map(([kernel, group]) => {
+            const ms = Number(group.ns) / 1e6;
             const gemm = gemmWork(kernel, iteration);
-            const row = {
+            return {
                 kernel,
-                dispatches: passes.length,
-                repeats,
+                dispatches: group.dispatches,
+                repeats: 1,
                 ms,
                 share: (100 * ms) / updateMs,
                 ...(gemm
                     ? {
-                          tflops: (gemm.flops * passes.length) / (ms * 1e9),
+                          tflops: (gemm.flops * group.dispatches) / (ms * 1e9),
                           intensity: gemm.flops / gemm.bytes,
                       }
                     : {}),
             };
-            rows.push(row);
-            console.log(JSON.stringify({ kernelProfile: row }));
-        }
+        });
         rows.sort((a, b) => b.ms - a.ms);
+        for (const row of rows) console.log(JSON.stringify({ kernelProfile: row }));
         const sumMs = rows.reduce((sum, row) => sum + row.ms, 0);
         const error = Math.abs(sumMs / updateMs - 1);
         console.log(
             JSON.stringify({
                 fullUpdateProfile: { updateMs, sumMs, error, dispatches: dispatches.length, rows },
                 boundary:
-                    "GPU pass start to pass end; isolated kernel groups retain every original pass/bind group; singleton groups repeated 512x and divided. Reordered diagnostic replays are not training updates. Intensity is logical compulsory f32 matrix traffic, including split-K partial outputs; not measured DRAM traffic. FMA=2 FLOP; epilogues excluded.",
+                    "One in-order update; GPU pass start/end timestamps aggregated by name. Full interval includes queue gaps; kernel sums exclude inter-pass gaps, with no residual distributed. Zero means below/coincident with timestamp quantum, not free work. Readback excluded. Logical dense FMA=2; compulsory matrix traffic includes split-K matrix partials, not bias/optimizer epilogues or measured DRAM traffic.",
             }),
         );
         if (!Number.isFinite(error) || updateMs <= 0 || error > 0.05)
