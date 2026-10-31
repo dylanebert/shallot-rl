@@ -39,3 +39,10 @@ select:hover { border-color: #a08c78; }
 @media (max-width: 480px), (pointer: coarse) { select { min-height: 44px; } }
 
 svg circle { fill: #d49560; }
+
+.scene-step { stroke: #f0e6d6; stroke-width: 1; }
+#episode-rewards { position: absolute; top: 100%; width: 100%; display: grid; gap: 8px; text-align: center; }
+#episode-rewards output { padding: 4px; }
+#closing-reward { position: absolute; top: calc(100% + 64px); width: 100%; text-align: center; }
+.slider { grid-template-columns: 1fr; gap: 4px; }
+@media (min-width: 481px) { #episode-rewards { top: calc(50% + 120px); } #closing-reward { top: calc(50% + 160px); } }

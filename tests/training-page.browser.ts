@@ -50,13 +50,98 @@ try {
             ),
             "run state shown",
         );
-        const steps = JSON.parse(run.metrics.trim().split("\n").at(-1)).steps;
+        const latest = JSON.parse(run.evaluations.trim().split("\n").at(-1));
         check(
             (await page.locator("#progress").textContent())!.includes(
-                steps.toLocaleString("en-US"),
+                `Eval reward / step ${latest.rewardPerStep.toFixed(3)}`,
             ),
-            "environment step progress shown",
+            "latest evaluation reward per step leads status",
         );
+        if (!complete) {
+            const progress = (await page.locator("#progress").textContent())!;
+            const metric = JSON.parse(run.metrics.trim().split("\n").at(-1));
+            const remaining = Math.max(
+                0,
+                Math.ceil((metric["training/walltime"] / metric.steps) * (88473600 - metric.steps)),
+            );
+            check(
+                progress.includes(
+                    `${metric.steps.toLocaleString("en-US")} / 88,473,600 environment steps`,
+                ) &&
+                    progress.includes(
+                        `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`,
+                    ),
+                "schedule progress and remaining time equal recorded walltime projection",
+            );
+        }
+        await page.waitForSelector("#episode-rewards[data-frame]");
+        check(
+            (await page.locator("#episode-rewards output").count()) === 4,
+            "each training world has episode reward",
+        );
+        const rewardFrame = Number(
+            await page.locator("#episode-rewards").getAttribute("data-frame"),
+        );
+        const {
+            frameBytes: trainingFrameBytes,
+            parseHeader: trainingHeader,
+            HEADER_BYTES: headerBytes,
+            readFrame: trainingReadFrame,
+        } = await import("../src/record");
+        const recordHeader = trainingHeader(await metadata.body());
+        const firstFrame = Math.floor(rewardFrame / 480) * 480;
+        const recorded = await (
+            await page.request.get(
+                new URL(
+                    `/record?offset=${headerBytes + firstFrame * trainingFrameBytes(recordHeader)}&length=${(rewardFrame - firstFrame + 1) * trainingFrameBytes(recordHeader)}`,
+                    url,
+                ).href,
+            )
+        ).body();
+        const sums = [0, 0, 0, 0];
+        const previousSteps = [0, 0, 0, 0];
+        for (let i = 0; i <= rewardFrame - firstFrame; i++) {
+            trainingReadFrame(
+                recordHeader,
+                recorded.subarray(
+                    i * trainingFrameBytes(recordHeader),
+                    (i + 1) * trainingFrameBytes(recordHeader),
+                ),
+            ).forEach((world, w) => {
+                if (world.episodeStep <= previousSteps[w]) sums[w] = 0;
+                sums[w] += world.reward;
+                previousSteps[w] = world.episodeStep;
+            });
+        }
+        const displayedRewards = await page
+            .locator("#episode-rewards output")
+            .evaluateAll((outputs: HTMLOutputElement[]) =>
+                outputs.map((output) => Number(output.dataset.reward)),
+            );
+        // Live can advance while the independent byte request is in flight.
+        if (
+            Number(await page.locator("#episode-rewards").getAttribute("data-frame")) ===
+            rewardFrame
+        )
+            check(
+                JSON.stringify(displayedRewards) === JSON.stringify(sums),
+                "each training reward equals its current recorded episode sum",
+            );
+        const moment = await page.locator("body").getAttribute("data-frame");
+        check(
+            Number(await page.locator(".scene-step").getAttribute("data-step")) ===
+                (Math.floor(Number(moment) / 480) + 1) * 983040,
+            "marker follows training iteration",
+        );
+        if (complete) {
+            await page.click("#play");
+            await page.locator("#scrub").fill("1966080");
+            await page.waitForFunction(() => document.body.dataset.frame === "480");
+            check(
+                (await page.locator("#step-value").textContent()) === "1,966,080",
+                "training slider reads environment steps",
+            );
+        }
         check((await page.locator("#title").textContent()) === run.name, "title names run");
         check(
             (await page.locator("#replay,#training,#source,#live,#worlds").count()) === 0,
@@ -156,6 +241,11 @@ try {
             "checkpoint option states compact environment steps and evaluation reward",
         );
         check(
+            Number(await page.locator(".scene-step").getAttribute("data-step")) ===
+                evaluation.steps,
+            "checkpoint marker sits at checkpoint step",
+        );
+        check(
             (await page.locator("#checkpoint-info, #run output:not(#progress)").count()) === 0,
             "checkpoint facts appear once, without a repeated output line",
         );
@@ -172,8 +262,54 @@ try {
             (await page.locator("#step-value").textContent()) === "11",
             "scrub poses chosen replay step",
         );
-        await page.click("#play");
-        await page.waitForFunction(() => Number(document.body.dataset.frame) > 10);
+        const replayMetadata = await page.request.get(
+            new URL(
+                `/record?replay=${new URL(page.url()).searchParams.get("replay")}&length=256`,
+                url,
+            ).href,
+        );
+        const { frameBytes, parseHeader, HEADER_BYTES, readFrame } = await import("../src/record");
+        const header = parseHeader(await replayMetadata.body());
+        const lastFrame =
+            Math.floor(
+                (Number(replayMetadata.headers()["x-record-bytes"]) - HEADER_BYTES) /
+                    frameBytes(header),
+            ) - 1;
+        await page.locator("#scrub").fill(String(lastFrame));
+        await page.waitForFunction(
+            (last: number) =>
+                document.querySelector<HTMLElement>("#episode-rewards")?.dataset.frame ===
+                String(last),
+            lastFrame,
+        );
+        const replayBytes = await (
+            await page.request.get(
+                new URL(`/record?replay=${new URL(page.url()).searchParams.get("replay")}`, url)
+                    .href,
+            )
+        ).body();
+        let sum = 0;
+        for (let i = 0; i <= lastFrame; i++) {
+            const frame = readFrame(
+                header,
+                replayBytes.subarray(
+                    HEADER_BYTES + i * frameBytes(header),
+                    HEADER_BYTES + (i + 1) * frameBytes(header),
+                ),
+            )[0];
+            if (frame.episodeStep === 1) sum = 0;
+            sum += frame.reward;
+        }
+        check(
+            (await page.locator("#closing-reward").textContent()) ===
+                `Replay episode reward ${sum.toFixed(2)} · Evaluation mean ${evaluation.episodeReward.toFixed(2)}`,
+            "replay ends beside checkpoint evaluation mean with summed episode reward",
+        );
+        check(
+            Number(await page.locator("#episode-rewards output").getAttribute("data-reward")) ===
+                sum,
+            "scene episode reward sums recorded rewards",
+        );
         for (const replay of [true, false]) {
             if (!replay) {
                 await page.selectOption("#checkpoint", "");
