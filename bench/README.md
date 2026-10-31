@@ -78,8 +78,9 @@ bash bench/qualify-learner.sh port
 bash bench/qualify-learner.sh profile
 ```
 
-`profile` is a short kernel diagnostic, not whole-update throughput. Logs,
-source hashes and attempt outcomes stay under `learner-runs/`.
+`profile` warms a full iteration, then profiles all update dispatches, including
+entropy draws and permutations. Logs, source hashes and attempt outcomes stay
+under `learner-runs/`.
 
 `learner.ts` alternates whole iterations and update-only calls after warmup at
 2048 worlds. `iteration.ts` re-exports the production device rollout coupling.
@@ -97,8 +98,18 @@ bun --preload ./bench/preload.ts bench/learner.ts --diagnostic
 bun --preload ./bench/preload.ts bench/learner.ts --diagnostic --profile
 ```
 
-Per-kernel timestamps sample one minibatch separately. Dawn quantization can
-report zero for short kernels; do not sum these instead of whole-update wall time.
+`update-profile.ts` captures the encoded update's passes and bind groups. It
+times the in-order full update, then each kernel's 512 minibatch passes as one
+GPU timestamp interval. Once-per-update kernels repeat 512 times and divide.
+This avoids summing quantized single-dispatch timestamps. The diagnostic replays
+reorder work and mutate scratch/state; they are not training or parity evidence.
+Command buffers split every 76 passes to avoid desktop watchdogs; the timestamp
+interval includes any queue gaps, but not final query readback. The run fails
+if the unscaled kernel sum differs from the full-update GPU interval by over 5%.
+The table reports logical GEMM FLOPs (FMA=2) and compulsory f32 operand/output
+bytes, including split-K partial outputs. Its arithmetic intensity is not a
+measurement of DRAM traffic or a count of activation/derivative epilogue work.
+Do not substitute these GPU intervals for encoding-through-completion wall time.
 
 ## Full-training comparison
 

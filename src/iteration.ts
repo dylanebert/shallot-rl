@@ -50,8 +50,11 @@ export class Iteration {
                 layout: pipeline.getBindGroupLayout(0),
                 entries: buffers.map((b, binding) => ({ binding, resource: { buffer: b } })),
             });
-            return (encoder: GPUCommandEncoder) => {
-                const pass = encoder.beginComputePass();
+            return (
+                encoder: GPUCommandEncoder,
+                timestampWrites?: GPUComputePassTimestampWrites,
+            ) => {
+                const pass = encoder.beginComputePass({ timestampWrites });
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(0, group);
                 const groups = Math.ceil(count / 64);
@@ -78,10 +81,16 @@ export class Iteration {
             16,
         );
         const advance = kernel([state], "if(i==0u){b0[1]++;}", 1);
-        this.draws = (e: GPUCommandEncoder) => {
-            noise(e);
-            permutation(e);
-            advance(e);
+        this.draws = (
+            e: GPUCommandEncoder,
+            timestamps?: (
+                stage: string,
+                batch: number,
+            ) => GPUComputePassTimestampWrites | undefined,
+        ) => {
+            noise(e, timestamps?.("random/entropy", 0));
+            permutation(e, timestamps?.("random/permutation", 0));
+            advance(e, timestamps?.("random/advance", 0));
         };
         const infer = p.createInference(2048, observations, actionNoise, results);
         for (let step = 0; step < 480; step++) {
@@ -131,9 +140,14 @@ export class Iteration {
             record?.(e);
         }
     }
-    encodeUpdate(e: GPUCommandEncoder, first = 0, end = 512) {
-        if (first === 0) this.draws(e);
-        this.ppo.encodeUpdate(e, first, end);
+    encodeUpdate(
+        e: GPUCommandEncoder,
+        first = 0,
+        end = 512,
+        timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
+    ) {
+        if (first === 0) this.draws(e, timestamps);
+        this.ppo.encodeUpdate(e, first, end, timestamps);
     }
     dispose() {
         this.ppo.dispose();

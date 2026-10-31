@@ -4,6 +4,7 @@ import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { ppoLayout } from "../src/ppo";
 import { ITERATION_SHAPE, Iteration } from "./iteration";
 import { hostLoad } from "./load";
+import { profileUpdate } from "./update-profile";
 
 const diagnostic = process.argv.includes("--diagnostic");
 const profileOnly = process.argv.includes("--profile");
@@ -126,67 +127,22 @@ async function run(updateOnly: boolean, batches = 512) {
             : { diagnosticMinibatches: batches }),
     };
 }
+const monitor = diagnostic ? undefined : setInterval(() => load("minute"), 60000);
 try {
-    console.log(JSON.stringify({ warmup: await run(false, profileOnly ? 2 : 512) }));
+    console.log(JSON.stringify({ warmup: await run(false) }));
     for (let pair = 0; pair < (profileOnly ? 0 : 3); pair++) {
         for (const updateOnly of pair % 2 ? [true, false] : [false, true]) {
             console.log(JSON.stringify({ pair, ...(await run(updateOnly)) }));
             if (!diagnostic) load(`pair ${pair} ${updateOnly ? "update" : "whole"}`);
         }
     }
-    // Separate diagnostic, not part of any whole/update wall interval. Read back
-    // only timestamps after all kernels of this sampled minibatch have finished.
-    const query = device.createQuerySet({ type: "timestamp", count: 512 });
-    const resolve = device.createBuffer({
-        size: 4096,
-        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
-    });
-    const read = device.createBuffer({
-        size: 4096,
-        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
-    const e = device.createCommandEncoder();
-    const names: string[] = [];
-    iteration.ppo.encodeUpdate(e, 0, 1, (stage) => {
-        const index = names.length * 2;
-        names.push(stage);
-        return {
-            querySet: query,
-            beginningOfPassWriteIndex: index,
-            endOfPassWriteIndex: index + 1,
-        };
-    });
-    e.resolveQuerySet(query, 0, names.length * 2, resolve, 0);
-    e.copyBufferToBuffer(resolve, 0, read, 0, names.length * 16);
-    device.queue.submit([e.finish()]);
-    await read.mapAsync(GPUMapMode.READ);
-    const times = new BigUint64Array(read.getMappedRange());
-    console.log(
-        JSON.stringify({
-            sampledMinibatchKernelUs: names.map((stage, index) => ({
-                stage,
-                us: Number(times[index * 2 + 1]! - times[index * 2]!) / 1000,
-            })),
-            note: "One sampled minibatch plus normalizer, not a summed full-update profile.",
-        }),
-    );
-    read.unmap();
-    const rolloutStart = performance.now();
-    for (let first = 0; first < 480; first += 30) {
-        const encoder = device.createCommandEncoder();
-        iteration.encodeRollout(encoder, first, first + 30);
-        device.queue.submit([encoder.finish()]);
-    }
-    await device.queue.onSubmittedWorkDone();
-    console.log(JSON.stringify({ rolloutDiagnosticMs: performance.now() - rolloutStart }));
-    query.destroy();
-    resolve.destroy();
-    read.destroy();
+    await profileUpdate(device, iteration);
     if (!diagnostic) load("end");
     clocks();
     console.log(diagnostic ? "DIAGNOSTIC" : `Run ${invalid ? "INVALID" : "valid"}`);
     if (invalid && !diagnostic) process.exitCode = 1;
 } finally {
+    clearInterval(monitor);
     iteration.dispose();
     device.destroy();
 }
