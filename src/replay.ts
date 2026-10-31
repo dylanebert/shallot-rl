@@ -73,12 +73,17 @@ export class ReplayScene {
         const sun = world.create();
         world.add(sun, Transform, { rotation: lookAtRotation(0, 0, 0, 1, -2, -0.35) });
         world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance: 6000 });
+        // Clear and present the background once over the whole view. Tile cameras
+        // composite their geometry over it, including the first tile.
+        const background = world.create();
+        world.add(background, Camera, { clearColor: 0x191816, order: -1 });
+        world.add(background, StandardRenderer);
+        world.add(background, Transform, { translation: [0, 10000, 10] });
         for (let w = 0; w < this.worlds; w++) {
             const camera = world.create();
             this.cameras.push(camera);
             if (w === 0) this.camera = camera;
             world.add(camera, Camera, {
-                clearColor: 0x191816,
                 mode: CameraMode.Orthographic,
                 order: w,
             });

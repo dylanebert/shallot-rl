@@ -95,7 +95,37 @@ try {
             assert.equal(state.view.width, width);
             assert.equal(state.timeline.y, state.view.bottom);
             assert.equal(state.timeline.bottom, height);
-            assert.equal(state.timeline.height, 64);
+            assert.ok(state.timeline.height >= 112, "reward curve has room to show its rise");
+            const curve = (await page.locator("#reward-curve").boundingBox())!;
+            assert.ok(curve.height >= 88, "reward curve is at least 88px high");
+            const pixels = await page.evaluate(
+                async (base64: string) => {
+                    const image = new Image();
+                    image.src = `data:image/png;base64,${base64}`;
+                    await image.decode();
+                    const canvas = document.createElement("canvas");
+                    canvas.width = image.width;
+                    canvas.height = image.height;
+                    const context = canvas.getContext("2d")!;
+                    context.drawImage(image, 0, 0);
+                    const tiles = JSON.parse(document.getElementById("canvas")!.dataset.tiles!);
+                    const points = tiles.flatMap((tile: any) => [
+                        [tile.x + 8, tile.y + 8],
+                        [tile.x + tile.width - 8, tile.y + tile.height - 8],
+                        [tile.x, tile.y],
+                    ]);
+                    return points.map(([x, y]: number[]) => [
+                        ...context.getImageData(x, y, 1, 1).data,
+                    ]);
+                },
+                (await page.screenshot()).toString("base64"),
+            );
+            assert.ok(
+                pixels.every((pixel: number[]) =>
+                    pixel.every((value, i) => Math.abs(value - pixels[0][i]) <= 1),
+                ),
+                "one background across every tile and the gaps",
+            );
             assert.equal(state.tiles.length, replay ? 1 : 4);
             for (const tile of state.tiles) {
                 assert.ok(
