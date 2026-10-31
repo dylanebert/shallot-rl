@@ -16,13 +16,31 @@ try {
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error: Error) => errors.push(String(error)));
+    // After a scene switch on omarchy's display, the cached record's first frame arrives within
+    // one replay step and before runApp resolves. Holding page time until the adapter is granted
+    // gives every scene load that order.
+    await page.addInitScript(() => {
+        let granted = false;
+        const frame = requestAnimationFrame;
+        window.requestAnimationFrame = (callback) => frame((time) => callback(granted ? time : 0));
+        const request = GPU.prototype.requestAdapter;
+        GPU.prototype.requestAdapter = async function (...args) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            granted = true;
+            return request.apply(this, args);
+        };
+    });
+    const posed = () =>
+        page.waitForSelector("body[data-frame]", { timeout: 10000 }).catch((error: Error) => {
+            throw new Error(`scene never posed: ${[...errors, error.message].join("; ")}`);
+        });
     for (const [width, height] of [
         [1600, 1400],
         [390, 844],
     ]) {
         await page.setViewportSize({ width, height });
         await page.goto(url);
-        await page.waitForSelector("body[data-frame]");
+        await posed();
         const run = await (await page.request.get(new URL("/run", url).href)).json();
         const metadata = await page.request.get(new URL("/record?length=256", url).href);
         const complete = metadata.headers()["x-record-complete"] !== "false";
@@ -119,7 +137,7 @@ try {
         await page.selectOption("#series", series[0][0]);
         await page.selectOption("#checkpoint", run.checkpoints.at(-1));
         await page.waitForURL(/replay=/);
-        await page.waitForSelector("body[data-frame]");
+        await posed();
         check(
             (await page.locator("#checkpoint").inputValue()) === run.checkpoints.at(-1),
             "picker identifies replay",
@@ -162,7 +180,7 @@ try {
                 await page.waitForFunction(
                     () => !new URL(location.href).searchParams.has("replay"),
                 );
-                await page.waitForSelector("body[data-frame]");
+                await posed();
                 const response = await page.request.get(new URL("/record?length=256", url).href);
                 const bytes = await response.body();
                 const { frameBytes, parseHeader, HEADER_BYTES } = await import("../src/record");

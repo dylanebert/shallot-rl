@@ -114,8 +114,10 @@ let last = performance.now();
 async function poll(): Promise<void> {
     await record.refresh();
     if (!scene) {
-        scene = new ReplayScene(record.header.worlds);
-        app = await runApp({ plugins: [scene.plugin] });
+        // `tick` poses once `scene` is set, so publish it only with its app.
+        const next = new ReplayScene(record.header.worlds);
+        app = await runApp({ plugins: [next.plugin] });
+        scene = next;
         const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
         const framing = document.querySelector<HTMLElement>("#framing")!;
         const resize = new ResizeObserver(() => {
