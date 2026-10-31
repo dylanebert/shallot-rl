@@ -103,7 +103,9 @@ export function ppoLayout(shape: PPOShape) {
     const returns = reserve(n),
         advantage = reserve(n),
         terms = reserve(4);
-    const maxMatrix = Math.max(...[...policy, ...value].map((layer) => layer.input * layer.width));
+    const maxMatrix = Math.max(
+        ...[...policy, ...value].map((layer) => (layer.input + 1) * layer.width),
+    );
     const sampleTerms = reserve(n * 3);
     const scratch = reserve(
         Math.max(
@@ -520,15 +522,8 @@ export class PPO {
                 const inputOffset = i === 0 ? network.input : network.layers[i - 1].activation;
                 const samples = n; // Bootstrap has no gradient (GAE stop_gradient).
                 const name = `${network === l.p ? "policy" : "value"}/backward/${i}`;
-                reduce(
-                    this.dispatches,
-                    `${name}/bias`,
-                    layer.width,
-                    samples,
-                    `sum += bound.memory[${layer.delta}u+index*${layer.width}u+channel];`,
-                    `bound.memory[${l.gradient + layer.bias}u+channel]=value;`,
-                );
                 const matrix = layer.input * layer.width;
+                const outputs = matrix + layer.width;
                 const splits = Math.ceil(samples / 512);
                 const gradient = matmul({
                     bound: bindings.$,
@@ -539,7 +534,8 @@ export class PPO {
                     transposeLeft: true,
                     left: (row, k) => `bound.memory[${inputOffset}u+${k}*${layer.input}u+${row}]`,
                     right: (k, col) => `bound.memory[${layer.delta}u+${k}*${layer.width}u+${col}]`,
-                    store: `bound.memory[${l.scratch}u+part*${matrix}u+row*${layer.width}u+col]=value;`,
+                    store: `bound.memory[${l.scratch}u+part*${outputs}u+row*${layer.width}u+col]=value;`,
+                    biasStore: `bound.memory[${l.scratch}u+part*${outputs}u+${matrix}u+col]=value;`,
                 });
                 if (layer.input % 4 === 0 && layer.width % 4 === 0 && samples % 4 === 0) {
                     addPacked(
@@ -554,7 +550,8 @@ export class PPO {
                             leftStride: layer.input,
                             rightOffset: layer.delta,
                             rightStride: layer.width,
-                            store: `bound.memory[(${l.scratch}u+part*${matrix}u+row*${layer.width}u+col)/4u]=value;`,
+                            store: `bound.memory[(${l.scratch}u+part*${outputs}u+row*${layer.width}u+col)/4u]=value;`,
+                            biasStore: `bound.memory[(${l.scratch}u+part*${outputs}u+${matrix}u+col)/4u]=value;`,
                         }),
                         `${name}/weight/matmul`,
                     );
@@ -565,12 +562,12 @@ export class PPO {
                     rawCompute(`{
                     let local=id.x%128u; let lane=local%8u; let output=(id.x/128u)*16u+local/8u;
                     var sum=0.0;
-                    if(output<${matrix}u) { for(var split=lane; split<${splits}u; split+=8u) { sum+=bound.memory[${l.scratch}u+split*${matrix}u+output]; } }
+                    if(output<${outputs}u) { for(var split=lane; split<${splits}u; split+=8u) { sum+=bound.memory[${l.scratch}u+split*${outputs}u+output]; } }
                     tree[local]=sum; workgroupBarrier();
                     for(var stride=4u; stride>0u; stride/=2u) { if(lane<stride) { tree[local]+=tree[local+stride]; } workgroupBarrier(); }
-                    if(lane==0u && output<${matrix}u) { bound.memory[${l.gradient + layer.weight}u+output]=tree[local]; }
+                    if(lane==0u && output<${outputs}u) { bound.memory[${l.gradient + layer.weight}u+output]=tree[local]; }
                 }`).$uses({ bound: bindings.$, tree }),
-                    Math.ceil(matrix / 16) * 128,
+                    Math.ceil(outputs / 16) * 128,
                     `${name}/weight/finish`,
                 );
                 if (i > 0) {

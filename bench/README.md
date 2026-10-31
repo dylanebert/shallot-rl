@@ -63,6 +63,23 @@ Environment boundaries:
 
 ## Learner throughput
 
+Before an update-level kernel experiment, compare standalone operations at the
+learner's value/policy hidden, first and last layer shapes:
+
+```sh
+bun --preload ./bench/preload.ts bench/gemm.ts --diagnostic # Mac
+bun --preload ./bench/preload.ts bench/gemm.ts              # Linux, load gated
+```
+
+The bench checks each shape against a float64 binary-fraction fixture before
+three alternating GPU-timestamp pairs. Weight-operation intervals include split-K
+finishes and bias reductions; forward/delta intervals contain only their GEMM.
+`base` uses a separate bias reduction; `fused` accumulates it in the weight GEMM.
+Inputs are synthetic, not PPO training data. These are narrow comparisons, not
+qualified update or iteration throughput. Linux refuses competing interval CPU
+above 100% at start or end; run under a detached 60-minute cap. Permanent shape
+and fused-bias parity cases also run in `tests/gemm.gpu.test.ts`.
+
 Rerun the default-versus-highest reference precision comparison and the port
 under one load-gated 60-minute cap:
 

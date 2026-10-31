@@ -24,6 +24,7 @@ export function matmul(options: {
     transposeLeft?: boolean;
     transposeRight?: boolean;
     split?: number;
+    biasStore?: string;
 }) {
     const { m, n, k, left, right, store, transposeLeft, transposeRight } = options;
     const tm = m <= 32 ? Math.ceil(m / 8) * 8 : 64,
@@ -53,6 +54,7 @@ export function matmul(options: {
         let rowBase=(tile/${columns}u)*${tm}u;let colBase=(tile%${columns}u)*${tn}u;
         let end=min((part+1u)*${split}u,${k}u);
         ${Array.from({ length: ((tm / 8) * tn) / 16 }, (_, i) => `var acc${i}=0.0;`).join("\n")}
+        ${options.biasStore ? Array.from({ length: tn / 16 }, (_, c) => `var bias${c}=0.0;`).join("\n") : ""}
         for(var base=part*${split}u;base<end;base+=${tk}u){
             for(var index=local;index<${tm * tk}u;index+=128u){let row=rowBase+${ar};let ka=base+${ak};${aLoad}a[(${ar})*${tk}u+(${ak})]=av;}
             for(var index=local;index<${tk * tn}u;index+=128u){let kb=base+${bk};let col=colBase+${bc};${bLoad}b[(${bk})*${tn}u+(${bc})]=bv;}
@@ -60,12 +62,13 @@ export function matmul(options: {
             ${Array.from(
                 { length: tk },
                 (_, kk) => `{
-                ${Array.from({ length: tn / 16 }, (_, c) => `let b${c}=b[${kk * tn + c * 16}u+local%16u];`).join("\n")}
+                ${Array.from({ length: tn / 16 }, (_, c) => `let b${c}=b[${kk * tn + c * 16}u+local%16u];${options.biasStore ? `if(rowBase==0u && local<16u){bias${c}+=b${c};}` : ""}`).join("\n")}
                 ${Array.from({ length: tm / 8 }, (_, r) => `let a${r}=a[(local/16u+${r * 8}u)*${tk}u+${kk}u];\n${Array.from({ length: tn / 16 }, (_, c) => `acc${(r * tn) / 16 + c}=fma(a${r},b${c},acc${(r * tn) / 16 + c});`).join("\n")}`).join("\n")}
             }`,
             ).join("\n")}
             workgroupBarrier();
         }
+        ${options.biasStore ? Array.from({ length: tn / 16 }, (_, c) => `if(rowBase==0u && local<16u){let col=colBase+local+${c * 16}u;if(col<${n}u){let value=bias${c};${options.biasStore}}}`).join("\n") : ""}
         ${Array.from({ length: tm / 8 }, (_, r) => Array.from({ length: tn / 16 }, (_, c) => `{let row=rowBase+local/16u+${r * 8}u;let col=colBase+local%16u+${c * 16}u;let value=acc${(r * tn) / 16 + c};${output}}`).join("\n")).join("\n")}
     }`).$uses({ a, b, bound: options.bound, swish, swishDerivative });
     return { kernel, count: tiles * Math.ceil(k / split) * 128 };

@@ -32,6 +32,7 @@ export function packedMatmul(options: {
     transposeLeft?: boolean;
     transposeRight?: boolean;
     store: string;
+    biasStore?: string;
 }) {
     const {
         m,
@@ -71,6 +72,7 @@ export function packedMatmul(options: {
         let rowBase=(tile/${columns}u)*32u;let colBase=(tile%${columns}u)*32u;
         let lr=local/8u;let lc=local%8u;
         let end=min((part+1u)*${split}u,${k}u);
+        ${options.biasStore ? "var bias=vec4f(0.0);" : ""}
         var acc0=vec4f(0.0);var acc1=vec4f(0.0);var acc2=vec4f(0.0);var acc3=vec4f(0.0);
         for(var base=part*${split}u;base<end;base+=32u){
             for(var index=local;index<256u;index+=64u){
@@ -97,6 +99,7 @@ export function packedMatmul(options: {
                       ? `
                 for(var kk=0u;kk<32u;kk++){
                     let av=a[kk*8u+lr];let bv=b[kk*8u+lc];
+                    ${options.biasStore ? "if(rowBase==0u && lr==0u){bias+=bv;}" : ""}
                     acc0=fma(vec4f(av.x),bv,acc0);acc1=fma(vec4f(av.y),bv,acc1);acc2=fma(vec4f(av.z),bv,acc2);acc3=fma(vec4f(av.w),bv,acc3);
                 }
             `
@@ -109,6 +112,7 @@ export function packedMatmul(options: {
             }
             workgroupBarrier();
         }
+        ${options.biasStore ? `if(rowBase==0u && lr==0u){let col=colBase+lc*4u;if(col<${n}u){let value=bias;${options.biasStore}}}` : ""}
         ${Array.from({ length: 4 }, (_, r) => `{let row=rowBase+lr*4u+${r}u;let col=colBase+lc*4u;if(row<${m}u && col<${n}u){let value=acc${r};${store}}}`).join("\n")}
     }`,
         64,

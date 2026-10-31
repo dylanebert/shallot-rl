@@ -136,7 +136,7 @@ try {
             if (!diagnostic) load(`pair ${pair} ${updateOnly ? "update" : "whole"}`);
         }
     }
-    await profileUpdate(device, iteration);
+    if (profileOnly) await profileUpdate(device, iteration);
     if (!diagnostic) load("end");
     clocks();
     console.log(diagnostic ? "DIAGNOSTIC" : `Run ${invalid ? "INVALID" : "valid"}`);
