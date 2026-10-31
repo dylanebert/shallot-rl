@@ -53,6 +53,8 @@ export function packedMatmul(options: {
         b = tgpu.workgroupVar(d.arrayOf(d.vec4f, 256));
     const aRow = transposeLeft ? "rowBase+(index%8u)*4u" : "rowBase+index/8u";
     const aK = transposeLeft ? "base+index/8u" : "base+(index%8u)*4u";
+    // XOR the packed K index with the output-column block so neighboring
+    // lanes do not read the same strided shared-memory bank in hidden deltas.
     const bCol = transposeRight ? "colBase+index/8u" : "colBase+(index%8u)*4u";
     const bK = transposeRight ? "base+(index%8u)*4u" : "base+index/8u";
     const aRead = packedRead(
@@ -77,15 +79,18 @@ export function packedMatmul(options: {
                 a[index]=av;
                 let col=${bCol};let kb=${bK};var bv=vec4f(0.0);
                 ${n % 32 === 0 && k % 32 === 0 && split % 32 === 0 ? `bv=${bRead};` : `if(col<${n}u && kb<end){bv=${bRead};}`}
-                b[index]=bv;
+                b[${transposeRight ? "(index/8u)*8u+((index%8u)^(index/32u))" : "index"}]=bv;
             }
             workgroupBarrier();
             ${
                 transposeRight
                     ? `
                 for(var kk=0u;kk<8u;kk++){
-                    let b0=b[(lc*4u)*8u+kk];let b1=b[(lc*4u+1u)*8u+kk];let b2=b[(lc*4u+2u)*8u+kk];let b3=b[(lc*4u+3u)*8u+kk];
-                    ${Array.from({ length: 4 }, (_, r) => `let av${r}=a[(lr*4u+${r}u)*8u+kk];acc${r}+=vec4f(dot(av${r},b0),dot(av${r},b1),dot(av${r},b2),dot(av${r},b3));`).join("\n")}
+                    let bk=kk^lc;
+                    let b0=b[(lc*4u)*8u+bk];let b1=b[(lc*4u+1u)*8u+bk];let b2=b[(lc*4u+2u)*8u+bk];let b3=b[(lc*4u+3u)*8u+bk];
+                    let bx=vec4f(b0.x,b1.x,b2.x,b3.x);let by=vec4f(b0.y,b1.y,b2.y,b3.y);
+                    let bz=vec4f(b0.z,b1.z,b2.z,b3.z);let bw=vec4f(b0.w,b1.w,b2.w,b3.w);
+                    ${Array.from({ length: 4 }, (_, r) => `let av${r}=a[(lr*4u+${r}u)*8u+kk];acc${r}=fma(vec4f(av${r}.x),bx,acc${r});acc${r}=fma(vec4f(av${r}.y),by,acc${r});acc${r}=fma(vec4f(av${r}.z),bz,acc${r});acc${r}=fma(vec4f(av${r}.w),bw,acc${r});`).join("\n")}
                 }
             `
                     : transposeLeft

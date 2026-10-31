@@ -158,6 +158,20 @@ for (const [name, shape, continued, observationShift = 0] of [
         0.2, // Keep the normalizer mean away from cancellation to near zero.
     ],
     [
+        "transposed shared ragged tiles",
+        {
+            observations: 5,
+            actions: 1,
+            trajectories: 4,
+            steps: 5,
+            minibatches: 1,
+            epochs: 1,
+            policy: [36, 40],
+            value: [36, 40],
+        },
+        true,
+    ],
+    [
         "real networks",
         {
             observations: 5,
