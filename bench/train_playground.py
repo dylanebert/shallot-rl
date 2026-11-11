@@ -68,7 +68,7 @@ def train(*args, **kwargs):
     threading.Thread(target=monitor, daemon=True).start()
     def progress(steps, metrics):
         elapsed = time.monotonic()-start
-        print(json.dumps(dict(evaluation=dict(steps=int(steps), rewardPerStep=float(metrics["eval/episode_reward"])/1000,
+        print(json.dumps(dict(evaluation=dict(steps=int(steps), rewardPerStep=float(metrics["eval/episode_reward"])/kwargs["episode_length"],
             episodeReward=float(metrics["eval/episode_reward"]), wallSeconds=elapsed, samplesPerSecond=steps/elapsed,
             trainingSps=float(metrics.get("training/sps",0))))),flush=True)
         callback(steps,metrics)

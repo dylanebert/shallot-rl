@@ -1,4 +1,5 @@
 """Run in the reference Playground checkout's uv venv, not system Python."""
+import argparse
 import importlib.metadata
 import json
 import os
@@ -7,6 +8,7 @@ import platform
 import subprocess
 import sys
 import time
+import threading
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import jax
@@ -15,6 +17,10 @@ from mujoco_playground import registry
 from mujoco_playground._src import wrapper
 from mujoco_playground.config import dm_control_suite_params
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--env_name", default="CartpoleBalance")
+parser.add_argument("counts", type=int, nargs="*", default=[1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072])
+args = parser.parse_args()
 invalid = False
 
 def command(*args):
@@ -33,14 +39,23 @@ def clocks():
 
 if load("start") > 100:
     raise SystemExit("Competing CPU exceeds 100%; refusing to start")
+stop = threading.Event()
+def monitor():
+    while not stop.wait(60):
+        load("interval")
+threading.Thread(target=monitor, daemon=True).start()
 clocks()
 print(json.dumps(dict(host=platform.node(), platform=platform.platform(), python=sys.version,
     revision=command("git", "rev-parse", "HEAD"), devices=str(jax.devices()),
     versions={p: importlib.metadata.version(p) for p in ["playground", "brax", "jax", "jaxlib", "jax-cuda12-plugin", "jax-cuda12-pjrt", "mujoco-mjx", "mujoco", "mujoco-warp", "warp-lang", "numpy"]})), flush=True)
-print("Boundary: CartpoleBalance impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default, cached first data/obs). Fixed zero actions. One jitted call nests an outer lax.scan of 16 unrolls, each an inner lax.scan of 30 steps, emitting observation/reward/done transitions (16x30=480 steps/call, fixed at every world count). 22 asynchronous calls (10560 steps), final block_until_ready. This matches PPO rollout nesting, not its policy, learner or complete compiled epoch. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. No policy or learner. dt=0.01; default episode_length=1000, action_repeat=1. Port dt=1/60, four substeps, episode=600, fresh random resets, no damping and different limit response.", flush=True)
-params = dm_control_suite_params.brax_ppo_config("CartpoleBalance", impl="warp")
-for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]):
-    env = wrapper.wrap_for_brax_training(registry.load("CartpoleBalance", config_overrides={"impl": "warp"}), episode_length=params.episode_length, action_repeat=params.action_repeat)
+params = dm_control_suite_params.brax_ppo_config(args.env_name, impl="warp")
+outer = params.batch_size * params.num_minibatches // params.num_envs
+steps = 22 * outer * params.unroll_length
+print(f"Boundary: {args.env_name} impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default). Fixed zero actions. One jitted call nests {outer} unrolls of {params.unroll_length} steps, emitting observation/reward/done transitions; fixed at every world count. 22 asynchronous calls ({steps} steps), final block_until_ready. PPO rollout nesting only: no policy or learner. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. episode_length={params.episode_length}, action_repeat={params.action_repeat}.", flush=True)
+for count in args.counts:
+    task = registry.load(args.env_name, config_overrides={"impl": "warp"})
+    dt = task.dt
+    env = wrapper.wrap_for_brax_training(task, episode_length=params.episode_length, action_repeat=params.action_repeat)
     reset = jax.jit(env.reset)
     initial = jax.block_until_ready(reset(jax.random.split(jax.random.PRNGKey(0), count)))
     actions = jp.zeros((count, env.action_size))
@@ -51,9 +66,8 @@ for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 655
                 s = env.step(s, actions)
                 return s, (s.obs, s.reward, s.done)
             return jax.lax.scan(step, s, None, length=params.unroll_length)
-        # PPO: batch_size * num_minibatches // num_envs = 16 at 2048.
-        # Keep this nesting fixed when sweeping other world counts.
-        return jax.lax.scan(rollout_unroll, state, None, length=16)
+        # Keep the configured training nesting fixed across world counts.
+        return jax.lax.scan(rollout_unroll, state, None, length=outer)
     def rollout():
         state = initial
         output = None
@@ -67,11 +81,12 @@ for count in map(int, sys.argv[1:] or [1024, 2048, 4096, 8192, 16384, 32768, 655
     start = time.perf_counter()
     result = rollout()
     ms = (time.perf_counter() - start) * 1000
-    ws = count * 10560 * 1000 / ms
-    print(json.dumps(dict(count=count, boundary="asynchronous", ms=ms, worldStepsPerSecond=ws, simulatedSecondsPerSecond=ws * 0.01)), flush=True)
+    ws = count * steps * 1000 / ms
+    print(json.dumps(dict(env_name=args.env_name, count=count, dt=dt, boundary="asynchronous", ms=ms, worldStepsPerSecond=ws, simulatedSecondsPerSecond=ws * dt)), flush=True)
     load(f"after {count}")
     del initial, result, unroll, reset, env
     jax.clear_caches()
+stop.set()
 load("end")
 clocks()
 print("Run INVALID" if invalid else "Run valid", flush=True)
