@@ -28,6 +28,12 @@ const adapterTiles: Record<
         delta: "64x64k32",
         weight: "64x64k32",
     },
+    "nvidia/ampere": {
+        small: "swizzle32",
+        forward: "128x64r8",
+        delta: "128x64r8",
+        weight: "128x64r8",
+    },
     "nvidia/lovelace": {
         small: "swizzle32",
         forward: "64x64k32",
