@@ -90,7 +90,10 @@ test("batched recording preserves every body row, action and result; Node replay
             stderr: "pipe",
         });
         const output = await new Response(node.stdout).text();
-        const errors = await new Response(node.stderr).text();
+        const errors = (await new Response(node.stderr).text()).replace(
+            /^Warning: maxDynamic(?:Uniform|Storage)BuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit\.\r?\n/gm,
+            "",
+        );
         expect({ code: await node.exited, errors }).toEqual({ code: 0, errors: "" });
         console.log(output.trim());
     } finally {
