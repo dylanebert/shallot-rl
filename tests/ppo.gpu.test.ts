@@ -111,6 +111,34 @@ function flatten(layer: Dense) {
 }
 for (const [name, shape, continued, observationShift = 0] of [
     [
+        "humanoid fresh",
+        {
+            observations: 67,
+            actions: 21,
+            trajectories: 4,
+            steps: 3,
+            minibatches: 1,
+            epochs: 1,
+            policy: PPO_DEFAULTS.policy,
+            value: PPO_DEFAULTS.value,
+        },
+        false,
+    ],
+    [
+        "humanoid continued shuffled",
+        {
+            observations: 67,
+            actions: 21,
+            trajectories: 6,
+            steps: 5,
+            minibatches: 3,
+            epochs: 2,
+            policy: [32, 32],
+            value: [32, 32],
+        },
+        true,
+    ],
+    [
         "small fresh",
         {
             observations: 5,
