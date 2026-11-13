@@ -8,15 +8,24 @@ import { ITERATION_SHAPE, Iteration } from "./iteration";
 import { ppoLayout } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { headerBytes, RolloutRecorder } from "./record";
+import { CARTPOLE, type Task } from "./task";
 
-export async function train(seed: number, out: string, threshold?: number) {
+export async function train(seed: number, out: string, threshold?: number, task: Task = CARTPOLE) {
+    const shape = { ...ITERATION_SHAPE, observations: task.observations, actions: task.actions };
     const start = performance.now();
     mkdirSync(out, { recursive: true });
     await setupGlobals();
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
-    const layout = ppoLayout(ITERATION_SHAPE);
-    const size = 4 * Math.max(layout.size, layout.terminal + 32768 * 5, 16 * 983040, 16 * 32768);
+    const layout = ppoLayout(shape);
+    const size =
+        4 *
+        Math.max(
+            layout.size,
+            layout.terminal + 32768 * task.observations,
+            16 * 983040 * task.actions,
+            16 * 32768,
+        );
     const device = await adapter.requestDevice({
         requiredLimits: { maxBufferSize: size, maxStorageBufferBindingSize: size },
     });
@@ -64,7 +73,7 @@ export async function train(seed: number, out: string, threshold?: number) {
             seed,
             threshold,
             configuration: {
-                ...ITERATION_SHAPE,
+                ...shape,
                 numEnvs: 2048,
                 numEvals: 10,
                 numResetsPerEval: 10,
@@ -75,8 +84,8 @@ export async function train(seed: number, out: string, threshold?: number) {
             },
         }),
     );
-    const iteration = new Iteration(device, seed);
-    const evaluator = new Evaluator(iteration.ppo, (seed ^ 0xa511e9b3) >>> 0);
+    const iteration = new Iteration(device, seed, true, task);
+    const evaluator = new Evaluator(iteration.ppo, (seed ^ 0xa511e9b3) >>> 0, task);
     const recorder = new RolloutRecorder(iteration.env, 4, 480, "ppo", seed);
     const fd = openSync(`${out}/train.slrl`, "wx");
     writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
@@ -89,7 +98,7 @@ export async function train(seed: number, out: string, threshold?: number) {
     let trainingWalltime = 0;
     let firstThreshold: unknown = null;
     let steps = 0;
-    const snapshotBytes = (layout.deviation + 5) * 4;
+    const snapshotBytes = (layout.deviation + task.observations) * 4;
     const read = device.createBuffer({
         size: snapshotBytes + 16,
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
@@ -106,7 +115,12 @@ export async function train(seed: number, out: string, threshold?: number) {
         const checkpoint = read.getMappedRange();
         try {
             await Bun.write(`${out}/checkpoint-${steps}.bin`, new Uint8Array(checkpoint).slice());
-            assertFiniteTrainingState(new Float32Array(checkpoint), layout, 5, reward);
+            assertFiniteTrainingState(
+                new Float32Array(checkpoint),
+                layout,
+                task.observations,
+                reward,
+            );
         } finally {
             read.unmap();
         }
@@ -128,7 +142,8 @@ export async function train(seed: number, out: string, threshold?: number) {
                 {
                     format: "shallot-ppo-1",
                     seed,
-                    shape: ITERATION_SHAPE,
+                    shape,
+                    episodeLength: task.episodeLength,
                     layout,
                     bytes: snapshotBytes,
                     countersOffset: snapshotBytes,

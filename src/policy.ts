@@ -1,4 +1,4 @@
-import type { CartpoleBalance } from "./cartpole";
+import type { Environment } from "./task";
 
 /** Stateless seeded random actions, or a sinusoidal force schedule, on the device. */
 export class RunPolicy {
@@ -6,7 +6,7 @@ export class RunPolicy {
     private readonly group: GPUBindGroup;
     private readonly params: GPUBuffer;
     constructor(
-        private readonly env: CartpoleBalance,
+        private readonly env: Environment,
         readonly name: string,
         seed: number,
     ) {

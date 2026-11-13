@@ -9,25 +9,36 @@ export class CPUPolicy {
         readonly shape: PPOShape,
         values: Float32Array,
     ) {
-        if (shape.observations !== 5 || shape.actions !== 1)
-            throw new Error("Expected a cartpole policy");
+        if (
+            !Number.isSafeInteger(shape.observations) ||
+            shape.observations < 1 ||
+            !Number.isSafeInteger(shape.actions) ||
+            shape.actions < 1
+        )
+            throw new Error("Invalid policy dimensions");
         this.layout = ppoLayout(shape);
-        if (values.length < this.layout.deviation + 5) throw new Error("Incomplete checkpoint");
-        this.values = values.slice(0, this.layout.deviation + 5);
+        if (values.length < this.layout.deviation + shape.observations)
+            throw new Error("Incomplete checkpoint");
+        this.values = values.slice(0, this.layout.deviation + shape.observations);
         for (const value of this.values) {
             if (!Number.isFinite(value)) throw new Error("Non-finite checkpoint");
         }
-        for (let j = 0; j < 5; j++) {
+        for (let j = 0; j < shape.observations; j++) {
             if (!(this.values[this.layout.deviation + j] > 0))
                 throw new Error("Invalid normalizer deviation");
         }
     }
     action(observation: ArrayLike<number>): number {
-        if (observation.length !== 5) throw new Error("Expected five observations");
+        if (this.shape.actions !== 1) throw new Error("Use actions() for a multi-action policy");
+        return this.actions(observation)[0];
+    }
+    actions(observation: ArrayLike<number>): Float32Array {
+        if (observation.length !== this.shape.observations)
+            throw new Error("Observation size mismatch");
         const f = Math.fround,
             p = this.values,
             l = this.layout;
-        let input = Float32Array.from({ length: 5 }, (_, j) =>
+        let input = Float32Array.from({ length: this.shape.observations }, (_, j) =>
             f(f(f(observation[j]) - p[l.mean + j]) / p[l.deviation + j]),
         );
         for (let i = 0; i < l.p.layers.length; i++) {
@@ -42,7 +53,9 @@ export class CPUPolicy {
             }
             input = output;
         }
-        return f(saturatedTanh(input[0]));
+        return Float32Array.from({ length: this.shape.actions }, (_, i) =>
+            f(saturatedTanh(input[i])),
+        );
     }
 }
 

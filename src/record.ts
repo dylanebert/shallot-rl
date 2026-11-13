@@ -1,10 +1,12 @@
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
-import type { CartpoleBalance } from "./cartpole";
+import type { Environment } from "./task";
 
 export const HEADER_BYTES = 256;
 export interface RecordHeader {
-    format: "shallot-cartpole-1";
+    format: "shallot-cartpole-1" | "shallot-task-1";
+    /** Observation, action and body counts for task records. */
+    shape?: [number, number, number];
     complete?: boolean;
     worlds: number;
     hz: number;
@@ -16,13 +18,20 @@ export interface RecordHeader {
     resultBytes: number;
 }
 export function recordHeader(
-    env: CartpoleBalance,
+    env: Environment,
     worlds: number,
     policy: string,
     seed: number,
 ): RecordHeader {
+    const shape: [number, number, number] = [
+        (d.sizeOf(env.resultSchema) / 4 - 5) / 2,
+        env.actions.size / (env.numEnvs * 4),
+        env.physics.bodies.size / (env.numEnvs * BODY_LAYOUT.stride * 4),
+    ];
+    const cartpole = shape[0] === 5 && shape[1] === 1 && shape[2] === 3;
     return {
-        format: "shallot-cartpole-1",
+        format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
+        ...(cartpole ? {} : { shape }),
         worlds,
         hz: 60,
         policy,
@@ -46,24 +55,30 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
         new TextDecoder().decode(bytes.subarray(0, HEADER_BYTES)),
     ) as RecordHeader;
     if (
-        header.format !== "shallot-cartpole-1" ||
+        (header.format !== "shallot-cartpole-1" && header.format !== "shallot-task-1") ||
+        (header.format === "shallot-task-1" &&
+            (!Array.isArray(header.shape) ||
+                header.shape.length !== 3 ||
+                header.shape.some((n) => !Number.isSafeInteger(n) || n < 1))) ||
         !Number.isInteger(header.worlds) ||
         header.worlds < 1 ||
         header.hz !== 60 ||
         header.bodyStride !== BODY_LAYOUT.stride ||
         header.position !== BODY_LAYOUT.position ||
         header.rotation !== BODY_LAYOUT.rotation ||
-        header.resultBytes !== 60
+        header.resultBytes !== ((header.shape?.[0] ?? 5) * 2 + 5) * 4
     )
         throw new Error("Unsupported cartpole record");
     return header;
 }
 export function frameBytes(header: RecordHeader): number {
-    return header.worlds * (3 * header.bodyStride * 4 + 4 + header.resultBytes);
+    const [, actions, bodies] = header.shape ?? [5, 1, 3];
+    return header.worlds * (bodies * header.bodyStride * 4 + actions * 4 + header.resultBytes);
 }
 export interface RecordedWorld {
     poses: { position: number[]; rotation: number[] }[];
     action: number;
+    actions?: number[];
     reward: number;
     episodeStep: number;
     ended: boolean;
@@ -71,24 +86,27 @@ export interface RecordedWorld {
 export function readFrame(header: RecordHeader, bytes: Uint8Array): RecordedWorld[] {
     if (bytes.byteLength !== frameBytes(header)) throw new Error("Incomplete frame");
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const bodyBytes = header.worlds * 3 * header.bodyStride * 4;
+    const [observations, actions, bodies] = header.shape ?? [5, 1, 3];
+    const bodyBytes = header.worlds * bodies * header.bodyStride * 4;
     return Array.from({ length: header.worlds }, (_, w) => {
-        const result = bodyBytes + header.worlds * 4 + w * header.resultBytes;
+        const result = bodyBytes + header.worlds * actions * 4 + w * header.resultBytes;
         const floats = (offset: number, n: number) =>
             Array.from({ length: n }, (_, i) => view.getFloat32(offset + i * 4, true));
         return {
-            poses: Array.from({ length: 3 }, (_, b) => {
-                const base = (w * 3 + b) * header.bodyStride * 4;
+            poses: Array.from({ length: bodies }, (_, b) => {
+                const base = (w * bodies + b) * header.bodyStride * 4;
                 return {
                     position: floats(base + header.position * 4, 3),
                     rotation: floats(base + header.rotation * 4, 4),
                 };
             }),
-            action: view.getFloat32(bodyBytes + w * 4, true),
-            reward: view.getFloat32(result + 40, true),
-            episodeStep: view.getUint32(result + 52, true),
+            action: view.getFloat32(bodyBytes + w * actions * 4, true),
+            ...(header.shape ? { actions: floats(bodyBytes + w * actions * 4, actions) } : {}),
+            reward: view.getFloat32(result + observations * 8, true),
+            episodeStep: view.getUint32(result + observations * 8 + 12, true),
             ended:
-                view.getUint32(result + 44, true) !== 0 || view.getUint32(result + 48, true) !== 0,
+                view.getUint32(result + observations * 8 + 4, true) !== 0 ||
+                view.getUint32(result + observations * 8 + 8, true) !== 0,
         };
     });
 }
@@ -100,7 +118,7 @@ export class RolloutRecorder {
     private readonly readback: GPUBuffer;
     private count = 0;
     constructor(
-        private readonly env: CartpoleBalance,
+        private readonly env: Environment,
         worlds = 4,
         readonly interval = 120,
         policy = "random",
@@ -130,11 +148,13 @@ export class RolloutRecorder {
     encode(encoder: GPUCommandEncoder): void {
         if (this.count === this.interval) throw new Error("Drain record ring before reuse");
         let offset = this.count++ * frameBytes(this.header);
-        const bodies = this.header.worlds * 3 * this.header.bodyStride * 4;
+        const bodies =
+            this.header.worlds * (this.header.shape?.[2] ?? 3) * this.header.bodyStride * 4;
+        const actions = this.header.worlds * (this.header.shape?.[1] ?? 1) * 4;
         encoder.copyBufferToBuffer(this.env.physics.bodies, 0, this.ring, offset, bodies);
         offset += bodies;
-        encoder.copyBufferToBuffer(this.env.actions, 0, this.ring, offset, this.header.worlds * 4);
-        offset += this.header.worlds * 4;
+        encoder.copyBufferToBuffer(this.env.actions, 0, this.ring, offset, actions);
+        offset += actions;
         encoder.copyBufferToBuffer(
             this.env.results,
             0,

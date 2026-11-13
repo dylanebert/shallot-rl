@@ -1,6 +1,6 @@
-import { CartpoleBalance } from "./cartpole";
 import type { PPO } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
+import { CARTPOLE, type Environment, type Task } from "./task";
 
 export function kernel(device: GPUDevice, buffers: GPUBuffer[], code: string, count: number) {
     const module = device.createShaderModule({
@@ -26,10 +26,10 @@ export function kernel(device: GPUDevice, buffers: GPUBuffer[], code: string, co
 
 /** Brax's stochastic evaluator: 128 independent worlds, one full episode each.
  * Episode returns, lengths and the learner's loss metrics share one readback
- * after all 600 steps.
+ * after the task's episode length.
  */
 export class Evaluator {
-    readonly env: CartpoleBalance;
+    readonly env: Environment;
     private readonly buffers: GPUBuffer[] = [];
     private readonly prepare;
     private readonly act;
@@ -44,9 +44,16 @@ export class Evaluator {
     constructor(
         private readonly ppo: PPO,
         readonly seed: number,
+        readonly task: Task = CARTPOLE,
     ) {
         const device = ppo.device;
-        this.env = new CartpoleBalance(device, 128);
+        const o = task.observations,
+            a = task.actions,
+            r = 2 * o + 5,
+            f = 4 * a + 1;
+        if (ppo.shape.observations !== o || ppo.shape.actions !== a)
+            throw new Error("Evaluator task does not match policy");
+        this.env = task.create(device, 128);
         const buffer = (size: number) => {
             const b = device.createBuffer({
                 size,
@@ -55,9 +62,9 @@ export class Evaluator {
             this.buffers.push(b);
             return b;
         };
-        const obs = buffer(128 * 5 * 4),
-            noise = buffer(128 * 4),
-            out = buffer(128 * 5 * 4);
+        const obs = buffer(128 * o * 4),
+            noise = buffer(128 * a * 4),
+            out = buffer(128 * f * 4);
         this.returns = buffer(256 * 4);
         this.state = buffer(4);
         this.active = buffer(128 * 4);
@@ -67,20 +74,26 @@ export class Evaluator {
             device,
             [this.env.results, obs, noise, this.state],
             `
-        if(i>=128u){return;} for(var j=0u;j<5u;j++){b1[i*5u+j]=b0[i*15u+j];}
-        var x=((i+1u)*0x9e3779b9u) ^ b3[0] ^ ${seed >>> 0}u;
+        if(i>=128u){return;} for(var j=0u;j<${o}u;j++){b1[i*${o}u+j]=b0[i*${r}u+j];}
+        for(var j=0u;j<${a}u;j++){
+        var x=((i*${a}u+j+1u)*0x9e3779b9u) ^ b3[0] ^ ${seed >>> 0}u;
         x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; x=x^(x>>16u);
         let u=(f32(x>>8u)+0.5)/16777216.0;
         x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; x=x^(x>>16u);
         let v=(f32(x>>8u)+0.5)/16777216.0;
-        b2[i]=bitcast<u32>(sqrt(-2.0*log(u))*cos(6.28318530718*v));`,
+        b2[i*${a}u+j]=bitcast<u32>(sqrt(-2.0*log(u))*cos(6.28318530718*v));}`,
             128,
         );
-        this.act = kernel(device, [out, this.env.actions], "if(i<128u){b1[i]=b0[i*5u];}", 128);
+        this.act = kernel(
+            device,
+            [out, this.env.actions],
+            `if(i<128u){for(var j=0u;j<${a}u;j++){b1[i*${a}u+j]=b0[i*${f}u+j];}}`,
+            128,
+        );
         this.sum = kernel(
             device,
             [this.env.results, this.returns, this.active],
-            "if(i<128u && b2[i]!=0u){b1[i]=bitcast<u32>(bitcast<f32>(b1[i])+bitcast<f32>(b0[i*15u+10u])); b1[128u+i]++; if(b0[i*15u+11u]!=0u || b0[i*15u+12u]!=0u){b2[i]=0u;}}",
+            `if(i<128u && b2[i]!=0u){b1[i]=bitcast<u32>(bitcast<f32>(b1[i])+bitcast<f32>(b0[i*${r}u+${2 * o}u])); b1[128u+i]++; if(b0[i*${r}u+${2 * o + 1}u]!=0u || b0[i*${r}u+${2 * o + 2}u]!=0u){b2[i]=0u;}}`,
             128,
         );
         this.advance = kernel(device, [this.state], "b0[0]++;", 1);
@@ -92,11 +105,11 @@ export class Evaluator {
     async run(index: number, record?: (encoder: GPUCommandEncoder) => void) {
         const device = this.ppo.device;
         this.env.reset((this.seed + index * 0x9e3779b9) >>> 0);
-        device.queue.writeBuffer(this.state, 0, new Uint32Array([index * 600]));
+        device.queue.writeBuffer(this.state, 0, new Uint32Array([index * this.task.episodeLength]));
         const e = device.createCommandEncoder();
         e.clearBuffer(this.returns);
         this.resetActive(e);
-        for (let step = 0; step < 600; step++) {
+        for (let step = 0; step < this.task.episodeLength; step++) {
             this.prepare(e);
             this.inference.encode(e);
             this.act(e);

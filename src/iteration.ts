@@ -1,5 +1,5 @@
-import { CartpoleBalance } from "./cartpole";
 import { PPO, PPO_DEFAULTS } from "./ppo";
+import { CARTPOLE, type Environment, type Task } from "./task";
 
 export const ITERATION_SHAPE = { ...PPO_DEFAULTS, observations: 5, actions: 1 };
 
@@ -12,7 +12,7 @@ fn gaussian(x:u32)->f32 { return sqrt(-2.0*log(uniform(x)))*cos(6.28318530718*un
 `;
 export class Iteration {
     readonly ppo: PPO;
-    readonly env: CartpoleBalance;
+    readonly env: Environment;
     private readonly buffers: GPUBuffer[] = [];
     private readonly steps: ((e: GPUCommandEncoder) => void)[] = [];
     private readonly draws;
@@ -22,9 +22,15 @@ export class Iteration {
         readonly device: GPUDevice,
         readonly seed = 42,
         metrics = true,
+        readonly task: Task = CARTPOLE,
     ) {
-        this.ppo = new PPO(device, ITERATION_SHAPE, metrics);
-        this.env = new CartpoleBalance(device, 2048);
+        const o = task.observations,
+            a = task.actions,
+            r = 2 * o + 5,
+            s = o + a + 4,
+            f = 4 * a + 1;
+        this.ppo = new PPO(device, { ...ITERATION_SHAPE, observations: o, actions: a }, metrics);
+        this.env = task.create(device, 2048);
         const p = this.ppo;
         const buffer = (size: number) => {
             const b = device.createBuffer({
@@ -34,9 +40,9 @@ export class Iteration {
             this.buffers.push(b);
             return b;
         };
-        const observations = buffer(2048 * 5 * 4);
-        const actionNoise = buffer(2048 * 4);
-        const results = buffer(2048 * 5 * 4);
+        const observations = buffer(2048 * o * 4);
+        const actionNoise = buffer(2048 * a * 4);
+        const results = buffer(2048 * f * 4);
         const state = (this.state = buffer(16));
         device.queue.writeBuffer(state, 0, new Uint32Array([seed, 0, 0, 0]));
         const kernel = (buffers: GPUBuffer[], code: string, count: number) => {
@@ -70,7 +76,7 @@ export class Iteration {
             `if(i>=${p.layout.parameters}u){return;} var value=0.0; ${layers.map((l) => `if(i>=${l.weight}u && i<${l.weight + l.input * l.width}u){value=(2.0*uniform(i^${seed}u)-1.0)*${Math.sqrt(3 / l.input)};}`).join("\n")} b0[i]=bitcast<u32>(value);`,
             p.layout.parameters,
         );
-        const noiseCount = PPO_DEFAULTS.epochs * PPO_DEFAULTS.trajectories * PPO_DEFAULTS.steps;
+        const noiseCount = PPO_DEFAULTS.epochs * PPO_DEFAULTS.trajectories * PPO_DEFAULTS.steps * a;
         const noise = kernel(
             [p.noise, state],
             `if(i>=${noiseCount}u){return;} b0[i]=bitcast<u32>(gaussian(i^hash(b1[0]+b1[1]*0x9e3779b9u)));`,
@@ -99,17 +105,17 @@ export class Iteration {
                 time = step % 30;
             const prepare = kernel(
                 [this.env.results, observations, actionNoise, state],
-                `if(i>=2048u){return;} for(var j=0u;j<5u;j++){b1[i*5u+j]=b0[i*15u+j];} b2[i]=bitcast<u32>(gaussian(hash(b3[0]^b3[1])^hash(i)^${step}u));`,
+                `if(i>=2048u){return;} for(var j=0u;j<${o}u;j++){b1[i*${o}u+j]=b0[i*${r}u+j];} for(var j=0u;j<${a}u;j++){b2[i*${a}u+j]=bitcast<u32>(gaussian(hash(b3[0]^b3[1])^hash(i*${a}u+j)^${step}u));}`,
                 2048,
             );
             const before = kernel(
                 [observations, results, this.env.actions, p.rollout, state],
-                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*10u;for(var j=0u;j<5u;j++){b3[row+j]=b0[i*5u+j];} b3[row+5u]=b1[i*5u+1u];b3[row+6u]=b1[i*5u+2u];b2[i]=b1[i*5u]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+((${outer}u*2048u+i)*30u+${time}u)*2u]=b1[i*5u+3u];b3[${p.layout.oldDistribution}u+((${outer}u*2048u+i)*30u+${time}u)*2u+1u]=b1[i*5u+4u];}`,
+                `if(i>=2048u){return;} let sample=((${outer}u*2048u+i)*30u+${time}u); let row=sample*${s}u;for(var j=0u;j<${o}u;j++){b3[row+j]=b0[i*${o}u+j];} for(var j=0u;j<${a}u;j++){b3[row+${o}u+j]=b1[i*${f}u+${a}u+j]; b2[i*${a}u+j]=b1[i*${f}u+j]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+sample*${2 * a}u+j]=b1[i*${f}u+${2 * a + 1}u+j];b3[${p.layout.oldDistribution}u+sample*${2 * a}u+${a}u+j]=b1[i*${f}u+${3 * a + 1}u+j];}} b3[row+${o + a}u]=b1[i*${f}u+${2 * a}u];`,
                 2048,
             );
             const after = kernel(
                 [this.env.results, p.rollout],
-                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*10u;b1[row+7u]=b0[i*15u+10u];b1[row+8u]=bitcast<u32>(1.0-f32(b0[i*15u+11u]));b1[row+9u]=bitcast<u32>(f32(b0[i*15u+12u])); ${time === 29 ? `for(var j=0u;j<5u;j++){b1[${p.layout.terminal}u+(${outer}u*2048u+i)*5u+j]=b0[i*15u+j];}` : ""}`,
+                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*${s}u;b1[row+${o + a + 1}u]=b0[i*${r}u+${2 * o}u];b1[row+${o + a + 2}u]=bitcast<u32>(1.0-f32(b0[i*${r}u+${2 * o + 1}u]));b1[row+${o + a + 3}u]=bitcast<u32>(f32(b0[i*${r}u+${2 * o + 2}u])); ${time === 29 ? `for(var j=0u;j<${o}u;j++){b1[${p.layout.terminal}u+(${outer}u*2048u+i)*${o}u+j]=b0[i*${r}u+j];}` : ""}`,
                 2048,
             );
             this.steps.push((e) => {
