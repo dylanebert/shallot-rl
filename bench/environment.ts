@@ -2,7 +2,16 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { CartpoleBalance } from "../src";
+import { humanoidEnvironment } from "./humanoid-environment";
 import { hostLoad } from "./load";
+
+if (process.argv[2] === "humanoid") {
+    const args = process.argv.slice(3);
+    const diagnostic = args[0] === "--diagnostic";
+    if (diagnostic) args.shift();
+    await humanoidEnvironment(args.map(Number), diagnostic);
+    process.exit(process.exitCode ?? 0);
+}
 
 const steps = 10200;
 const profileSteps = 1020;
