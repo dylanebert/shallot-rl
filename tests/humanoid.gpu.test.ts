@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import { HumanoidWalk } from "../src/humanoid";
+import rateFixtures from "./fixtures/humanoid-rates.json";
 import { humanoidReference } from "./humanoid-reference";
 
 setDefaultTimeout(120000);
@@ -101,7 +102,7 @@ test("humanoid: every world at every step of 1500-step torque schedule matches f
                     maxObservation = Math.max(maxObservation, error);
                     check(
                         error < 1e-5,
-                        `step ${step}, world ${w}, observation ${j}: error ${error}`,
+                        `step ${step}, world ${w}, observation ${j}: reference ${ref.obs[j]}, port ${values[w * 139 + 67 + j]}, error ${error}`,
                     );
                     const next =
                         step === 1499 ? initialResults[w * 139 + j] : values[w * 139 + 67 + j];
@@ -128,6 +129,47 @@ test("humanoid: every world at every step of 1500-step torque schedule matches f
         expect(failures).toEqual([]);
     } finally {
         bodies.destroy();
+        env.dispose();
+        await app.dispose();
+    }
+});
+
+// Captured on the 4090 (64/1197) and A10G (1039) before the precision fix.
+// Only the two bodies read by each failing rate are needed to reproduce it.
+test("humanoid: captured NVIDIA motor-dual rates retain the 1e-5 bound", async () => {
+    const { app, env, device } = await fixture();
+    const { failures, check } = comparisons();
+    try {
+        const initial = new Float32Array(await read(device, env.physics.bodies));
+        for (const fixture of rateFixtures) {
+            env.reset();
+            const rows = initial.slice();
+            for (const body of fixture.bodies) {
+                rows.set(body.rotation, body.body * BODY_LAYOUT.stride + BODY_LAYOUT.rotation);
+                rows.set(
+                    body.angularVelocity,
+                    body.body * BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity,
+                );
+            }
+            device.queue.writeBuffer(env.physics.bodies, 0, rows);
+            const e = device.createCommandEncoder();
+            env.encodeTransition(e);
+            device.queue.submit([e.finish()]);
+            const values = new Float32Array(await read(device, env.results));
+            const actual = values[67 + fixture.observation];
+            console.log({
+                step: fixture.step,
+                observation: fixture.observation,
+                reference: fixture.reference,
+                actual,
+            });
+            check(
+                Math.abs(actual - fixture.reference) < 1e-5,
+                `captured step ${fixture.step}, observation ${fixture.observation}: reference ${fixture.reference}, port ${actual}`,
+            );
+        }
+        expect(failures).toEqual([]);
+    } finally {
         env.dispose();
         await app.dispose();
     }

@@ -1,5 +1,6 @@
 import { BODY_LAYOUT, HumanoidBatch, humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
+import { humanoidRates } from "./humanoid-rates";
 import type { Task } from "./task";
 
 const Result = d.struct({
@@ -50,6 +51,8 @@ const rotate = (q: V, v: V) => {
     return v.map((x, i) => x + q[3] * t[i] + c[i]);
 };
 const literal = (v: V) => `vec${v.length}f(${v.map((x) => `${x.toExponential(12)}`).join(",")})`;
+const wideLiteral = (v: V) =>
+    `Wide3(${v.map((x) => `Wide(${Math.fround(x).toExponential(12)},${(x - Math.fround(x)).toExponential(12)})`).join(",")})`;
 const model = humanoidModel();
 const norm = (v: V) => v.map((x) => x / Math.hypot(...v));
 function shader() {
@@ -76,34 +79,23 @@ function shader() {
                o[${names[0]}]=atan2(-h*dot(b,rc),dot(c,rc));
                o[${names.at(-1)}]=atan2(-h*dot(a,rb),dot(a,ra));
                ${group.length === 3 ? `o[${names[1]}]=asin(clamp(h*dot(a,rc),-1.0,1.0));` : ""}`;
-            const velocity = group.map((i, k) => {
-                const m = model.motors[i];
-                const axis =
-                    group.length === 1
-                        ? `rot(qb,${literal(m.axis)})`
-                        : k === 0
-                          ? `rot(qa,${literal(m.axis)})`
-                          : k === group.length - 1
-                            ? `rot(qb,${literal(m.axis)})`
-                            : `${m.sign.toFixed(1)}*normalize(cross(axis0,axis${group.length - 1}))`;
-                return { i, k, axis };
-            });
-            // Motor-dual rates: solve omega_child - omega_parent = A * rate.
-            // A uses the translation's parent-carried first, child-carried last,
-            // and signed normal middle axes (3663d4b), not Box3D joint velocities.
-            // With two axes its third column is their unactuated normal. Off the
-            // MuJoCo manifold these rates need not differentiate the retained chart.
-            // Define first and last before the between-axis.
-            velocity.sort(
-                (x, y) =>
-                    Number(x.k > 0 && x.k < group.length - 1) -
-                    Number(y.k > 0 && y.k < group.length - 1),
-            );
+            // Motor-dual rates use the parent-carried first, child-carried last
+            // and signed normal middle axes, not Box3D joint velocities.
+            // Preserve residuals until the final rate: large velocities leave
+            // only a few f32 ulps inside the absolute observation bound.
+            // Off the hinge manifold these rates need not differentiate the chart.
             return `{let qa=quat(world,${first.a}u); let qb=quat(world,${first.b}u);
             let rel=qm(${literal(inv(rest))},qm(qi(qa),qb)); ${angle}
-            let omega=angular(world,${first.b}u)-angular(world,${first.a}u);
-            ${velocity.map((x) => `let axis${x.k}=${x.axis};`).join("\n")}
-            ${group.length === 1 ? `o[${46 + names[0]}]=dot(omega,axis0);` : `let axes=array<vec3f,3>(axis0,axis1,${group.length === 3 ? "axis2" : "normalize(cross(axis0,axis1))"}); let determinant=dot(axes[0],cross(axes[1],axes[2])); ${group.map((i, k) => `o[${46 + order.indexOf(i)}]=dot(omega,cross(axes[${(k + 1) % 3}],axes[${(k + 2) % 3}]))/determinant;`).join("\n")}`} 
+            let omega=wide3Sub(wide3(angular(world,${first.b}u)),wide3(angular(world,${first.a}u)));
+            let lastAxis=wideRotate(qb,${wideLiteral(last.axis)});
+            ${
+                group.length === 1
+                    ? `let rate=wideDot(omega,lastAxis);o[${46 + names[0]}]=rate.hi+rate.lo;`
+                    : `let firstAxis=wideRotate(qa,${wideLiteral(first.axis)});
+            let rates=wideRates(firstAxis,lastAxis,omega,${group.length === 3 ? model.motors[group[1]].sign.toFixed(1) : "1.0"});
+            o[${46 + names[0]}]=rates.x;o[${46 + names.at(-1)!}]=rates.z;
+            ${group.length === 3 ? `o[${46 + names[1]}]=rates.y;` : ""}`
+            }
         }`;
         })
         .join("\n");
@@ -116,6 +108,7 @@ function shader() {
 @group(0) @binding(1) var<storage,read> actions:array<f32>;
 @group(0) @binding(2) var<storage,read_write> results:array<u32>;
 @group(0) @binding(3) var<storage,read_write> mask:array<u32>;
+${humanoidRates}
 fn qm(a:vec4f,b:vec4f)->vec4f{return vec4f(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));}
 fn qi(q:vec4f)->vec4f{return vec4f(-q.xyz,q.w);}
 fn rot(q:vec4f,v:vec3f)->vec3f{let x=q.x;let y=q.y;let z=q.z;let w=q.w;return vec3f(
@@ -130,6 +123,7 @@ fn linear(world:u32,b:u32)->vec3f{return vector(world,b,${v}u);}
 fn origin(world:u32,b:u32)->vec3f{let centers=array<vec3f,${n}>(${model.bodies.map((b) => literal(b.center)).join(",")});return vector(world,b,${p}u)-rot(quat(world,b),centers[b]);}
 fn zup(v:vec3f)->vec3f{return vec3f(v.x,-v.z,v.y);}
 fn observation(world:u32)->array<f32,67>{
+ rateZero=results[world*139u+138u]; // reserved state word, initialized to zero
  var o:array<f32,67>;
  ${jointCode}
  let torso=quat(world,1u); let pos=origin(world,1u);
