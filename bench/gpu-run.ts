@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GpuLoadGate } from "./gpu-load";
@@ -99,7 +100,14 @@ async function run(args: string[]): Promise<number> {
         const start = performance.now();
         child.stdin!.end("ready\n");
         const code = await exited;
-        log({ label: "gpu-process-wall", seconds: (performance.now() - start) / 1000, code });
+        log({
+            label: "gpu-process-wall",
+            seconds: (performance.now() - start) / 1000,
+            code,
+            pid: child.pid,
+            timeMs: Date.now(),
+            procExists: os.platform() === "linux" ? existsSync(`/proc/${child.pid}`) : null,
+        });
         gate?.window("reference-process", "end", 2048);
         if (headless) await idle("after");
         const result = await gate?.stop();
