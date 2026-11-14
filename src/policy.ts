@@ -16,7 +16,11 @@ export class RunPolicy {
             size: 16,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
-        env.device.queue.writeBuffer(this.params, 0, new Uint32Array([0, seed, env.numEnvs, 0]));
+        env.device.queue.writeBuffer(
+            this.params,
+            0,
+            new Uint32Array([0, seed, env.actions.size / 4, 0]),
+        );
         this.pipeline = env.device.createComputePipeline({
             layout: "auto",
             compute: {
@@ -51,7 +55,7 @@ export class RunPolicy {
         const pass = encoder.beginComputePass();
         pass.setPipeline(this.pipeline);
         pass.setBindGroup(0, this.group);
-        pass.dispatchWorkgroups(Math.ceil(this.env.numEnvs / 64));
+        pass.dispatchWorkgroups(Math.ceil(this.env.actions.size / 4 / 64));
         pass.end();
     }
     dispose(): void {

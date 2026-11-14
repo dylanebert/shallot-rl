@@ -10,7 +10,8 @@ await setupGlobals();
 const bytes = readFileSync(process.argv[2]);
 const header = parseHeader(bytes);
 const size = frameBytes(header);
-const scene = new ReplayScene(header.worlds);
+const humanoid = header.shape?.[0] === 67;
+const scene = new ReplayScene(header.worlds, humanoid);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
 function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createApp>>): void {
     for (const [width, height] of [
@@ -31,7 +32,7 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
     }
 }
 try {
-    checkFraming(scene, app);
+    if (!humanoid) checkFraming(scene, app);
     for (const worlds of [1, 8]) {
         const otherScene = new ReplayScene(worlds);
         const otherApp = await createApp({
@@ -52,7 +53,7 @@ try {
         app.world.step(1 / 60);
         const transform = app.world.storage(Transform);
         for (let w = 0; w < header.worlds; w++) {
-            for (let b = 0; b < 3; b++) {
+            for (let b = 0; b < (header.shape?.[2] ?? 3); b++) {
                 const entity = scene.entities[w][b];
                 const expected = frame[w].poses[b];
                 assert.deepEqual(
@@ -79,10 +80,39 @@ try {
                 );
             }
         }
+        // Render primitives live in body-local frames about the recorded COM.
+        for (const g of scene.geometry) {
+            const expected = frame[g.world].poses[g.body];
+            const [x, y, z, w] = expected.rotation;
+            const [a, b, c] = g.position;
+            const rotated = [
+                (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - z * w) * b + 2 * (x * z + y * w) * c,
+                2 * (x * y + z * w) * a + (1 - 2 * (x * x + z * z)) * b + 2 * (y * z - x * w) * c,
+                2 * (x * z - y * w) * a + 2 * (y * z + x * w) * b + (1 - 2 * (x * x + y * y)) * c,
+            ];
+            const actual = [
+                transform.translation.x.get(g.entity),
+                transform.translation.y.get(g.entity),
+                transform.translation.z.get(g.entity),
+            ];
+            actual.forEach((value, i) => {
+                assert.ok(
+                    Math.abs(
+                        value -
+                            (expected.position[i] +
+                                rotated[i] +
+                                (i === 0 ? scene.offset(g.world) : 0)),
+                    ) < 1e-5,
+                    `frame ${count} render geometry ${g.entity} axis ${i}`,
+                );
+            });
+        }
         count++;
     }
     assert.equal(count, Math.floor((bytes.length - HEADER_BYTES) / size));
-    console.log(`Node: ${count} frames × ${header.worlds} worlds × 3 poses equal the record`);
+    console.log(
+        `Node: ${count} frames × ${header.worlds} worlds × ${header.shape?.[2] ?? 3} poses equal the record`,
+    );
 } finally {
     app.dispose();
 }

@@ -147,14 +147,16 @@ function markStep() {
         .filter((row) => row.steps <= shownStep)
         .at(-1);
     const metrics = rows(run.metrics).at(-1);
-    const remaining = metrics?.steps
-        ? Math.max(
-              0,
-              Math.ceil(
-                  (metrics["training/walltime"] / metrics.steps) * (SCHEDULE_STEPS - metrics.steps),
-              ),
-          )
-        : null;
+    const remaining =
+        metrics?.steps && Number.isFinite(metrics["training/walltime"])
+            ? Math.max(
+                  0,
+                  Math.ceil(
+                      (metrics["training/walltime"] / metrics.steps) *
+                          (SCHEDULE_STEPS - metrics.steps),
+                  ),
+              )
+            : null;
     const primary = document.createElement("span");
     primary.className = "readout-primary";
     primary.textContent = evaluation ? evaluation.rewardPerStep.toFixed(3) : "pending";
@@ -172,7 +174,7 @@ function markStep() {
 async function poll() {
     await record.refresh();
     if (!scene) {
-        const next = new ReplayScene(record.header.worlds);
+        const next = new ReplayScene(record.header.worlds, record.header.shape?.[0] === 67);
         app = await runApp({ plugins: [next.plugin] });
         scene = next;
         const canvas = el<HTMLCanvasElement>("canvas");

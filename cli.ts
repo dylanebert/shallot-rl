@@ -32,9 +32,10 @@ if (command === "train" && target === "cartpole") {
         flag("out", `cartpole-${seed}-${Date.now()}`),
         Number.isNaN(threshold) ? undefined : threshold,
     );
-} else if (command === "standard" && target === "cartpole") {
+} else if (command === "standard" && (target === "cartpole" || target === "humanoid")) {
     const { loadPolicy } = await import("./src/cpu-policy");
     const { runStandard } = await import("./src/standard");
+    const { runStandardHumanoid } = await import("./src/standard-humanoid");
     const { headerBytes } = await import("./src/record");
     const { BODY_LAYOUT } = await import("@dylanebert/shallot-gpu-physics");
     const policy = await loadPolicy(flag("checkpoint", ""));
@@ -44,7 +45,9 @@ if (command === "train" && target === "cartpole") {
     const file = flag("record", "standard.slrl");
     const fd = openSync(file, "wx");
     const header = {
-        format: "shallot-cartpole-1" as const,
+        format:
+            target === "humanoid" ? ("shallot-task-1" as const) : ("shallot-cartpole-1" as const),
+        ...(target === "humanoid" ? { shape: [67, 21, 14] as [number, number, number] } : {}),
         worlds: 1,
         hz: 60,
         policy: "deterministic",
@@ -52,13 +55,18 @@ if (command === "train" && target === "cartpole") {
         bodyStride: BODY_LAYOUT.stride,
         position: BODY_LAYOUT.position,
         rotation: BODY_LAYOUT.rotation,
-        resultBytes: 60,
+        resultBytes: target === "humanoid" ? 556 : 60,
     };
     try {
         writeSync(fd, headerBytes({ ...header, complete: false }));
-        const returns = await runStandard(policy, episodes, seed, (frame) => {
-            writeSync(fd, frame);
-        });
+        const returns = await (target === "humanoid" ? runStandardHumanoid : runStandard)(
+            policy,
+            episodes,
+            seed,
+            (frame) => {
+                writeSync(fd, frame);
+            },
+        );
         writeSync(fd, headerBytes({ ...header, complete: true }), 0, 256, 0);
         console.log(
             JSON.stringify({
@@ -73,7 +81,7 @@ if (command === "train" && target === "cartpole") {
     } finally {
         closeSync(fd);
     }
-} else if (command === "run" && target === "cartpole") {
+} else if (command === "run" && (target === "cartpole" || target === "humanoid")) {
     const file = flag("record", "cartpole.slrl");
     const worlds = integer("worlds", 2048);
     const selected = integer("record-worlds", Math.min(4, worlds));
@@ -93,7 +101,11 @@ if (command === "train" && target === "cartpole") {
     device.addEventListener("uncapturederror", (event) => {
         throw new Error(event.error.message);
     });
-    const env = new CartpoleBalance(device, worlds);
+    const { HumanoidWalk } = await import("./src/humanoid");
+    const env =
+        target === "humanoid"
+            ? new HumanoidWalk(device, worlds)
+            : new CartpoleBalance(device, worlds);
     const policy = new RunPolicy(env, policyName, seed);
     const recorder = new RolloutRecorder(env, selected, interval, policyName, seed);
     const fd = openSync(file, "wx");
@@ -213,7 +225,7 @@ if (command === "train" && target === "cartpole") {
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run cartpole [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard cartpole --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

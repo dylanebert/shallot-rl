@@ -17,11 +17,19 @@ import {
     type World,
 } from "@dylanebert/shallot";
 import { CameraViewport } from "@dylanebert/shallot/rendering";
+import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import type { RecordedWorld } from "./record";
 
 /** Pose-only scene. No physics plugin or bodies are installed. */
 export class ReplayScene {
     readonly entities: number[][] = [];
+    readonly geometry: {
+        entity: number;
+        body: number;
+        world: number;
+        position: number[];
+        rotation: number[];
+    }[] = [];
     camera = -1;
     readonly cameras: number[] = [];
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
@@ -41,7 +49,7 @@ export class ReplayScene {
             const tileHeight =
                 Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
-            const span = 6.09 * 1.16;
+            const span = this.humanoid ? 5.5 : 6.09 * 1.16;
             const camera = this.cameras[w];
             world.storage(Camera).size.set(camera, span / 2 / (tileWidth / tileHeight));
             const viewport = world.storage(CameraViewport);
@@ -59,9 +67,12 @@ export class ReplayScene {
         }
     }
     readonly plugin: Plugin;
-    constructor(readonly worlds: number) {
+    constructor(
+        readonly worlds: number,
+        readonly humanoid = false,
+    ) {
         this.plugin = {
-            name: "CartpoleReplay",
+            name: "TaskReplay",
             dependencies: [MeshPlugin],
             initialize: (world) => this.initialize(world),
         };
@@ -90,8 +101,19 @@ export class ReplayScene {
             world.add(camera, CameraViewport, { x: 0, y: 0, width: 1, height: 1 });
             world.add(camera, StandardRenderer);
             world.add(camera, Transform, {
-                translation: [this.offset(w), 1.3, 10],
-                rotation: lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
+                translation: [
+                    this.offset(w) + (this.humanoid ? 3 : 0),
+                    this.humanoid ? 4 : 1.3,
+                    10,
+                ],
+                rotation: lookAtRotation(
+                    this.humanoid ? 3 : 0,
+                    this.humanoid ? 4 : 1.3,
+                    10,
+                    0,
+                    this.humanoid ? 0.8 : 1.3,
+                    0,
+                ),
             });
         }
         const materials = world.resource(Materials);
@@ -104,6 +126,77 @@ export class ReplayScene {
         const rail = materials.add(
             StandardMaterial({ baseColor: [0.085, 0.08, 0.072, 1], perceptualRoughness: 0.82 }),
         );
+        if (this.humanoid) {
+            const model = humanoidModel();
+            for (let w = 0; w < this.worlds; w++) {
+                const entities = model.bodies.map(() => {
+                    const e = world.create();
+                    world.add(e, Transform);
+                    return e;
+                });
+                for (const shape of model.shapes) {
+                    const e = world.create();
+                    world.add(e, Transform);
+
+                    if (shape.body === 0) {
+                        world.add(e, MeshInstance);
+                        world.add(e, MeshMaterial, rail);
+                        world.storage(Transform).scale.set(e, 20, 2, 20);
+                    } else {
+                        const delta = shape.b.map((v, i) => v - shape.a[i]);
+                        const length = Math.hypot(...delta);
+                        const mesh = world.resource(Meshes).add({
+                            name: "humanoid",
+                            ...capsule(shape.radius, Math.max(length, 0.0001)),
+                        });
+                        world.add(e, MeshInstance, { mesh });
+                        world.add(e, MeshMaterial, shape.body <= 3 ? cart : pole);
+                        const center = model.bodies[shape.body].center;
+                        world
+                            .storage(Transform)
+                            .translation.set(
+                                e,
+                                ...(shape.a.map((v, i) => (v + shape.b[i]) / 2 - center[i]) as [
+                                    number,
+                                    number,
+                                    number,
+                                ]),
+                            );
+                        if (length > 0) {
+                            const [x, y, z] = delta.map((v) => v / length);
+                            const norm = Math.hypot(z, 0, -x, 1 + y);
+                            world
+                                .storage(Transform)
+                                .rotation.set(
+                                    e,
+                                    ...((norm > 1e-8
+                                        ? [z / norm, 0, -x / norm, (1 + y) / norm]
+                                        : [1, 0, 0, 0]) as [number, number, number, number]),
+                                );
+                        }
+                    }
+                    const t = world.storage(Transform);
+                    this.geometry.push({
+                        entity: e,
+                        body: shape.body,
+                        world: w,
+                        position: [
+                            t.translation.x.get(e),
+                            t.translation.y.get(e),
+                            t.translation.z.get(e),
+                        ],
+                        rotation: [
+                            t.rotation.x.get(e),
+                            t.rotation.y.get(e),
+                            t.rotation.z.get(e),
+                            t.rotation.w.get(e),
+                        ],
+                    });
+                }
+                this.entities.push(entities);
+            }
+            return;
+        }
         const poleMesh = world.resource(Meshes).add({ name: "pole", ...capsule(0.045, 1) });
         const railMesh = world.resource(Meshes).add({ name: "rail", ...capsule(0.02, 4) });
         for (let w = 0; w < this.worlds; w++) {
@@ -137,8 +230,30 @@ export class ReplayScene {
     pose(world: World, frame: RecordedWorld[]): void {
         if (frame.length !== this.worlds) throw new Error("Record world count changed");
         const transforms = world.storage(Transform);
+        for (const g of this.geometry) {
+            const pose = frame[g.world].poses[g.body];
+            const [x, y, z, w] = pose.rotation,
+                [a, b, c, d] = g.rotation;
+            const [vx, vy, vz] = g.position;
+            const tx = 2 * (y * vz - z * vy),
+                ty = 2 * (z * vx - x * vz),
+                tz = 2 * (x * vy - y * vx);
+            transforms.translation.set(
+                g.entity,
+                pose.position[0] + this.offset(g.world) + vx + w * tx + y * tz - z * ty,
+                pose.position[1] + vy + w * ty + z * tx - x * tz,
+                pose.position[2] + vz + w * tz + x * ty - y * tx,
+            );
+            transforms.rotation.set(
+                g.entity,
+                w * a + x * d + y * c - z * b,
+                w * b + y * d + z * a - x * c,
+                w * c + z * d + x * b - y * a,
+                w * d - x * a - y * b - z * c,
+            );
+        }
         for (let w = 0; w < frame.length; w++) {
-            for (let b = 0; b < 3; b++) {
+            for (let b = 0; b < this.entities[w].length; b++) {
                 const pose = frame[w].poses[b];
                 const entity = this.entities[w][b];
                 transforms.translation.set(

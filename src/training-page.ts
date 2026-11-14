@@ -45,13 +45,16 @@ export async function replayCheckpoint(
         throw new Error("Unknown checkpoint");
     if (!Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff)
         throw new Error("Invalid seed");
+    const metadata = JSON.parse(
+        readFileSync(join(directory, checkpoint.replace(/\.bin$/, ".json")), "utf8"),
+    );
     const child = Bun.spawn(
         [
             process.execPath,
             "run",
             "cli",
             "standard",
-            "cartpole",
+            metadata.shape.observations === 67 ? "humanoid" : "cartpole",
             "--checkpoint",
             join(directory, checkpoint),
             "--seed",
