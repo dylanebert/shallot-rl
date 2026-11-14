@@ -2,12 +2,7 @@ import { runApp } from "@dylanebert/shallot";
 import { readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 import { series, trainingPoints } from "./curves";
-import {
-    environmentStep,
-    FRAMES_PER_ITERATION,
-    SCHEDULE_STEPS,
-    STEPS_PER_ITERATION,
-} from "./frame-info";
+import { environmentStep, frameAtStep, SCHEDULE_STEPS, taskTitle } from "./frame-info";
 import { Playback } from "./playback";
 import { RecordSource } from "./record-source";
 
@@ -173,6 +168,7 @@ function markStep() {
 }
 async function poll() {
     await record.refresh();
+    document.title = taskTitle(record.header);
     if (!scene) {
         const next = new ReplayScene(record.header.worlds, record.header.shape?.[0] === 67);
         app = await runApp({ plugins: [next.plugin] });
@@ -213,15 +209,7 @@ play.onclick = () => {
 };
 function scrub(step: number) {
     following = false;
-    playback.scrub(
-        Math.max(
-            0,
-            Math.min(
-                record.length - 1,
-                (Math.round(step / STEPS_PER_ITERATION) - 1) * FRAMES_PER_ITERATION,
-            ),
-        ),
-    );
+    playback.scrub(frameAtStep(step, record.length));
     show();
 }
 const at = (event: PointerEvent) => {

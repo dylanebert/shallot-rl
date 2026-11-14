@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RecordedWorld } from "../src/record";
-import { environmentStep, episodeRewards } from "../web/frame-info.ts";
+import { environmentStep, episodeRewards, frameAtStep, taskTitle } from "../web/frame-info.ts";
 
-test("frame environment step follows its iteration, not the displayed world count", () => {
-    for (const i of [0, 1, 479, 480, 959, 960, 43199])
-        assert.equal(environmentStep(i), (Math.floor(i / 480) + 1) * 983040);
+test("timeline steps and frames round-trip without snapping to iterations", () => {
+    for (let i = 0; i < 1440; i++) {
+        assert.equal(environmentStep(i), (i + 1) * 2048);
+        assert.equal(frameAtStep(environmentStep(i), 1440), i);
+    }
+    assert.equal(frameAtStep(0, 1440), 0);
+    assert.equal(frameAtStep(1e9, 1440), 1439);
+});
+test("page name follows the recorded task", () => {
+    assert.equal(taskTitle({}), "Cartpole · Shallot");
+    assert.equal(taskTitle({ shape: [67, 21, 14] }), "HumanoidWalk · Shallot");
 });
 const world = (reward: number, episodeStep: number, ended = false): RecordedWorld => ({
     reward,

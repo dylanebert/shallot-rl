@@ -1,11 +1,22 @@
-import type { RecordedWorld } from "../src/record";
+import type { RecordedWorld, RecordHeader } from "../src/record";
 
 export const FRAMES_PER_ITERATION = 480;
 export const STEPS_PER_ITERATION = 983040;
 export const SCHEDULE_STEPS = 88473600;
 
 export function environmentStep(index: number): number {
-    return (Math.floor(index / FRAMES_PER_ITERATION) + 1) * STEPS_PER_ITERATION;
+    return ((index + 1) * STEPS_PER_ITERATION) / FRAMES_PER_ITERATION;
+}
+
+export function frameAtStep(step: number, length: number): number {
+    return Math.max(
+        0,
+        Math.min(length - 1, Math.round((step * FRAMES_PER_ITERATION) / STEPS_PER_ITERATION) - 1),
+    );
+}
+
+export function taskTitle(header: Pick<RecordHeader, "shape">): string {
+    return `${header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
 }
 
 /** Training resets between iterations; an episode can also end inside one. */
