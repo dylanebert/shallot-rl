@@ -25,7 +25,10 @@ test("Node recorded humanoid poses equal the rollout", async () => {
             ],
             { stdout: "pipe", stderr: "pipe" },
         );
-        const errors = await new Response(run.stderr).text();
+        const errors = (await new Response(run.stderr).text()).replace(
+            /^Warning: maxDynamic(?:Uniform|Storage)BuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit\.\r?\n/gm,
+            "",
+        );
         expect({ code: await run.exited, errors }).toEqual({ code: 0, errors: "" });
         symlinkSync(join(import.meta.dir, "../node_modules"), join(dir, "node_modules"));
         const build = await Bun.build({

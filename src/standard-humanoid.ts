@@ -9,6 +9,7 @@ import { getAngularVelocity, PhysicsWorldDefinition } from "@dylanebert/shallot/
 import {
     applyHumanoidActions,
     BODY_LAYOUT,
+    HumanoidPlugin,
     humanoidModel,
     spawnHumanoid,
 } from "@dylanebert/shallot-gpu-physics";
@@ -24,7 +25,7 @@ export async function runStandardHumanoid(
     let entities: number[] = [];
     const app = await createApp({
         defaults: false,
-        plugins: [StandardPhysicsPlugin],
+        plugins: [StandardPhysicsPlugin, HumanoidPlugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
             entities = spawnHumanoid(world);

@@ -10,14 +10,14 @@
     "exports": { ".": "./src/index.ts" },
     "files": ["src", "!src/**/*.test.ts"],
     "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test" },
-    "peerDependencies": { "@dylanebert/shallot": "^0.10.2" },
+    "peerDependencies": { "@dylanebert/shallot": "^0.10.3" },
     "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#ad2a80699264b8ad5b9fae6ded453c4cafe8b344",
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#0a79211e7251f528969d55de7c57c36db185f911",
         "typegpu": "~0.12.8"
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot": "0.10.2",
+        "@dylanebert/shallot": "0.10.3",
         "@types/bun": "^1.4.3",
         "webgpu": "^0.6.2"
     }
