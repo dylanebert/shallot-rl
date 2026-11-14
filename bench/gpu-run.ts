@@ -96,7 +96,11 @@ async function run(args: string[]): Promise<number> {
     if (headless) await idle("before");
     const child = spawn("bash", ["-c", 'read -r ready; exec "$@"', "gpu-run", ...args], {
         stdio: ["pipe", "inherit", "inherit"],
-        env: { ...process.env, BENCH_ROOT_PID: process.env.BENCH_ROOT_PID ?? String(process.pid) },
+        env: {
+            ...process.env,
+            BENCH_ROOT_PID: process.env.BENCH_ROOT_PID ?? String(process.pid),
+            ...(headless ? { GPU_RUN_SUPERVISOR_PID: String(process.pid) } : {}),
+        },
     });
     const exited = new Promise<number>((resolve, reject) => {
         child.on("error", reject);

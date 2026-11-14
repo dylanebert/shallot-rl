@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export interface GpuSample {
@@ -47,6 +49,15 @@ export function competingGpu(sample: GpuSample, benchPid: number): boolean {
     return sample.pid !== benchPid && sample.sm !== null && sample.sm > 5;
 }
 
+export function requireOuterGpuGate(
+    pid: string | undefined,
+    held: string | undefined,
+    command: string,
+) {
+    if (!pid || !/^[1-9]\d*$/.test(pid) || held !== "1" || !command.includes("/bench/gpu-run.ts"))
+        throw new Error("dylan-gpu requires the shared bench/gpu-run.ts supervisor");
+}
+
 interface GpuResult {
     valid: boolean;
     rows: number;
@@ -64,6 +75,7 @@ export class GpuLoadGate {
     private errors: string[] = [];
     private stopping?: Promise<GpuResult>;
     private closed = false;
+    private delegated = false;
     private windows: { boundary: string; count: number; beginMs: number; endMs?: number }[] = [];
 
     constructor(
@@ -72,6 +84,22 @@ export class GpuLoadGate {
     ) {}
 
     async start(): Promise<void> {
+        if (os.hostname() === "dylan-gpu") {
+            const pid = process.env.GPU_RUN_SUPERVISOR_PID;
+            const command =
+                pid && /^[1-9]\d*$/.test(pid)
+                    ? readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")
+                    : "";
+            requireOuterGpuGate(pid, process.env.GPU_FLOCK_HELD, command);
+            this.delegated = true;
+            this.log({
+                label: "gpu-gate-delegated",
+                supervisorPid: Number(pid),
+                decision:
+                    "outer supervisor exit determines GPU validity; no inner pmon on this headless host",
+            });
+            return;
+        }
         this.log({
             label: "gpu-gate-policy",
             benchPid: this.benchPid,
@@ -128,6 +156,14 @@ export class GpuLoadGate {
     }
 
     stop(): Promise<GpuResult> {
+        if (this.delegated)
+            return Promise.resolve({
+                valid: true,
+                rows: 0,
+                cycles: 0,
+                maxForeignSm: 0,
+                errors: [],
+            });
         this.stopping ??= this.finish();
         return this.stopping;
     }

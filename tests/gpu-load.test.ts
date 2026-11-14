@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test";
-import { competingGpu, parseGpuSample } from "../bench/gpu-load";
+import { competingGpu, parseGpuSample, requireOuterGpuGate } from "../bench/gpu-load";
+
+test("headless delegation requires a live supervisor command and lock contract", () => {
+    expect(() =>
+        requireOuterGpuGate("123", "1", "bun /scratch/bench/gpu-run.ts command"),
+    ).not.toThrow();
+    for (const [pid, held, command] of [
+        [undefined, "1", "bun /scratch/bench/gpu-run.ts"],
+        ["bad", "1", "bun /scratch/bench/gpu-run.ts"],
+        ["123", undefined, "bun /scratch/bench/gpu-run.ts"],
+        ["123", "1", "bun unrelated.ts"],
+    ])
+        expect(() => requireOuterGpuGate(pid, held, command!)).toThrow();
+});
 
 const row = (pid: string, sm: string, command = "client") =>
     ` 20261113 15:03:05 0 ${pid} C+G ${sm} 2 - - - - ${command}`;
