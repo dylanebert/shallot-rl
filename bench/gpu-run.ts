@@ -11,6 +11,12 @@ export function idleSample(sm: string, apps: string): boolean {
     return Number(value) <= 5 && apps.trim() === "";
 }
 
+export async function afterExit(apps: string, wait: (ms: number) => Promise<unknown> = sleep) {
+    if (apps.trim()) throw new Error("Compute app listed after benchmark exit");
+    // utilization.gpu includes up to one second of past work (nvidia-smi manual).
+    await wait(1000);
+}
+
 async function query(args: string[]): Promise<string> {
     const child = Bun.spawn(["nvidia-smi", ...args], {
         stdout: "pipe",
@@ -83,6 +89,9 @@ async function run(args: string[]): Promise<number> {
         mode: headless ? "exclusive-device-idle" : "pmon",
         thresholdExclusive: 5,
         lock: headless ? os.homedir() + "/.gpu.lock" : null,
+        after: headless
+            ? "process exit, empty compute-app list, 1s delay, full 10s idle window"
+            : null,
     });
     if (headless) await idle("before");
     const child = spawn("bash", ["-c", 'read -r ready; exec "$@"', "gpu-run", ...args], {
@@ -109,7 +118,17 @@ async function run(args: string[]): Promise<number> {
             procExists: os.platform() === "linux" ? existsSync(`/proc/${child.pid}`) : null,
         });
         gate?.window("reference-process", "end", 2048);
-        if (headless) await idle("after");
+        if (headless) {
+            const apps = await query([
+                "-i",
+                "0",
+                "--query-compute-apps=pid",
+                "--format=csv,noheader,nounits",
+            ]);
+            log({ label: "after-exit-apps", timeMs: Date.now(), apps: apps.trim() });
+            await afterExit(apps);
+            await idle("after");
+        }
         const result = await gate?.stop();
         return code || Number(result?.valid === false);
     } catch (error) {

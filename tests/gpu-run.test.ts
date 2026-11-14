@@ -1,5 +1,23 @@
 import { expect, test } from "bun:test";
-import { idleSample } from "../bench/gpu-run";
+import { afterExit, idleSample } from "../bench/gpu-run";
+
+test("after-window waits a full sample period after an empty app list", async () => {
+    const waits: number[] = [];
+    await afterExit("\n", async (ms) => {
+        waits.push(ms);
+    });
+    expect(waits).toEqual([1000]);
+});
+
+test("listed app at exit rejects before the after-window delay", async () => {
+    const waits: number[] = [];
+    await expect(
+        afterExit("123\n", async (ms) => {
+            waits.push(ms);
+        }),
+    ).rejects.toThrow();
+    expect(waits).toEqual([]);
+});
 
 test("headless idle gate rejects SM above five", () => {
     expect(idleSample("5\n", "")).toBe(true);
