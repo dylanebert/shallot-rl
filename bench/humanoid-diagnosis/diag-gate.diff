@@ -1,0 +1,4 @@
+58c58
+<     if load() > 100:
+---
+>     if load() > 100 and not os.environ.get("DIAG_NO_GATE"):
