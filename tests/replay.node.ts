@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Camera, CameraMode, createApp, MeshPlugin, Transform } from "@dylanebert/shallot";
+import {
+    Camera,
+    CameraMode,
+    createApp,
+    MeshPlugin,
+    PointLight,
+    Transform,
+} from "@dylanebert/shallot";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import { frameBytes, HEADER_BYTES, parseHeader, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 
@@ -77,6 +85,72 @@ try {
                     ],
                     expected.rotation,
                     `frame ${count}, world ${w}, body ${b} rotation`,
+                );
+            }
+        }
+        if (humanoid) {
+            const model = humanoidModel();
+            for (let w = 0; w < header.worlds; w++) {
+                const camera = scene.cameras[w];
+                const mass = model.bodies.slice(1).reduce((sum, b) => sum + b.mass, 0);
+                const com = [0, 1, 2].map(
+                    (axis) =>
+                        model.bodies
+                            .slice(1)
+                            .reduce(
+                                (sum, b, i) => sum + b.mass * frame[w].poses[i + 1].position[axis],
+                                0,
+                            ) / mass,
+                );
+                // qpos0 torso origin is (0, 1.5, 0), camera pos is (0, 1, 3) in y-up.
+                const restCenters = model.bodies.slice(1).map((b) => {
+                    const [x, y, z, q] = b.rotation,
+                        [a, c, d] = b.center;
+                    const t = [2 * (y * d - z * c), 2 * (z * a - x * d), 2 * (x * c - y * a)];
+                    return [
+                        b.position[0] + a + q * t[0] + y * t[2] - z * t[1],
+                        b.position[1] + c + q * t[1] + z * t[0] - x * t[2],
+                        b.position[2] + d + q * t[2] + x * t[1] - y * t[0],
+                    ];
+                });
+                const restCOM = [0, 1, 2].map(
+                    (axis) =>
+                        model.bodies
+                            .slice(1)
+                            .reduce((sum, b, i) => sum + b.mass * restCenters[i][axis], 0) / mass,
+                );
+                const actual = [
+                    transform.translation.x.get(camera),
+                    transform.translation.y.get(camera),
+                    transform.translation.z.get(camera),
+                ];
+                actual.forEach((value, i) => {
+                    assert.ok(
+                        Math.abs(value - (com[i] + [scene.offset(w), 2.5, 3][i] - restCOM[i])) <
+                            1e-5,
+                        `frame ${count} camera ${w} tracks its own COM axis ${i}`,
+                    );
+                });
+                assert.equal(app.world.storage(Camera).mode.get(camera), CameraMode.Perspective);
+                assert.equal(app.world.storage(Camera).fov.get(camera), 45);
+                const x = transform.rotation.x.get(camera),
+                    y = transform.rotation.y.get(camera),
+                    z = transform.rotation.z.get(camera),
+                    q = transform.rotation.w.get(camera);
+                const forward = [
+                    -2 * (x * z + y * q),
+                    -2 * (y * z - x * q),
+                    2 * (x * x + y * y) - 1,
+                ];
+                forward.forEach((value, i) => {
+                    assert.ok(
+                        Math.abs(value - [0, -1 / Math.sqrt(5), -2 / Math.sqrt(5)][i]) < 1e-6,
+                        "side camera xyaxes in y-up coordinates",
+                    );
+                });
+                assert.equal(
+                    app.world.storage(PointLight).shadowMapsEnabled.get(scene.lights[w]),
+                    1,
                 );
             }
         }

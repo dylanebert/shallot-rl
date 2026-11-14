@@ -11,12 +11,13 @@ import {
     MeshMaterial,
     MeshPlugin,
     type Plugin,
+    PointLight,
     StandardMaterial,
     StandardRenderer,
     Transform,
     type World,
 } from "@dylanebert/shallot";
-import { CameraViewport } from "@dylanebert/shallot/rendering";
+import { CameraViewport, RenderLayers } from "@dylanebert/shallot/rendering";
 import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import type { RecordedWorld } from "./record";
 
@@ -32,6 +33,9 @@ export class ReplayScene {
     }[] = [];
     camera = -1;
     readonly cameras: number[] = [];
+    readonly lights: number[] = [];
+    private readonly model = humanoidModel();
+    private readonly sideOffset: number[];
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
     resize(
         world: World,
@@ -71,6 +75,23 @@ export class ReplayScene {
         readonly worlds: number,
         readonly humanoid = false,
     ) {
+        // MuJoCo trackcom keeps the camera's qpos0 world-space offset from subtree COM.
+        const bodies = this.model.bodies.slice(1);
+        const mass = bodies.reduce((sum, b) => sum + b.mass, 0);
+        const positions = bodies.map((body) => {
+            const [x, y, z, w] = body.rotation,
+                [a, b, c] = body.center;
+            const rotated = [
+                (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - z * w) * b + 2 * (x * z + y * w) * c,
+                2 * (x * y + z * w) * a + (1 - 2 * (x * x + z * z)) * b + 2 * (y * z - x * w) * c,
+                2 * (x * z - y * w) * a + 2 * (y * z + x * w) * b + (1 - 2 * (x * x + y * y)) * c,
+            ];
+            return body.position.map((v, i) => v + rotated[i]);
+        });
+        const com = [0, 1, 2].map(
+            (axis) => bodies.reduce((sum, b, i) => sum + b.mass * positions[i][axis], 0) / mass,
+        );
+        this.sideOffset = bodies[0].position.map((v, i) => v + [0, 1, 3][i] - com[i]);
         this.plugin = {
             name: "TaskReplay",
             dependencies: [MeshPlugin],
@@ -80,10 +101,14 @@ export class ReplayScene {
     private initialize(world: World): void {
         const ambient = world.resource(GlobalAmbientLight);
         ambient.color = 0xd8e4ff;
-        ambient.brightness = 380;
+        ambient.brightness = this.humanoid ? 80 : 380;
         const sun = world.create();
         world.add(sun, Transform, { rotation: lookAtRotation(0, 0, 0, 1, -2, -0.35) });
-        world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance: 6000 });
+        world.add(sun, DirectionalLight, {
+            color: 0xffe8cc,
+            illuminance: this.humanoid ? 200 : 6000,
+        });
+        if (this.humanoid) world.add(sun, RenderLayers, { mask: 0xffffffff });
         // Clear and present the background once over the whole view. Tile cameras
         // composite their geometry over it, including the first tile.
         const background = world.create();
@@ -95,25 +120,19 @@ export class ReplayScene {
             this.cameras.push(camera);
             if (w === 0) this.camera = camera;
             world.add(camera, Camera, {
-                mode: CameraMode.Orthographic,
+                mode: this.humanoid ? CameraMode.Perspective : CameraMode.Orthographic,
+                ...(this.humanoid ? { fov: 45, far: 12 } : {}),
                 order: w,
             });
             world.add(camera, CameraViewport, { x: 0, y: 0, width: 1, height: 1 });
             world.add(camera, StandardRenderer);
+            if (this.humanoid) world.add(camera, RenderLayers, { mask: this.layer(w) });
             world.add(camera, Transform, {
-                translation: [
-                    this.offset(w) + (this.humanoid ? 3 : 0),
-                    this.humanoid ? 4 : 1.3,
-                    10,
-                ],
-                rotation: lookAtRotation(
-                    this.humanoid ? 3 : 0,
-                    this.humanoid ? 4 : 1.3,
-                    10,
-                    0,
-                    this.humanoid ? 0.8 : 1.3,
-                    0,
-                ),
+                translation: this.humanoid ? [this.offset(w), 2.5, 3] : [this.offset(w), 1.3, 10],
+                // humanoid.xml side: z-up pos=(0,-3,1), xyaxes=(1,0,0,0,1,2).
+                rotation: this.humanoid
+                    ? lookAtRotation(0, 1, 3, 0, 0, 1)
+                    : lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
             });
         }
         const materials = world.resource(Materials);
@@ -127,21 +146,60 @@ export class ReplayScene {
             StandardMaterial({ baseColor: [0.085, 0.08, 0.072, 1], perceptualRoughness: 0.82 }),
         );
         if (this.humanoid) {
-            const model = humanoidModel();
+            const model = this.model;
+            const grid = materials.add(
+                StandardMaterial({ baseColor: [0.16, 0.15, 0.13, 1], perceptualRoughness: 1 }),
+            );
             for (let w = 0; w < this.worlds; w++) {
                 const entities = model.bodies.map(() => {
                     const e = world.create();
                     world.add(e, Transform);
                     return e;
                 });
+                const light = world.create();
+                this.lights.push(light);
+                world.add(light, Transform, { translation: [this.offset(w) - 2, 5, 2] });
+                world.add(light, PointLight, {
+                    intensity: 350000,
+                    range: 12,
+                    shadowMapsEnabled: 1,
+                    depthBias: 0.005,
+                    shadowNormalBias: 0.3,
+                });
+                world.add(light, RenderLayers, { mask: this.layer(w) });
+                const halfExtent = model.shapes[0].b[0];
+                for (let line = -halfExtent; line <= halfExtent; line++) {
+                    for (const alongX of [true, false]) {
+                        const e = world.create();
+                        world.add(e, Transform, {
+                            translation: [
+                                this.offset(w) + (alongX ? 0 : line),
+                                0.002,
+                                alongX ? line : 0,
+                            ],
+                            scale: alongX
+                                ? [2 * halfExtent, 0.003, 0.012]
+                                : [0.012, 0.003, 2 * halfExtent],
+                        });
+                        world.add(e, MeshInstance);
+                        world.add(e, MeshMaterial, grid);
+                        world.add(e, RenderLayers, { mask: this.layer(w) });
+                    }
+                }
                 for (const shape of model.shapes) {
                     const e = world.create();
                     world.add(e, Transform);
+                    world.add(e, RenderLayers, { mask: this.layer(w) });
 
                     if (shape.body === 0) {
                         world.add(e, MeshInstance);
                         world.add(e, MeshMaterial, rail);
-                        world.storage(Transform).scale.set(e, 20, 2, 20);
+                        world
+                            .storage(Transform)
+                            .scale.set(
+                                e,
+                                ...(shape.b.map((v) => 2 * v) as [number, number, number]),
+                            );
                     } else {
                         const delta = shape.b.map((v, i) => v - shape.a[i]);
                         const length = Math.hypot(...delta);
@@ -224,6 +282,10 @@ export class ReplayScene {
             this.entities.push(entities);
         }
     }
+    private layer(w: number): number {
+        // RenderLayers is a 32-bit mask; distant tiles reuse bits above 32 worlds.
+        return (1 << (w % 32)) >>> 0;
+    }
     offset(w: number): number {
         return (w - (this.worlds - 1) / 2) * 20;
     }
@@ -253,6 +315,29 @@ export class ReplayScene {
             );
         }
         for (let w = 0; w < frame.length; w++) {
+            if (this.humanoid) {
+                const com = [0, 0, 0];
+                let mass = 0;
+                for (let b = 1; b < this.model.bodies.length; b++) {
+                    const m = this.model.bodies[b].mass;
+                    mass += m;
+                    for (let axis = 0; axis < 3; axis++)
+                        com[axis] += m * frame[w].poses[b].position[axis];
+                }
+                for (let axis = 0; axis < 3; axis++) com[axis] /= mass;
+                transforms.translation.set(
+                    this.cameras[w],
+                    this.offset(w) + com[0] + this.sideOffset[0],
+                    com[1] + this.sideOffset[1],
+                    com[2] + this.sideOffset[2],
+                );
+                transforms.translation.set(
+                    this.lights[w],
+                    this.offset(w) + com[0] - 2,
+                    5,
+                    com[2] + 2,
+                );
+            }
             for (let b = 0; b < this.entities[w].length; b++) {
                 const pose = frame[w].poses[b];
                 const entity = this.entities[w][b];
