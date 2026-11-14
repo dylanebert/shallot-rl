@@ -17,7 +17,7 @@ function integer(name: string, fallback: number): number {
         throw new Error(`Invalid --${name}`);
     return value;
 }
-if (command === "train" && target === "cartpole") {
+if (command === "train" && (target === "cartpole" || target === "humanoid")) {
     const seed = integer("seed", 0);
     if (seed > 0xffffffff) throw new Error("Seed must fit u32");
     const threshold = Number(flag("threshold", "NaN"));
@@ -26,11 +26,17 @@ if (command === "train" && target === "cartpole") {
         (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
     )
         throw new Error("Threshold must be between zero and one");
+    const iterations = integer("iterations", 90);
+    if (iterations > 90) throw new Error("Iterations must be at most 90");
     const { train } = await import("./src/train");
+    const { CARTPOLE } = await import("./src/task");
+    const { HUMANOID } = await import("./src/humanoid");
     await train(
         seed,
-        flag("out", `cartpole-${seed}-${Date.now()}`),
+        flag("out", `${target}-${seed}-${Date.now()}`),
         Number.isNaN(threshold) ? undefined : threshold,
+        target === "humanoid" ? HUMANOID : CARTPOLE,
+        iterations,
     );
 } else if (command === "standard" && (target === "cartpole" || target === "humanoid")) {
     const { loadPolicy } = await import("./src/cpu-policy");
@@ -225,7 +231,7 @@ if (command === "train" && target === "cartpole") {
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "bun run cli train cartpole [--seed 0] [--out directory] [--threshold reward-per-step]\n    --threshold reports when an evaluation first reaches it; training continues to the end of the schedule\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "bun run cli train <cartpole|humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations 90]\n    --threshold reports when an evaluation first reaches it; training continues to the iteration limit (1–90)\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

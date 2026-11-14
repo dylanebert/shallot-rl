@@ -10,7 +10,13 @@ import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { headerBytes, RolloutRecorder } from "./record";
 import { CARTPOLE, type Task } from "./task";
 
-export async function train(seed: number, out: string, threshold?: number, task: Task = CARTPOLE) {
+export async function train(
+    seed: number,
+    out: string,
+    threshold?: number,
+    task: Task = CARTPOLE,
+    iterations = 90,
+) {
     const shape = { ...ITERATION_SHAPE, observations: task.observations, actions: task.actions };
     const start = performance.now();
     mkdirSync(out, { recursive: true });
@@ -75,10 +81,11 @@ export async function train(seed: number, out: string, threshold?: number, task:
             configuration: {
                 ...shape,
                 numEnvs: 2048,
-                numEvals: 10,
+                numEvals: 1 + Math.ceil(iterations / 10),
                 numResetsPerEval: 10,
                 requestedSteps: 60000000,
-                actualSteps: 88473600,
+                actualSteps: iterations * 983040,
+                iterationLimit: iterations,
                 evalEnvs: 128,
                 stochasticEvaluation: true,
             },
@@ -158,8 +165,8 @@ export async function train(seed: number, out: string, threshold?: number, task:
     try {
         iteration.reset();
         await evaluate(0);
-        for (let index = 1; index <= 9; index++) {
-            for (let reset = 0; reset < 10; reset++) {
+        for (let index = 1; index <= Math.ceil(iterations / 10); index++) {
+            for (let reset = 0; reset < 10 && (index - 1) * 10 + reset < iterations; reset++) {
                 const iterationStart = performance.now();
                 for (let first = 0; first < 480; first += 30) {
                     const e = device.createCommandEncoder();
@@ -179,7 +186,7 @@ export async function train(seed: number, out: string, threshold?: number, task:
                 steps += 983040;
                 let losses: Record<string, number>;
                 let evaluation: Record<string, number> = {};
-                if (reset === 9) {
+                if (reset === 9 || (index - 1) * 10 + reset + 1 === iterations) {
                     const reward = await evaluate(index);
                     losses = reward.losses;
                     evaluation = {
