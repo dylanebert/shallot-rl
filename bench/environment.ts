@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { CartpoleBalance } from "../src";
+import { EnvironmentRollout } from "./environment-rollout";
 import { humanoidEnvironment } from "./humanoid-environment";
 import { hostLoad } from "./load";
 
@@ -13,7 +14,7 @@ if (process.argv[2] === "humanoid") {
     process.exit(process.exitCode ?? 0);
 }
 
-const steps = 10200;
+const steps = 10560;
 const profileSteps = 1020;
 const args = process.argv.slice(2);
 const diagnostic = args[0] === "--diagnostic";
@@ -91,20 +92,24 @@ console.log(
     }),
 );
 console.log(
-    "Synchronized: sum of 10200 submit-to-completion intervals, encoding excluded. Asynchronous: first submit to final completion including subsequent encoding/submission. Both exclude initial reset, compilation and >=2s warmup; no timed readback. Fixed zero actions; environment includes reward, observation and fresh randomized autoreset at step 600. Physics-only omits environment kernels and autoreset. Separate timestamp rollout: resetSpan includes two empty bracketing passes; other stages sum pass GPU durations. Port dt=1/60, four substeps, no joint damping; MuJoCo dt=0.01 and limit response differ. Comparison count 2048; all sweep rows retained.",
+    "22 calls of 16x30 steps (10560 total). Environment calls retain trainer-layout observations, rewards, termination/truncation masks and terminal observations; physics-only calls do not. Synchronized: sum of per-call submit-to-completion intervals, encoding excluded. Asynchronous: first call encoding through final completion including all encoding/submission. Both exclude initial reset, compilation and >=2s warmup; no timed readback. Fixed zero actions; environment includes reward, observation and fresh randomized autoreset at step 600. Physics-only omits environment kernels and autoreset. Separate timestamp rollout: resetSpan includes two empty bracketing passes; other stages sum pass GPU durations. Port dt=1/60, four substeps, no joint damping; MuJoCo dt=0.01 and limit response differ. Comparison count 2048; all sweep rows retained.",
 );
 try {
     for (const count of counts) {
         const env = new CartpoleBalance(device, count);
         const batch = physicsOnly ? env.physics : env;
+        const history = physicsOnly ? undefined : new EnvironmentRollout(device, env, count, 5, 1);
         async function rollout(synchronized: boolean) {
             let ms = 0;
-            let rolloutStart = 0;
-            for (let i = 0; i < steps; i++) {
+            const rolloutStart = performance.now();
+            for (let i = 0; i < steps; i += 480) {
                 const encoder = device.createCommandEncoder();
-                batch.encode(encoder);
+                for (let outer = 0; outer < 16; outer++)
+                    for (let inner = 0; inner < 30; inner++) {
+                        if (history) history.encode(encoder, outer * 30 + inner, env);
+                        else batch.encode(encoder);
+                    }
                 const commands = encoder.finish();
-                if (i === 0) rolloutStart = performance.now();
                 const start = performance.now();
                 device.queue.submit([commands]);
                 if (synchronized) {
@@ -140,6 +145,7 @@ try {
             );
             load(`after ${count} ${boundary}`);
         }
+        history?.dispose();
         const query = device.createQuerySet({ type: "timestamp", count: 4096 });
         const resolve = device.createBuffer({
             size: 4096 * 8,

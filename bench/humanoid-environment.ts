@@ -1,6 +1,7 @@
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { HumanoidWalk } from "../src";
+import { EnvironmentRollout } from "./environment-rollout";
 import { GpuLoadGate } from "./gpu-load";
 import { hostLoad } from "./load";
 
@@ -69,12 +70,13 @@ export async function humanoidEnvironment(counts: number[], diagnostic = false) 
         }),
     );
     console.log(
-        "Zero actions; 16x30 nested rollout, 22 asynchronous calls, final queue completion. Initial reset, compilation and >=2s warmup excluded; no timed readback. Environment includes observation, reward, NaN termination and default-pose autoreset at 1500 steps. Physics-alone is a separate zero-action rollout without evaluation/reset, not a trajectory-matched ablation. Port dt=1/60, four substeps; Playground dt=.025, cached autoreset at 1000. Translation: grouped hinge cone limits, lost twist, one spring/group, no armature; maximal vs reduced coordinates. No learner or policy timed.",
+        "Zero actions; retained trainer-layout observations, rewards, termination/truncation masks and terminal observations over 16x30 nested rollout, 22 asynchronous calls, final queue completion. Initial reset, compilation and >=2s warmup excluded; no timed readback. Environment includes observation, reward, NaN termination and default-pose autoreset at 1500 steps. Physics-alone is a separate zero-action rollout without evaluation/reset, not a trajectory-matched ablation. Port dt=1/60, four substeps; Playground dt=.025, cached autoreset at 1000. Translation: grouped hinge cone limits, lost twist, one spring/group, hinge armature carried as child-body inertia (also resists absolute rotation); maximal vs reduced coordinates. No learner or policy timed.",
     );
     try {
         await gate?.start();
         for (const count of counts) {
             const env = new HumanoidWalk(device, count);
+            const history = new EnvironmentRollout(device, env, count, 67, 21);
             try {
                 const rates: Record<string, number> = {};
                 for (const boundary of ["physics-alone", "environment"]) {
@@ -84,7 +86,11 @@ export async function humanoidEnvironment(counts: number[], diagnostic = false) 
                         for (let call = 0; call < 22; call++) {
                             const encoder = device.createCommandEncoder();
                             for (let outer = 0; outer < 16; outer++)
-                                for (let inner = 0; inner < 30; inner++) batch.encode(encoder);
+                                for (let inner = 0; inner < 30; inner++) {
+                                    if (boundary === "environment")
+                                        history.encode(encoder, outer * 30 + inner, env);
+                                    else batch.encode(encoder);
+                                }
                             device.queue.submit([encoder.finish()]);
                         }
                         await device.queue.onSubmittedWorkDone();
@@ -122,6 +128,7 @@ export async function humanoidEnvironment(counts: number[], diagnostic = false) 
                     }),
                 );
             } finally {
+                history.dispose();
                 env.dispose();
             }
         }
