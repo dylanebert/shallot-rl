@@ -170,7 +170,8 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
         valueLoss = 0,
         entropyLoss = 0;
     const logits: number[][] = [],
-        baselines: number[] = [];
+        baselines: number[] = [],
+        ratios: number[] = [];
     for (let sample = 0; sample < n; sample++) {
         const transition = transitions[sample];
         const output = policy[sample].output;
@@ -193,6 +194,7 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
                 logJacobian(loc[j] + scale[j] * noise[sample][j]);
         }
         const ratio = Math.exp(logProbability - transition.logProbability);
+        ratios.push(ratio);
         const advantage = normalized[sample];
         policyLoss -=
             Math.min(ratio * advantage, Math.min(1.3, Math.max(0.7, ratio)) * advantage) / n;
@@ -259,6 +261,7 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
         vg,
         targets,
         advantages: normalized,
+        ratios,
         logits,
         baselines,
     };
@@ -299,8 +302,15 @@ export interface ReferenceShape {
 }
 /** Deterministic float32 learner state, rollout, entropy draws and permutations.
  * `continued` starts from nonzero normalizer statistics and Adam moments at step 7.
+ * `ratios` sets old log-probabilities so each transition's first-update probability
+ * ratio cycles through them; otherwise they cycle through fixed values.
  */
-export function ppoFixture(shape: ReferenceShape, continued: boolean, observationShift = 0) {
+export function ppoFixture(
+    shape: ReferenceShape,
+    continued: boolean,
+    observationShift = 0,
+    ratios?: readonly number[],
+) {
     const f = Math.fround;
     let k = 1;
     const network = (hidden: readonly number[], out: number) => {
@@ -373,6 +383,32 @@ export function ppoFixture(shape: ReferenceShape, continued: boolean, observatio
     const noise = Array.from({ length: shape.epochs * shape.trajectories * shape.steps }, (_, i) =>
         Array.from({ length: shape.actions }, (_, j) => f(1.2 * Math.sin(i * 2.21 + j + 0.1))),
     );
+    if (ratios) {
+        // The update normalizes with statistics that already include this rollout.
+        const statistics = structuredClone(state.statistics);
+        updateStatistics(statistics, data);
+        data.forEach((trajectory, s) => {
+            trajectory.transitions.forEach((x, t) => {
+                const input = x.observation.map(
+                    (v, i) => (v - statistics.mean[i]) / statistics.deviation[i],
+                );
+                const logits = forward(state.policy.parameters, input).output;
+                const a = x.raw.length;
+                let logProbability = 0;
+                for (let j = 0; j < a; j++) {
+                    const scale = softplus(logits[a + j]) + 0.001;
+                    logProbability +=
+                        -0.5 * ((x.raw[j] - logits[j]) / scale) ** 2 -
+                        Math.log(2 * Math.PI) / 2 -
+                        Math.log(scale) -
+                        logJacobian(x.raw[j]);
+                }
+                x.logProbability = f(
+                    logProbability - Math.log(ratios[(s * shape.steps + t) % ratios.length]),
+                );
+            });
+        });
+    }
     return { state, data, permutations, noise };
 }
 export type PPOFixture = ReturnType<typeof ppoFixture>;
