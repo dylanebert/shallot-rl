@@ -60,3 +60,25 @@ four substeps, grouped cone/twist limits and springs, child-body armature with
 pose corrections. The comparison here changes only the execution backend and
 policy inference implementation, not these model choices. It measures
 deterministic return, not the training evaluator's stochastic return.
+
+# CUDA learner's seed 4 final checkpoint
+
+`cuda-seed-4-final.{bin,json}` are byte-identical to seed 4's final checkpoint
+from the CUDA learner's five-seed A10G set recorded in `4c84eae`:
+`dylan-gpu:~/kex/scratch/rl-native-s4/stage4/cuda-seed-4/checkpoint-88473600.{bin,json}`
+(shallot-rl `df61f7e`, shallot-rl-cuda `9d4efdc`). Seed 4 is the set's median
+final: stochastic training evaluation reward/step 0.681175 at 88,473,600 steps.
+Binary SHA256 `7e41094aa3651e81211623ebc8ff1fbbbad54d3084e10c400603b3ec887c2716`,
+JSON SHA256 `c2dd48d7e2b01814271bd635d8fcfc619e2310ae8518f341b2b776397885f8e6`,
+equal on both hosts.
+
+Same test and method as above, on the same Mac (Apple M4 Max, Bun 1.4.3, Metal
+on macOS 26.7, 25G229):
+
+- Port mean reward/step: **0.9634351399739574** (each episode 0.9634351399739584).
+- Standard mean: **0.9631241990248479** (each 0.9631241990248489).
+- Relative mean difference: **0.0003227419638418467**, or **0.0323%**, below 5%.
+- Wall: port 1.009 s, standard 44.048 s.
+- Red probe: standard policy actions temporarily multiplied by 0.5. Standard
+  mean **0.05343116099551244** against the port's 0.9634351399739574; relative
+  difference **94.454%**, the assertion fails. Mutation removed.

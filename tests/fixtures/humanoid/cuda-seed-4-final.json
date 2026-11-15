@@ -1,0 +1,201 @@
+{
+  "format": "shallot-ppo-1",
+  "seed": 4,
+  "shape": {
+    "policy": [
+      32,
+      32,
+      32,
+      32
+    ],
+    "value": [
+      256,
+      256,
+      256,
+      256,
+      256
+    ],
+    "trajectories": 32768,
+    "minibatches": 32,
+    "epochs": 16,
+    "steps": 30,
+    "observations": 67,
+    "actions": 21
+  },
+  "episodeLength": 1500,
+  "layout": {
+    "parameters": 287563,
+    "gradient": 287564,
+    "firstMoment": 575128,
+    "secondMoment": 862692,
+    "mean": 1150256,
+    "variance": 1150324,
+    "deviation": 1150392,
+    "p": {
+      "input": 1150460,
+      "layers": [
+        {
+          "input": 67,
+          "width": 32,
+          "weight": 0,
+          "bias": 2144,
+          "samples": 30720,
+          "pre": 3208700,
+          "activation": 4191740,
+          "delta": 5174780,
+          "partial": 6157820
+        },
+        {
+          "input": 32,
+          "width": 32,
+          "weight": 2176,
+          "bias": 3200,
+          "samples": 30720,
+          "pre": 6288380,
+          "activation": 7271420,
+          "delta": 8254460,
+          "partial": 9237500
+        },
+        {
+          "input": 32,
+          "width": 32,
+          "weight": 3232,
+          "bias": 4256,
+          "samples": 30720,
+          "pre": 9300860,
+          "activation": 10283900,
+          "delta": 11266940,
+          "partial": 12249980
+        },
+        {
+          "input": 32,
+          "width": 32,
+          "weight": 4288,
+          "bias": 5312,
+          "samples": 30720,
+          "pre": 12313340,
+          "activation": 13296380,
+          "delta": 14279420,
+          "partial": 15262460
+        },
+        {
+          "input": 32,
+          "width": 42,
+          "weight": 5344,
+          "bias": 6688,
+          "samples": 30720,
+          "pre": 15325820,
+          "activation": 16616060,
+          "delta": 17906300,
+          "partial": 19196540
+        }
+      ]
+    },
+    "v": {
+      "input": 19279700,
+      "layers": [
+        {
+          "input": 67,
+          "width": 256,
+          "weight": 6730,
+          "bias": 23882,
+          "samples": 31744,
+          "pre": 21406548,
+          "activation": 29533012,
+          "delta": 37659476,
+          "partial": 45785940
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 24138,
+          "bias": 89674,
+          "samples": 31744,
+          "pre": 46830420,
+          "activation": 54956884,
+          "delta": 63083348,
+          "partial": 71209812
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 89930,
+          "bias": 155466,
+          "samples": 31744,
+          "pre": 75157332,
+          "activation": 83283796,
+          "delta": 91410260,
+          "partial": 99536724
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 155722,
+          "bias": 221258,
+          "samples": 31744,
+          "pre": 103484244,
+          "activation": 111610708,
+          "delta": 119737172,
+          "partial": 127863636
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 221514,
+          "bias": 287050,
+          "samples": 31744,
+          "pre": 131811156,
+          "activation": 139937620,
+          "delta": 148064084,
+          "partial": 156190548
+        },
+        {
+          "input": 256,
+          "width": 1,
+          "weight": 287306,
+          "bias": 287562,
+          "samples": 31744,
+          "pre": 160138068,
+          "activation": 160169812,
+          "delta": 160201556,
+          "partial": 160233300
+        }
+      ]
+    },
+    "returns": 160248720,
+    "advantage": 160279440,
+    "terms": 160310160,
+    "scratch": 160402336,
+    "sampleTerms": 160310176,
+    "metrics": 160310164,
+    "oldDistribution": 92635136,
+    "size": 160494496,
+    "n": 30720,
+    "b": 1024,
+    "row": 92,
+    "terminal": 90439680
+  },
+  "bytes": 4601836,
+  "countersOffset": 4601836,
+  "evaluation": {
+    "index": 9,
+    "steps": 88473600,
+    "episodeReward": 1021.76284968853,
+    "rewardPerStep": 0.6811752331256865,
+    "losses": {
+      "training/total_loss": 935.509033203125,
+      "training/policy_loss": -0.003772664349526167,
+      "training/v_loss": 935.608154296875,
+      "training/entropy_loss": -0.09547021239995956,
+      "training/kl_mean": 0.024771535769104958,
+      "training/policy_dist_mean_std": 0.6560472846031189,
+      "training/policy_dist_max_std": 1.232477068901062,
+      "training/policy_dist_min_std": 0.21614091098308563,
+      "training/policy_dist_mean_loc": 0.11193373799324036,
+      "training/policy_dist_max_loc": 2.498222827911377,
+      "training/policy_dist_min_loc": -2.659209966659546
+    },
+    "wallSeconds": 473.91831828400007,
+    "samplesPerSecond": 186685.3349757655
+  }
+}
