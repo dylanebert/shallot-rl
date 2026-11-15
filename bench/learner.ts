@@ -1,13 +1,25 @@
 import { execFileSync } from "node:child_process";
 import os from "node:os";
+import { parseArgs } from "node:util";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { ppoLayout } from "../src/ppo";
-import { ITERATION_SHAPE, Iteration } from "./iteration";
+import { Iteration } from "./iteration";
+import { learnerTask } from "./learner-task";
 import { hostLoad } from "./load";
 import { profileUpdate } from "./update-profile";
 
-const diagnostic = process.argv.includes("--diagnostic");
-const profileOnly = process.argv.includes("--profile");
+const { values } = parseArgs({
+    args: process.argv.slice(2),
+    options: {
+        env_name: { type: "string", default: "CartpoleBalance" },
+        diagnostic: { type: "boolean" },
+        profile: { type: "boolean" },
+    },
+});
+const envName = values.env_name;
+const { task, shape } = learnerTask(envName);
+const diagnostic = values.diagnostic ?? false;
+const profileOnly = values.profile ?? false;
 if (diagnostic && os.platform() !== "darwin") throw new Error("Diagnostics are Mac-only");
 let invalid = false;
 function load(label: string) {
@@ -22,14 +34,14 @@ const adapter = await navigator.gpu.requestAdapter();
 if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
 // All learner buffers are storage bindings; request their largest size, not
 // the adapter's maxima. The environment and inference buffers are smaller.
-const layout = ppoLayout(ITERATION_SHAPE);
+const layout = ppoLayout(shape);
 const largestBuffer =
     4 *
     Math.max(
         layout.size,
-        layout.terminal + ITERATION_SHAPE.trajectories * ITERATION_SHAPE.observations,
-        ITERATION_SHAPE.epochs * ITERATION_SHAPE.minibatches * layout.n * ITERATION_SHAPE.actions,
-        ITERATION_SHAPE.epochs * ITERATION_SHAPE.trajectories,
+        layout.terminal + shape.trajectories * shape.observations,
+        shape.epochs * shape.minibatches * layout.n * shape.actions,
+        shape.epochs * shape.trajectories,
     );
 const device = await adapter.requestDevice({
     requiredFeatures: ["timestamp-query"],
@@ -75,10 +87,12 @@ console.log(
         diagnostic,
         profileOnly,
         seed: 42,
+        envName,
+        shape,
     }),
 );
 console.log(
-    "2048 envs, 16x30 rollout, 16 epochs x32 minibatches; both rates count the 983040-sample batch once, not sixteen times; seeded device LeCun uniform, action/entropy Gaussian draws and Fisher-Yates permutations. No readback inside iteration. Wall time includes host encoding/submission and one final completion, after compilation/warmup. GPU per-kernel timings are a separate diagnostic, not subtracted from wall time. Port dt=1/60 four substeps, no damping, fresh reset at 600; reference dt=.01, damping, cached reset at 1000.",
+    `${envName}: ${shape.observations} observations, ${shape.actions} actions. 2048 envs, 16x30 rollout, 16 epochs x32 minibatches; both rates count the 983040-sample batch once, not sixteen times; seeded device LeCun uniform, action/entropy Gaussian draws and Fisher-Yates permutations. No readback inside iteration. Wall time includes host encoding/submission and one final completion, after compilation/warmup. GPU per-kernel timings are a separate diagnostic, not subtracted from wall time. Port dt=1/60 four substeps, fresh reset at ${task.episodeLength}; reference dt=${envName === "HumanoidWalk" ? ".025" : ".01"}, cached reset at 1000. Whole iterations include each task's differing physics; update-only uses resident data.`,
 );
 void device.lost.then((info) => console.error("Device lost", info.reason, info.message));
 function clocks() {
@@ -93,7 +107,7 @@ function clocks() {
         );
 }
 clocks();
-const iteration = new Iteration(device);
+const iteration = new Iteration(device, 42, true, task);
 console.log("constructed");
 iteration.reset();
 
