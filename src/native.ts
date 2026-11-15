@@ -1,0 +1,51 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const path = new URL("../build/learner.node", import.meta.url).pathname;
+
+export interface NativeState {
+    weights: Float32Array;
+    gradient: Float32Array;
+    first: Float32Array;
+    second: Float32Array;
+    mean: Float32Array;
+    variance: Float32Array;
+    deviation: Float32Array;
+    counters: Uint32Array;
+    metrics: Float32Array;
+    terms: Float32Array;
+    returns: Float32Array;
+    advantages: Float32Array;
+    logits: Float32Array;
+    baselines: Float32Array;
+}
+/** Adam moments are optional and start at zero, as a fresh optimizer does. */
+export type InitialState = Pick<
+    NativeState,
+    "weights" | "mean" | "variance" | "deviation" | "counters"
+> &
+    Partial<Pick<NativeState, "first" | "second">>;
+export type Handle = { readonly __learner: unique symbol };
+export interface Native {
+    gemm(
+        a: Float32Array,
+        b: Float32Array,
+        m: number,
+        n: number,
+        k: number,
+        transposeA: boolean,
+        transposeB: boolean,
+    ): Float32Array;
+    create(shape: object, state: InitialState): Handle;
+    update(
+        learner: Handle,
+        rollout: Float32Array,
+        noise: Float32Array,
+        permutation: Uint32Array,
+    ): void;
+    read(learner: Handle): NativeState;
+    destroy(learner: Handle): void;
+}
+
+if (!existsSync(path)) throw new Error(`${path} is missing; run bun run build`);
+export const native: Native = createRequire(import.meta.url)(path);

@@ -1,0 +1,40 @@
+{
+    "name": "@dylanebert/shallot-rl-cuda",
+    "version": "0.1.0",
+    "description": "Opt-in CUDA learner for shallot-rl: Brax's PPO update on cuBLASLt, loaded by Bun.",
+    "license": "MIT",
+    "type": "module",
+    "packageManager": "bun@1.4.3",
+    "engines": {
+        "bun": ">=1.4.3"
+    },
+    "os": [
+        "linux"
+    ],
+    "cpu": [
+        "x64"
+    ],
+    "exports": {
+        ".": "./src/index.ts"
+    },
+    "files": [
+        "src",
+        "native",
+        "scripts",
+        "cuda.json"
+    ],
+    "scripts": {
+        "build": "bun scripts/build.ts",
+        "lint": "biome check",
+        "test": "bun test"
+    },
+    "peerDependencies": {
+        "@dylanebert/shallot-rl": "*"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "^2.5.13",
+        "@dylanebert/shallot-rl": "file:../shallot-rl",
+        "@types/bun": "^1.4.3",
+        "node-api-headers": "1.9.0"
+    }
+}

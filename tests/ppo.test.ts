@@ -1,0 +1,119 @@
+import { expect, test } from "bun:test";
+import { PPO_DEFAULTS, type PPOShape } from "@dylanebert/shallot-rl";
+import {
+    flatten,
+    ppoFixture,
+    referenceBatch,
+    referenceUpdate,
+} from "@dylanebert/shallot-rl/reference";
+import { CUDALearner } from "../src";
+
+// Held to shallot-rl's float64 PPO reference at its WebGPU learner's tolerance:
+// every tensor within 1e-4 of its largest magnitude.
+const networks = { policy: PPO_DEFAULTS.policy, value: PPO_DEFAULTS.value };
+const cartpole = { observations: 5, actions: 1, ...networks };
+const humanoid = { observations: 67, actions: 21, ...networks };
+const small = { trajectories: 4, steps: 3, minibatches: 1, epochs: 1 };
+const shuffled = { trajectories: 6, steps: 5, minibatches: 3, epochs: 2 };
+// Training's minibatch: 1024 trajectories of 30 steps, 30720 samples in each GEMM's k.
+const minibatch = { trajectories: 1024, steps: 30, minibatches: 1, epochs: 1 };
+for (const [name, shape, continued, observationShift = 0] of [
+    ["cartpole fresh", { ...cartpole, ...small }, false],
+    ["cartpole continued shuffled", { ...cartpole, ...shuffled }, true],
+    ["cartpole training minibatch", { ...cartpole, ...minibatch }, true, 0.2],
+    ["humanoid fresh", { ...humanoid, ...small }, false],
+    ["humanoid continued shuffled", { ...humanoid, ...shuffled }, true],
+    ["humanoid training minibatch", { ...humanoid, ...minibatch }, true, 0.2],
+] as [string, PPOShape, boolean, number?][])
+    test(`CUDA PPO float64 parity: ${name}`, async () => {
+        const fixture = ppoFixture(shape, continued, observationShift);
+        const { state } = fixture;
+        const pack = (key: "parameters" | "first" | "second") =>
+            new Float32Array(
+                [state.policy, state.value].flatMap((network) => network[key].flatMap(flatten)),
+            );
+        const learner = new CUDALearner(shape, {
+            weights: pack("parameters"),
+            first: pack("first"),
+            second: pack("second"),
+            mean: new Float32Array(state.statistics.mean),
+            variance: new Float32Array(state.statistics.variance),
+            deviation: new Float32Array(state.statistics.deviation),
+            counters: new Uint32Array([state.statistics.count, 0, state.step]),
+        });
+        try {
+            const batch = referenceBatch(fixture);
+            await learner.update({ shape, readHost: async () => batch });
+            const actual = learner.read();
+            const { last, metrics } = referenceUpdate(shape, fixture);
+            const gradients = [last.pg, last.vg].flatMap((network) => network.flatMap(flatten));
+            const failures: string[] = [];
+            const errors: Record<string, number> = {};
+            const tensor = (label: string, values: Float32Array, reference: number[]) => {
+                expect(values.length).toBe(reference.length);
+                const largest = reference.reduce((x, y) => Math.max(x, Math.abs(y)), 0);
+                let error = 0;
+                for (let i = 0; i < reference.length; i++)
+                    error = Math.max(error, Math.abs(values[i] - reference[i]));
+                errors[label] = error / largest;
+                if (!(error <= 1e-4 * largest))
+                    failures.push(`${label}: ${error} > ${1e-4 * largest}`);
+            };
+            // Per layer, so a small layer's error is not hidden by a large one's magnitude.
+            let offset = 0;
+            for (const [label, network, gradient] of [
+                ["policy", state.policy, last.pg],
+                ["value", state.value, last.vg],
+            ] as const)
+                network.parameters.forEach((layer, i) => {
+                    const size = flatten(layer).length;
+                    const weights = size - layer.bias.length;
+                    for (const [kind, values, reference] of [
+                        ["parameter", actual.weights, layer],
+                        ["gradient", actual.gradient, gradient[i]],
+                        ["adam.m", actual.first, network.first[i]],
+                        ["adam.v", actual.second, network.second[i]],
+                    ] as const) {
+                        const packed = flatten(reference);
+                        const slice = values.subarray(offset, offset + size);
+                        tensor(
+                            `${label}.${i}.${kind}.weight`,
+                            slice.subarray(0, weights),
+                            packed.slice(0, weights),
+                        );
+                        tensor(
+                            `${label}.${i}.${kind}.bias`,
+                            slice.subarray(weights),
+                            packed.slice(weights),
+                        );
+                    }
+                    offset += size;
+                });
+            expect(offset).toBe(gradients.length);
+            metrics.forEach((value, i) => {
+                tensor(`iteration.metric.${i}`, actual.metrics.subarray(i, i + 1), [value]);
+            });
+            ["loss.total", "loss.policy", "loss.value", "loss.entropy"].forEach((label, i) => {
+                tensor(label, actual.terms.subarray(i, i + 1), [last.terms[i]]);
+            });
+            tensor("normalizer.mean", actual.mean, state.statistics.mean);
+            tensor("normalizer.variance", actual.variance, state.statistics.variance);
+            tensor("normalizer.deviation", actual.deviation, state.statistics.deviation);
+            tensor("gae.targets", actual.returns, last.targets);
+            tensor("gae.advantages", actual.advantages, last.advantages);
+            tensor("forward.policy", actual.logits, last.logits.flat());
+            tensor(
+                "forward.value",
+                actual.baselines.subarray(0, last.baselines.length),
+                last.baselines,
+            );
+            expect([...actual.counters]).toEqual([state.statistics.count, 0, state.step]);
+            const worst = Object.entries(errors).sort((x, y) => y[1] - x[1]);
+            console.log(
+                `CUDA PPO ${name} worst relative errors ${JSON.stringify(worst.slice(0, 3))}`,
+            );
+            expect(failures).toEqual([]);
+        } finally {
+            learner.dispose();
+        }
+    }, 600000);

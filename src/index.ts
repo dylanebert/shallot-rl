@@ -1,0 +1,54 @@
+import type {
+    HostParameters,
+    Learner,
+    LearnerFactory,
+    Parameters,
+    PPOShape,
+    RolloutBatch,
+} from "@dylanebert/shallot-rl";
+import { type Handle, type InitialState, type NativeState, native } from "./native";
+
+/** Brax's PPO update on cuBLASLt in float32. Its state stays on the CUDA device;
+ * each update takes one host crossing of the rollout batch, as shallot-rl's seam settles.
+ */
+export class CUDALearner implements Learner {
+    private handle?: Handle;
+    /** Host milliseconds of the last update: the batch's readback, then upload and update. */
+    readonly time = { read: 0, update: 0 };
+    constructor(
+        readonly shape: PPOShape,
+        state: InitialState,
+    ) {
+        this.handle = native.create(shape, state);
+    }
+    private get live() {
+        if (!this.handle) throw new Error("CUDA learner was disposed");
+        return this.handle;
+    }
+    /** Every tensor the parity tests compare, including the last minibatch's intermediates. */
+    read(): NativeState {
+        return native.read(this.live);
+    }
+    readonly parameters: Parameters = {
+        readHost: async (): Promise<HostParameters> => {
+            const { weights, mean, variance, deviation, counters, metrics } = this.read();
+            return { weights, mean, variance, deviation, counters, metrics };
+        },
+    };
+    async update(batch: RolloutBatch) {
+        const start = performance.now();
+        const { rollout, noise, permutation } = await batch.readHost();
+        const read = performance.now();
+        native.update(this.live, rollout, noise, permutation);
+        this.time.read = read - start;
+        this.time.update = performance.now() - read;
+        return this.parameters;
+    }
+    dispose() {
+        if (this.handle) native.destroy(this.handle);
+        this.handle = undefined;
+    }
+}
+
+export const createLearner: LearnerFactory = async (shape, initial) =>
+    new CUDALearner(shape, await initial.readHost());
