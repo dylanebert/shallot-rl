@@ -5,6 +5,7 @@ import { HUMANOID } from "../src/humanoid";
 import { Iteration } from "../src/iteration";
 import type { HostParameters, Learner } from "../src/learner";
 import { ppoLayout } from "../src/ppo";
+import { entropyNoise } from "../src/ppo-reference";
 import { CARTPOLE } from "../src/task";
 import { WebGPULearner } from "../src/webgpu-learner";
 import { ITERATION_SHAPE, Iteration as UnseamedIteration } from "./fixtures/unseamed-iteration";
@@ -46,8 +47,8 @@ for (const task of [CARTPOLE, HUMANOID]) {
                 16 * 32768,
                 l.oldDistribution +
                     shape.trajectories * shape.steps * 2 * task.actions +
-                    shape.epochs * shape.trajectories * shape.steps * task.actions +
-                    shape.epochs * shape.trajectories,
+                    shape.epochs * shape.trajectories +
+                    2,
             );
         const device = await adapter.requestDevice({
             requiredLimits: { maxBufferSize: size, maxStorageBufferBindingSize: size },
@@ -73,7 +74,33 @@ for (const task of [CARTPOLE, HUMANOID]) {
                         expect(batch.readHost()).toBe(pending);
                         const data = await pending;
                         device.queue.writeBuffer(iteration.ppo.rollout, 0, data.rollout);
-                        device.queue.writeBuffer(iteration.ppo.noise, 0, data.noise);
+                        // The entropy draws stay on the device; only their key crosses, and
+                        // it regenerates them: the first and last draws near the float64
+                        // generator, within 1024 float32 ulps (2^-13), as WGSL's log and cos
+                        // are approximate (at most 29 on dylan-gpu's A10G); a wrong key is O(1) off.
+                        const count = iteration.ppo.noise.size / 4;
+                        for (const first of [0, count - 4096]) {
+                            const read = device.createBuffer({
+                                size: 4096 * 4,
+                                usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+                            });
+                            const e = device.createCommandEncoder();
+                            e.copyBufferToBuffer(iteration.ppo.noise, first * 4, read, 0, 4096 * 4);
+                            device.queue.submit([e.finish()]);
+                            await read.mapAsync(GPUMapMode.READ);
+                            const drawn = new Float32Array(read.getMappedRange().slice(0));
+                            read.destroy();
+                            const expected = entropyNoise(data.noiseKey, 4096, first);
+                            let worst = 0;
+                            for (let i = 0; i < 4096; i++)
+                                worst = Math.max(
+                                    worst,
+                                    Math.abs(drawn[i] - expected[i]) /
+                                        (2 ** -23 * Math.max(1, Math.abs(expected[i]))),
+                                );
+                            console.log(JSON.stringify({ first, worstUlps: worst }));
+                            expect(worst).toBeLessThanOrEqual(1024);
+                        }
                         device.queue.writeBuffer(iteration.ppo.permutation, 0, data.permutation);
                         const result = await bridge.update(batch);
                         const parameters = await result.readHost();

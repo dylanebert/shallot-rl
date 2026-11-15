@@ -419,10 +419,13 @@ export function flatten(layer: Dense) {
         for (const row of layer.weights) result.push(row[i]);
     return [...result, ...layer.bias];
 }
-/** The fixture as the host rollout batch crosses to a learner. Old distributions are
- * nonuniform ([raw, 0.3 raw]) to exercise the shuffled trajectory lookup.
+/** The fixture as the host rollout batch crosses to a learner, with noiseKey for the
+ * learner's own draws; noise is the fixture's, for a test that writes draws to a device
+ * learner itself. A test of a learner that draws its own sets the fixture's noise to the
+ * draws it read back before referenceUpdate. Old distributions are nonuniform
+ * ([raw, 0.3 raw]) to exercise the shuffled trajectory lookup.
  */
-export function referenceBatch({ data, noise, permutations }: PPOFixture) {
+export function referenceBatch({ data, noise, permutations }: PPOFixture, noiseKey = 0) {
     const f = Math.fround;
     const rows = data.flatMap((seq) =>
         seq.transitions.flatMap((x) => [
@@ -444,6 +447,7 @@ export function referenceBatch({ data, noise, permutations }: PPOFixture) {
         rollout: new Float32Array(rollout),
         noise: new Float32Array(noise.flat()),
         permutation: new Uint32Array(permutations.flat()),
+        noiseKey,
     };
 }
 /** One iteration: the normalizer, then every epoch's minibatches in permutation order.
@@ -474,4 +478,30 @@ export function referenceUpdate(
             noiseOffset += size * shape.steps;
         }
     return { last, metrics };
+}
+
+/** iteration.ts's integer hash, in u32. */
+export function hash(x0: number) {
+    let x = x0 >>> 0;
+    x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+    x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+    return (x ^ (x >>> 16)) >>> 0;
+}
+// Adding 0.5 rounds in float32 above 2^23, as every generator computes it.
+const uniform = (x: number) => Math.fround((hash(x) >>> 8) + 0.5) / 16777216;
+/** The iteration's entropy draws, as iteration.ts's noise kernel generates them on WebGPU
+ * and a native learner generates them from the batch's noiseKey: the draw at flat index e
+ * over [epoch, minibatch, sample, action] is gaussian(e ^ hash(noiseKey)), here for e in
+ * [first, first + count). In float64, so a float32 generator is within a few ulps of it.
+ */
+export function entropyNoise(noiseKey: number, count: number, first = 0) {
+    const key = hash(noiseKey);
+    return Float64Array.from({ length: count }, (_, i) => {
+        const x = ((first + i) ^ key) >>> 0;
+        return (
+            Math.sqrt(-2 * Math.log(uniform(x))) *
+            // The angle is rounded to float32 as every generator forms it.
+            Math.cos(Math.fround(Math.fround(6.28318530718) * uniform((x ^ 0xa511e9b3) >>> 0)))
+        );
+    });
 }

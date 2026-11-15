@@ -37,8 +37,8 @@ const batchBytes =
     4 *
     (l.oldDistribution +
         shape.trajectories * shape.steps * 2 * task.actions +
-        shape.epochs * shape.trajectories * shape.steps * task.actions +
-        shape.epochs * shape.trajectories);
+        shape.epochs * shape.trajectories +
+        2);
 const device = await adapter.requestDevice({
     requiredLimits: {
         maxBufferSize: Math.max(size, batchBytes),

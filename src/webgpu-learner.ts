@@ -30,15 +30,20 @@ async function readBuffers(device: GPUDevice, spans: [GPUBuffer, number, number]
     }
 }
 
-/** The batch's host staging, kept across iterations: allocating 1.9 GB of mappable
- * memory for each readback cost as much as copying into it. */
+/** The batch's host staging, kept across iterations: allocating it for each readback
+ * cost as much as copying into it. key holds the iteration's [seed, counter] draw state,
+ * copied by Iteration's draws before the counter advances.
+ */
 export class BatchReadback {
     private staging?: GPUBuffer;
-    constructor(readonly ppo: PPO) {}
+    constructor(
+        readonly ppo: PPO,
+        readonly key: GPUBuffer,
+    ) {}
     buffer() {
         const p = this.ppo;
         this.staging ??= p.device.createBuffer({
-            size: p.rollout.size + p.noise.size + p.permutation.size,
+            size: p.rollout.size + p.permutation.size + 8,
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
         });
         return this.staging;
@@ -54,7 +59,7 @@ export class DeviceRolloutBatch implements RolloutBatch {
     private host?: Promise<HostRolloutBatch>;
     constructor(
         readonly ppo: PPO,
-        readonly readback = new BatchReadback(ppo),
+        readonly readback: BatchReadback,
     ) {
         this.shape = ppo.shape;
     }
@@ -64,20 +69,20 @@ export class DeviceRolloutBatch implements RolloutBatch {
             const p = this.ppo;
             const staging = this.readback.buffer();
             const e = p.device.createCommandEncoder();
-            let offset = 0;
-            for (const buffer of [p.rollout, p.noise, p.permutation]) {
-                e.copyBufferToBuffer(buffer, 0, staging, offset, buffer.size);
-                offset += buffer.size;
-            }
+            const r = p.rollout.size;
+            const n = p.permutation.size;
+            e.copyBufferToBuffer(p.rollout, 0, staging, 0, r);
+            e.copyBufferToBuffer(p.permutation, 0, staging, r, n);
+            e.copyBufferToBuffer(this.readback.key, 0, staging, r + n, 8);
             p.device.queue.submit([e.finish()]);
             await staging.mapAsync(GPUMapMode.READ);
             const data = staging.getMappedRange();
-            const r = p.rollout.size;
-            const n = p.noise.size;
+            const [seed, counter] = new Uint32Array(data, r + n, 2);
             return {
                 rollout: new Float32Array(data, 0, r / 4),
-                noise: new Float32Array(data, r, n / 4),
-                permutation: new Uint32Array(data, r + n, p.permutation.size / 4),
+                permutation: new Uint32Array(data, r, n / 4),
+                // The noise kernel's hash input, b1[0]+b1[1]*0x9e3779b9 in u32.
+                noiseKey: (seed + Math.imul(counter, 0x9e3779b9)) >>> 0,
             };
         })();
         return this.host;

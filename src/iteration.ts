@@ -33,7 +33,6 @@ export class Iteration {
             f = 4 * a + 1;
         this.ppo = new PPO(device, { ...ITERATION_SHAPE, observations: o, actions: a }, metrics);
         this.webgpu = new WebGPULearner(this.ppo);
-        this.readback = new BatchReadback(this.ppo);
         this.env = task.create(device, 2048);
         const p = this.ppo;
         const buffer = (size: number) => {
@@ -47,7 +46,17 @@ export class Iteration {
         const observations = buffer(2048 * o * 4);
         const actionNoise = buffer(2048 * a * 4);
         const results = buffer(2048 * f * 4);
-        const state = (this.state = buffer(16));
+        const state = (this.state = device.createBuffer({
+            size: 16,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+        }));
+        this.buffers.push(state);
+        const key = device.createBuffer({
+            size: 8,
+            usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+        });
+        this.buffers.push(key);
+        this.readback = new BatchReadback(this.ppo, key);
         device.queue.writeBuffer(state, 0, new Uint32Array([seed, 0, 0, 0]));
         const kernel = (buffers: GPUBuffer[], code: string, count: number) => {
             const module = device.createShaderModule({
@@ -101,6 +110,8 @@ export class Iteration {
         ) => {
             noise(e, timestamps?.("random/entropy", 0));
             permutation(e, timestamps?.("random/permutation", 0));
+            // A native learner draws its own entropy noise from the same state.
+            e.copyBufferToBuffer(state, 0, key, 0, 8);
             advance(e, timestamps?.("random/advance", 0));
         };
         const infer = p.createInference(2048, observations, actionNoise, results);

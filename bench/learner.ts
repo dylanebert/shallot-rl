@@ -42,7 +42,7 @@ const adapter = await navigator.gpu.requestAdapter();
 if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
 // All learner buffers are storage bindings; request their largest size, not
 // the adapter's maxima. The environment and inference buffers are smaller.
-// A package learner's batch is read back through one staging buffer of all three.
+// A package learner's batch is read back through one staging buffer.
 const layout = ppoLayout(shape);
 const storage =
     4 *
@@ -56,8 +56,8 @@ const staging =
     4 *
     (layout.oldDistribution +
         shape.trajectories * shape.steps * 2 * shape.actions +
-        shape.epochs * shape.minibatches * layout.n * shape.actions +
-        shape.epochs * shape.trajectories);
+        shape.epochs * shape.trajectories +
+        2);
 const largestBuffer = createLearner ? Math.max(storage, staging) : storage;
 const device = await adapter.requestDevice({
     requiredFeatures: ["timestamp-query"],
