@@ -8,11 +8,11 @@ import { HumanoidWalk } from "../src/humanoid";
 import { PPO } from "../src/ppo";
 import { runStandardHumanoid } from "../src/standard-humanoid";
 
-// Provisional A10G seed 0, not stage 11's as-yet-unqualified 4090 policy.
-const checkpoint = `${import.meta.dir}/fixtures/humanoid/provisional.bin`;
+// Load-gated A10G seed 0 final checkpoint (5b54aa9), identical to ac4e88d's fixture.
+const checkpoint = `${import.meta.dir}/fixtures/humanoid/seed-0-final.bin`;
 const sha256 = "1d63807ff06726c8b429a4f2ca8a90b426bd992024f858d1cd927d32e112eb1c";
 
-test("provisional humanoid checkpoint: 100 deterministic standard episodes within 5% of port", async () => {
+test("final humanoid checkpoint: 100 deterministic standard episodes within 5% of port", async () => {
     expect(
         createHash("sha256")
             .update(await Bun.file(checkpoint).bytes())

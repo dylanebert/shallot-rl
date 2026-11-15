@@ -1,19 +1,30 @@
-# Provisional walking checkpoint
+# Seed 0 final walking checkpoint
 
-`provisional.bin` and `provisional.json` are copied unchanged from
-`dylan-gpu:~/stage11/runs/armature-0a79211-seed0/run/checkpoint-88473600.{bin,json}`.
-Training source: `07af4b6`; three-seed evidence: `a6013e5`; physics:
+`seed-0-final.bin` is byte-identical to seed 0's final checkpoint from the
+load-gated A10G sitting recorded in `5b54aa9`:
+`dylan-gpu:~/kex/scratch/rl-humanoid-port-a10g/stage11/training-seed-0/checkpoint-88473600.bin`.
+Training source and dependencies match `07af4b6`; physics:
 `0a79211e7251f528969d55de7c57c36db185f911`. Stochastic training evaluation
-reward/step: 0.6930620052814483 at 88,473,600 steps.
+reward/step: 0.6930620052814483 at 88,473,600 steps, above the A10G bar
+0.403996371.
 
-Binary SHA256:
+Binary SHA256, freshly read from this sitting:
 `1d63807ff06726c8b429a4f2ca8a90b426bd992024f858d1cd927d32e112eb1c`.
+Binary SHA256 of `ac4e88d`'s tracked checkpoint:
+`1d63807ff06726c8b429a4f2ca8a90b426bd992024f858d1cd927d32e112eb1c`.
+Thus `ac4e88d`'s measurement and red probe below already measure this final
+checkpoint; neither the binary nor the comparison needs replacement.
+
+The fixture originally came from
+`dylan-gpu:~/stage11/runs/armature-0a79211-seed0/run/checkpoint-88473600.{bin,json}`
+(`a6013e5`). `seed-0-final.json` retains that original sidecar unchanged;
+its wall times are from the original run, not the later load-gated sitting.
 The complete checkpoint is retained so `loadPolicy` and the standard CLI use
 the original file format and the test does not depend on ignored local artifacts.
 
-This is **provisional**, not stage 11's qualifying 4090 checkpoint. Redo this
-comparison with that checkpoint when available. Stage 12's inherited stage 11
-qualification is not satisfied by this fixture.
+The checkpoint is no longer provisional. This identity establishes the
+standard-against-port return measurement for the final checkpoint, not a waiver
+of stage 12's inherited prerequisites: `fb26a8b`'s physics speed bar remains unmet.
 
 The regression test executes 100 full 1500-step deterministic closed loops per
 backend. GPU inference uses zero Gaussian noise; standard physics uses CPU
