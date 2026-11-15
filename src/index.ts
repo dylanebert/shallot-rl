@@ -41,9 +41,9 @@ export class CUDALearner implements Learner {
     };
     async update(batch: RolloutBatch) {
         const start = performance.now();
-        const { rollout, noise, permutation } = await batch.readHost();
+        const { rollout, noiseKey, permutation } = await batch.readHost();
         const read = performance.now();
-        native.update(this.live, rollout, noise, permutation);
+        native.update(this.live, rollout, noiseKey, permutation);
         this.time.read = read - start;
         this.time.update = performance.now() - read;
         return this.parameters;

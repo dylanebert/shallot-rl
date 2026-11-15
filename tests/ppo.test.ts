@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { PPO_DEFAULTS, type PPOShape } from "@dylanebert/shallot-rl";
 import {
+    entropyNoise,
     flatten,
     ppoFixture,
     referenceBatch,
     referenceUpdate,
 } from "@dylanebert/shallot-rl/reference";
 import { CUDALearner } from "../src";
+import { native } from "../src/native";
 
 // Held to shallot-rl's float64 PPO reference at its WebGPU learner's tolerance:
 // every tensor within 1e-4 of its largest magnitude.
@@ -31,6 +33,9 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
     ["humanoid training minibatch", { ...humanoid, ...minibatch }, true, 0.2],
 ] as [string, PPOShape, boolean, number?, number[]?][])
     test(`CUDA PPO float64 parity: ${name}`, async () => {
+        // The learner draws its entropy noise from the batch's key; the reference takes the
+        // draws it read back.
+        const noiseKey = 0x9e3779b9 + name.length;
         const fixture = ppoFixture(shape, continued, observationShift, ratios);
         const { state } = fixture;
         const pack = (key: "parameters" | "first" | "second") =>
@@ -47,9 +52,17 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             counters: new Uint32Array([state.statistics.count, 0, state.step]),
         });
         try {
-            const batch = referenceBatch(fixture);
+            const batch = referenceBatch(fixture, noiseKey);
             await learner.update({ shape, readHost: async () => batch });
             const actual = learner.read();
+            const draws = native.noise(
+                noiseKey,
+                0,
+                shape.epochs * shape.trajectories * shape.steps * shape.actions,
+            );
+            fixture.noise = Array.from({ length: fixture.noise.length }, (_, i) =>
+                Array.from(draws.subarray(i * shape.actions, (i + 1) * shape.actions)),
+            );
             const { last, metrics } = referenceUpdate(shape, fixture);
             if (ratios) {
                 const sides = new Set(
@@ -138,3 +151,22 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             learner.dispose();
         }
     }, 600000);
+
+// The draws are shallot-rl's generator: within 4 float32 ulps of its float64 definition,
+// at the start and the end of training's humanoid draws.
+test("CUDA entropy draws: shallot-rl's counter-based generator", () => {
+    const count = 16 * 32768 * 30 * humanoid.actions;
+    for (const noiseKey of [0, 0x9e3779b9, 12345])
+        for (const first of [0, count - 65536]) {
+            const drawn = native.noise(noiseKey, first, 65536);
+            const expected = entropyNoise(noiseKey, 65536, first);
+            let worst = 0;
+            for (let i = 0; i < 65536; i++)
+                worst = Math.max(
+                    worst,
+                    Math.abs(drawn[i] - expected[i]) /
+                        (2 ** -23 * Math.max(1, Math.abs(expected[i]))),
+                );
+            expect(worst).toBeLessThanOrEqual(4);
+        }
+});

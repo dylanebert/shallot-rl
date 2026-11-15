@@ -234,13 +234,31 @@ __global__ void moments(int n, const float* advantage, double* stats) {
 }
 
 // Clipped surrogate, value and entropy terms per sample, and their output deltas.
+// shallot-rl's entropy generator (iteration.ts, entropyNoise in its reference): the draw at
+// flat index e over [epoch, minibatch, sample, action] is gaussian(e ^ hash(noiseKey)).
+static __host__ __device__ uint32_t hash(uint32_t x) {
+    x = (x ^ (x >> 16)) * 0x7feb352du;
+    x = (x ^ (x >> 15)) * 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+__device__ float uniform(uint32_t x) { return ((float)(hash(x) >> 8) + 0.5f) / 16777216.0f; }
+__device__ float gaussian(uint32_t x) {
+    return sqrtf(-2.0f * logf(uniform(x))) * cosf(6.28318530718f * uniform(x ^ 0xa511e9b3u));
+}
+// Draws [first, first + count); key is hash(noiseKey).
+__global__ void drawNoise(uint32_t count, uint32_t first, uint32_t key, float* out) {
+    uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < count) out[i] = gaussian((first + i) ^ key);
+}
+
 __device__ double warpSum(double x) {
     for (int offset = 16; offset > 0; offset /= 2) x += __shfl_xor_sync(0xffffffff, x, offset);
     return x;
 }
 
 // One warp per sample, its lanes over the actions.
-__global__ void loss(Shape s, const float* rollout, const float* noise, const unsigned* perm, int epoch,
+// The entropy draws come from key, hash(noiseKey), rather than a buffer.
+__global__ void loss(Shape s, const float* rollout, uint32_t key, const unsigned* perm, int epoch,
                      int batch, int global, const double* stats, const float* logits, const float* value,
                      const float* returns, float* advantage, float* policyDelta, float* valueDelta,
                      float* terms) {
@@ -251,13 +269,13 @@ __global__ void loss(Shape s, const float* rollout, const float* noise, const un
     size_t index = perm[(size_t)epoch * s.trajectories + (size_t)batch * s.b + i / s.t];
     const float* r = rollout + (index * s.t + i % s.t) * s.row;
     const float* out = logits + (size_t)i * 2 * a;
-    const float* z = noise + (size_t)global * s.n * a + (size_t)i * a;
+    uint32_t draws = (uint32_t)(((size_t)global * s.n + i) * a);
     double logProb = 0, entropy = 0;  // the lanes' tree sum in double, nearer the reference than float
     for (int j = lane; j < a; j += 32) {
         float mu = out[j], scale = softplus(out[a + j]) + 0.001f, raw = r[s.o + j];
         float x = raw / scale - mu / scale;
         logProb += -0.5f * x * x - 0.9189385332046727f - logf(scale) - jacobian(raw);
-        entropy += 1.4189385332046727f + logf(scale) + jacobian(mu + scale * z[j]);
+        entropy += 1.4189385332046727f + logf(scale) + jacobian(mu + scale * gaussian((draws + j) ^ key));
     }
     logProb = warpSum(logProb), entropy = warpSum(entropy);
     float ratio = expf((float)logProb - r[s.o + a]);
@@ -275,10 +293,10 @@ __global__ void loss(Shape s, const float* rollout, const float* noise, const un
     float* d = policyDelta + (size_t)i * 2 * a;
     for (int j = lane; j < a; j += 32) {
         float mu = out[j], scale = softplus(out[a + j]) + 0.001f, diff = r[s.o + j] - mu;
-        float t = tanhf(mu + scale * z[j]);
+        float z = gaussian((draws + j) ^ key), t = tanhf(mu + scale * z);
         d[j] = coefficient * diff / (scale * scale) + 0.02f * t / n;
         d[a + j] = (coefficient * (diff * diff / (scale * scale * scale) - 1.0f / scale) +
-                    0.01f * (2.0f * t * z[j] - 1.0f / scale) / n) *
+                    0.01f * (2.0f * t * z - 1.0f / scale) / n) *
                    sigmoid(out[a + j]);
     }
 }
@@ -394,12 +412,13 @@ struct Learner {
     std::vector<Layer> policy, value;
     size_t parameters = 0;
     float *weights, *gradient, *first, *second, *mean, *variance, *deviation;
-    float *rollout, *noise, *input, *returns, *advantage, *terms, *lossTerms, *metrics, *ones;
+    float *rollout, *input, *returns, *advantage, *terms, *lossTerms, *metrics, *ones;
     unsigned* perm;
     double* stats;
     Summary* partials;
     float* columns;
-    size_t rolloutSize, noiseSize, permSize;
+    size_t rolloutSize, permSize;
+    uint32_t noiseKey = 0;
     uint64_t count = 0;
     uint32_t step = 0;
     cublasLtHandle_t lt;
@@ -466,9 +485,8 @@ struct Learner {
         mean = device<float>(s.o), variance = device<float>(s.o), deviation = device<float>(s.o);
         size_t samples = (size_t)s.trajectories * s.t;
         rolloutSize = samples * s.row + (size_t)s.trajectories * s.o + samples * 2 * s.a;
-        noiseSize = (size_t)s.epochs * samples * s.a;
         permSize = (size_t)s.epochs * s.trajectories;
-        rollout = device<float>(rolloutSize), noise = device<float>(noiseSize), perm = device<unsigned>(permSize);
+        rollout = device<float>(rolloutSize), perm = device<unsigned>(permSize);
         input = device<float>((size_t)(s.n + s.b) * s.o);
         returns = device<float>(s.n), advantage = device<float>(s.n), terms = device<float>((size_t)s.n * 3);
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
@@ -548,7 +566,7 @@ struct Learner {
                 mark("moments");
                 moments<<<1, 1024, 0, stream>>>(s.n, advantage, stats);
                 mark("loss");
-                loss<<<blocks((size_t)s.n * 32), 256, 0, stream>>>(s, rollout, noise, perm, epoch, batch, global, stats,
+                loss<<<blocks((size_t)s.n * 32), 256, 0, stream>>>(s, rollout, hash(noiseKey), perm, epoch, batch, global, stats,
                                                       policy.back().act, baseline, returns, advantage,
                                                       policy.back().delta, value.back().delta, terms);
                 mark("summarize");
@@ -586,7 +604,7 @@ struct Learner {
         for (auto* net : {&policy, &value})
             for (Layer& l : *net) cudaFree(l.pre), cudaFree(l.act), cudaFree(l.delta);
         for (void* p : std::vector<void*>{weights, gradient, first, second, mean, variance, deviation, rollout,
-                                          noise, perm, input, returns, advantage, terms, lossTerms, metrics,
+                                          perm, input, returns, advantage, terms, lossTerms, metrics,
                                           stats, partials, columns, ones, workspace})
             cudaFree(p);
         cudaStreamDestroy(stream);
@@ -747,14 +765,15 @@ static napi_value Create(napi_env env, napi_callback_info info) {
     });
 }
 
-// update(learner, rollout, noise, permutation): one iteration's epochs of minibatches.
+// update(learner, rollout, noiseKey, permutation): one iteration's epochs of minibatches,
+// drawing its entropy noise from noiseKey.
 static napi_value Update(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<4>(env, info);
         Learner* l = unwrap(env, argv[0]);
+        NAPI(napi_get_value_uint32(env, argv[2], &l->noiseKey));
         for (auto [name, index, target, bytes] :
              {std::tuple{"host upload rollout", 1, (void*)l->rollout, l->rolloutSize * 4},
-              {"host upload noise", 2, (void*)l->noise, l->noiseSize * 4},
               {"host upload permutation", 3, (void*)l->perm, l->permSize * 4}}) {
             auto start = std::chrono::steady_clock::now();
             upload(env, argv[index], target, bytes);
@@ -796,6 +815,23 @@ static napi_value Read(napi_env env, napi_callback_info info) {
     });
 }
 
+// noise(noiseKey, first, count): entropy draws [first, first + count) as update draws them.
+static napi_value Noise(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto argv = arguments<3>(env, info);
+        uint32_t key, first, count;
+        NAPI(napi_get_value_uint32(env, argv[0], &key));
+        NAPI(napi_get_value_uint32(env, argv[1], &first));
+        NAPI(napi_get_value_uint32(env, argv[2], &count));
+        float* draws = device<float>(count);
+        drawNoise<<<blocks(count), 256>>>(count, first, hash(key), draws);
+        CUDA(cudaDeviceSynchronize());
+        napi_value result = download(env, draws, count, napi_float32_array);
+        cudaFree(draws);
+        return result;
+    });
+}
+
 // profile(learner): the last update's milliseconds by label, when SHALLOT_RL_CUDA_PROFILE is set.
 static napi_value Profile(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
@@ -827,6 +863,7 @@ NAPI_MODULE_INIT() {
         {"gemm", nullptr, Gemm_, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"noise", nullptr, Noise, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"profile", nullptr, Profile, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},
