@@ -106,6 +106,18 @@ def benchmark_hook(training_state, env_state, key, epoch, rollout_fn, update_fn)
                     or "__cublas" in line or "triton_gemm_config" in line]
     print(json.dumps(dict(compiledUpdateSHA256=hashlib.sha256(compiled_text.encode()).hexdigest(),
                           compiledUpdateMatmulLines=matmul_lines)), flush=True)
+    # BENCH_PROFILE_DIR: instead of timing, trace two updates with JAX's profiler (its
+    # perfetto trace lists every kernel) and keep the optimized HLO beside it.
+    profile = os.environ.get("BENCH_PROFILE_DIR")
+    if profile:
+        Path(profile).mkdir(parents=True, exist_ok=True)
+        Path(profile, "update.hlo.txt").write_text(compiled_text)
+        with jax.profiler.trace(profile, create_perfetto_trace=True):
+            for _ in range(2):
+                output = jax.block_until_ready(update(training_state, data, key_sgd, new_key, env_state))
+                training_state = output[0][0]
+        print(json.dumps(dict(profile=profile)), flush=True)
+        raise Finished()
     for pair in range(3):
         for update_only in ([False, True] if pair % 2 == 0 else [True, False]):
             start = time.perf_counter()
