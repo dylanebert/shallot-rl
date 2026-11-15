@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { parseArgs } from "node:util";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import type { Learner, LearnerFactory } from "../src/learner";
 import { ppoLayout } from "../src/ppo";
 import { Iteration } from "./iteration";
 import { learnerTask } from "./learner-task";
@@ -14,12 +15,19 @@ const { values } = parseArgs({
         env_name: { type: "string", default: "CartpoleBalance" },
         diagnostic: { type: "boolean" },
         profile: { type: "boolean" },
+        learner: { type: "string" },
     },
 });
 const envName = values.env_name;
 const { task, shape } = learnerTask(envName);
 const diagnostic = values.diagnostic ?? false;
 const profileOnly = values.profile ?? false;
+// A package learner's update is timed as training runs it: the seeded draws, the batch's
+// host crossing, the update and its parameters' return to the WebGPU actor.
+const createLearner: LearnerFactory | undefined = values.learner
+    ? (await import(values.learner)).createLearner
+    : undefined;
+if (createLearner && profileOnly) throw new Error("--profile times the WebGPU learner only");
 if (diagnostic && os.platform() !== "darwin") throw new Error("Diagnostics are Mac-only");
 let invalid = false;
 function load(label: string) {
@@ -34,8 +42,9 @@ const adapter = await navigator.gpu.requestAdapter();
 if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
 // All learner buffers are storage bindings; request their largest size, not
 // the adapter's maxima. The environment and inference buffers are smaller.
+// A package learner's batch is read back through one staging buffer of all three.
 const layout = ppoLayout(shape);
-const largestBuffer =
+const storage =
     4 *
     Math.max(
         layout.size,
@@ -43,10 +52,17 @@ const largestBuffer =
         shape.epochs * shape.minibatches * layout.n * shape.actions,
         shape.epochs * shape.trajectories,
     );
+const staging =
+    4 *
+    (layout.oldDistribution +
+        shape.trajectories * shape.steps * 2 * shape.actions +
+        shape.epochs * shape.minibatches * layout.n * shape.actions +
+        shape.epochs * shape.trajectories);
+const largestBuffer = createLearner ? Math.max(storage, staging) : storage;
 const device = await adapter.requestDevice({
     requiredFeatures: ["timestamp-query"],
     requiredLimits: {
-        maxStorageBufferBindingSize: largestBuffer,
+        maxStorageBufferBindingSize: storage,
         maxBufferSize: largestBuffer,
     },
 });
@@ -87,6 +103,7 @@ console.log(
         diagnostic,
         profileOnly,
         seed: 42,
+        learner: values.learner ?? "webgpu",
         envName,
         shape,
     }),
@@ -110,6 +127,7 @@ clocks();
 const iteration = new Iteration(device, 42, true, task);
 console.log("constructed");
 iteration.reset();
+const learner: Learner | undefined = await createLearner?.(shape, iteration.webgpu.parameters);
 
 async function run(updateOnly: boolean, batches = 512) {
     const start = performance.now();
@@ -119,6 +137,18 @@ async function run(updateOnly: boolean, batches = 512) {
             iteration.encodeRollout(e, first, first + 30);
             device.queue.submit([e.finish()]);
         }
+    }
+    if (learner) {
+        await iteration.learn(learner);
+        const ms = performance.now() - start;
+        const parts = learner as { time?: unknown; profile?: () => Record<string, number> };
+        return {
+            updateOnly,
+            ms,
+            samplesPerSecond: 983040000 / ms,
+            time: parts.time,
+            ...(parts.profile ? { profile: parts.profile() } : {}),
+        };
     }
     // Keep command buffers below the desktop GPU watchdog without waiting or
     // reading back between batches. This submission overhead is timed.
@@ -157,6 +187,7 @@ try {
     if (invalid && !diagnostic) process.exitCode = 1;
 } finally {
     clearInterval(monitor);
+    learner?.dispose();
     iteration.dispose();
     device.destroy();
 }

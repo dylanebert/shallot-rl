@@ -30,27 +30,63 @@ async function readBuffers(device: GPUDevice, spans: [GPUBuffer, number, number]
     }
 }
 
+/** The batch's host staging, kept across iterations: allocating 1.9 GB of mappable
+ * memory for each readback cost as much as copying into it. */
+export class BatchReadback {
+    private staging?: GPUBuffer;
+    constructor(readonly ppo: PPO) {}
+    buffer() {
+        const p = this.ppo;
+        this.staging ??= p.device.createBuffer({
+            size: p.rollout.size + p.noise.size + p.permutation.size,
+            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+        });
+        return this.staging;
+    }
+    dispose() {
+        this.staging?.destroy();
+        this.staging = undefined;
+    }
+}
+
 export class DeviceRolloutBatch implements RolloutBatch {
     readonly shape;
     private host?: Promise<HostRolloutBatch>;
-    constructor(readonly ppo: PPO) {
+    constructor(
+        readonly ppo: PPO,
+        readonly readback = new BatchReadback(ppo),
+    ) {
         this.shape = ppo.shape;
     }
+    /** Views of the mapped staging, not copies; release() detaches them. */
     readHost() {
-        this.host ??= readBuffers(this.ppo.device, [
-            [this.ppo.rollout, 0, this.ppo.rollout.size],
-            [this.ppo.noise, 0, this.ppo.noise.size],
-            [this.ppo.permutation, 0, this.ppo.permutation.size],
-        ]).then((data) => {
-            const r = this.ppo.rollout.size;
-            const n = this.ppo.noise.size;
+        this.host ??= (async () => {
+            const p = this.ppo;
+            const staging = this.readback.buffer();
+            const e = p.device.createCommandEncoder();
+            let offset = 0;
+            for (const buffer of [p.rollout, p.noise, p.permutation]) {
+                e.copyBufferToBuffer(buffer, 0, staging, offset, buffer.size);
+                offset += buffer.size;
+            }
+            p.device.queue.submit([e.finish()]);
+            await staging.mapAsync(GPUMapMode.READ);
+            const data = staging.getMappedRange();
+            const r = p.rollout.size;
+            const n = p.noise.size;
             return {
                 rollout: new Float32Array(data, 0, r / 4),
                 noise: new Float32Array(data, r, n / 4),
-                permutation: new Uint32Array(data, r + n),
+                permutation: new Uint32Array(data, r + n, p.permutation.size / 4),
             };
-        });
+        })();
         return this.host;
+    }
+    /** Unmaps a read batch once its update has resolved. */
+    async release() {
+        if (!this.host) return;
+        await this.host;
+        this.readback.buffer().unmap();
     }
 }
 

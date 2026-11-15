@@ -13,7 +13,8 @@ export interface HostRolloutBatch {
 /** Consume during update, before the actor starts its next rollout. */
 export interface RolloutBatch {
     readonly shape: PPOShape;
-    /** Lazy, cached single readback of all three arrays for this iteration. */
+    /** Lazy, cached single readback of all three arrays for this iteration; the arrays
+     * may view mapped memory and are valid only until update resolves. */
     readHost(): Promise<HostRolloutBatch>;
 }
 
