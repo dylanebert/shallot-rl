@@ -44,6 +44,8 @@ export interface Native {
         permutation: Uint32Array,
     ): void;
     read(learner: Handle): NativeState;
+    /** The last update's milliseconds by part, when SHALLOT_RL_CUDA_PROFILE is set. */
+    profile(learner: Handle): Record<string, number>;
     destroy(learner: Handle): void;
 }
 

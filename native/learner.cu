@@ -5,11 +5,15 @@
 #include <cuda_runtime.h>
 #include <node_api.h>
 
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <map>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #define CUDA(call)                                                                     \
@@ -227,62 +231,79 @@ __global__ void loss(Shape s, const float* rollout, const float* noise, const un
     valueDelta[i] = 0.5f * error / n;
 }
 
-// One block: loss sums and Brax's distribution metrics, averaged over minibatches.
+// Loss sums and Brax's distribution sums and extrema over a span of a minibatch's samples.
+struct Summary {
+    double sums[6];  // policy, value and entropy terms, KL, scale and location
+    float extrema[4];  // scale max and min, location max and min
+    __device__ void identity() {
+        for (double& x : sums) x = 0;
+        extrema[0] = extrema[2] = -1e30f, extrema[1] = extrema[3] = 1e30f;
+    }
+    __device__ void combine(const Summary& o) {
+        for (int c = 0; c < 6; c++) sums[c] += o.sums[c];
+        extrema[0] = fmaxf(extrema[0], o.extrema[0]), extrema[1] = fminf(extrema[1], o.extrema[1]);
+        extrema[2] = fmaxf(extrema[2], o.extrema[2]), extrema[3] = fminf(extrema[3], o.extrema[3]);
+    }
+};
+constexpr int SUMMARY = 256;
+__device__ void reduce(Summary* tree, Summary own) {
+    int lane = threadIdx.x;
+    tree[lane] = own;
+    __syncthreads();
+    for (int stride = SUMMARY / 2; stride > 0; stride /= 2) {
+        if (lane < stride) tree[lane].combine(tree[lane + stride]);
+        __syncthreads();
+    }
+}
+
+// One thread per sample, one partial Summary per block.
 __global__ void summarize(Shape s, const float* rollout, const unsigned* perm, int epoch, int batch,
-                          int global, const float* logits, const float* terms, float* lossTerms,
-                          float* metrics) {
-    constexpr int W = 256;
-    __shared__ double sums[5][W];
-    __shared__ float extrema[4][W];
-    int lane = threadIdx.x, a = s.a;
-    double policy = 0, value = 0, entropy = 0, kl = 0, scaleSum = 0, locSum = 0;
-    float scaleMax = -1e30f, scaleMin = 1e30f, locMax = -1e30f, locMin = 1e30f;
-    for (int i = lane; i < s.n; i += W) {
-        policy += terms[i * 3], value += terms[i * 3 + 1], entropy += terms[i * 3 + 2];
+                          const float* logits, const float* terms, Summary* partials) {
+    __shared__ Summary tree[SUMMARY];
+    int i = blockIdx.x * SUMMARY + threadIdx.x, a = s.a;
+    Summary own;
+    own.identity();
+    if (i < s.n) {
+        for (int c = 0; c < 3; c++) own.sums[c] = terms[i * 3 + c];
         size_t index = perm[(size_t)epoch * s.trajectories + (size_t)batch * s.b + i / s.t];
         const float* old = rollout + (size_t)s.trajectories * s.t * s.row + (size_t)s.trajectories * s.o +
                            (index * s.t + i % s.t) * 2 * a;
         for (int j = 0; j < a; j++) {
             float loc = logits[(size_t)i * 2 * a + j], scale = softplus(logits[(size_t)i * 2 * a + a + j]) + 0.001f;
             float oldScale = softplus(old[a + j]) + 0.001f, gap = old[j] - loc;
-            kl += logf(scale / oldScale + 1e-5f) + (oldScale * oldScale + gap * gap) / (2.0f * scale * scale) - 0.5f;
-            scaleSum += scale, locSum += loc;
-            scaleMax = fmaxf(scaleMax, scale), scaleMin = fminf(scaleMin, scale);
-            locMax = fmaxf(locMax, loc), locMin = fminf(locMin, loc);
+            own.sums[3] += logf(scale / oldScale + 1e-5f) + (oldScale * oldScale + gap * gap) / (2.0f * scale * scale) - 0.5f;
+            own.sums[4] += scale, own.sums[5] += loc;
+            own.extrema[0] = fmaxf(own.extrema[0], scale), own.extrema[1] = fminf(own.extrema[1], scale);
+            own.extrema[2] = fmaxf(own.extrema[2], loc), own.extrema[3] = fminf(own.extrema[3], loc);
         }
     }
-    double values[5] = {policy, value, entropy, kl, 0};
-    for (int c = 0; c < 4; c++) sums[c][lane] = values[c];
-    sums[4][lane] = scaleSum;
-    extrema[0][lane] = scaleMax, extrema[1][lane] = scaleMin, extrema[2][lane] = locMax, extrema[3][lane] = locMin;
-    __shared__ double locTree[W];
-    locTree[lane] = locSum;
-    __syncthreads();
-    for (int stride = W / 2; stride > 0; stride /= 2) {
-        if (lane < stride) {
-            for (int c = 0; c < 5; c++) sums[c][lane] += sums[c][lane + stride];
-            locTree[lane] += locTree[lane + stride];
-            extrema[0][lane] = fmaxf(extrema[0][lane], extrema[0][lane + stride]);
-            extrema[1][lane] = fminf(extrema[1][lane], extrema[1][lane + stride]);
-            extrema[2][lane] = fmaxf(extrema[2][lane], extrema[2][lane + stride]);
-            extrema[3][lane] = fminf(extrema[3][lane], extrema[3][lane + stride]);
-        }
-        __syncthreads();
-    }
-    if (lane == 0) {
-        double na = (double)s.n * a;
-        float total = (float)(sums[0][0] + sums[1][0] + sums[2][0]);
+    reduce(tree, own);
+    if (threadIdx.x == 0) partials[blockIdx.x] = tree[0];
+}
+
+// One block: the partials' loss terms and metrics, averaged over minibatches.
+__global__ void finish(Shape s, int count, int global, const Summary* partials, float* lossTerms,
+                       float* metrics) {
+    __shared__ Summary tree[SUMMARY];
+    Summary own;
+    own.identity();
+    for (int p = threadIdx.x; p < count; p += SUMMARY) own.combine(partials[p]);
+    reduce(tree, own);
+    if (threadIdx.x == 0) {
+        const Summary& t = tree[0];
+        double na = (double)s.n * s.a;
+        float total = (float)(t.sums[0] + t.sums[1] + t.sums[2]);
         float out[METRICS] = {total,
-                                (float)sums[0][0],
-                                (float)sums[1][0],
-                                (float)sums[2][0],
-                                (float)(sums[3][0] / s.n),
-                                (float)(sums[4][0] / na),
-                                extrema[0][0],
-                                extrema[1][0],
-                                (float)(locTree[0] / na),
-                                extrema[2][0],
-                                extrema[3][0]};
+                              (float)t.sums[0],
+                              (float)t.sums[1],
+                              (float)t.sums[2],
+                              (float)(t.sums[3] / s.n),
+                              (float)(t.sums[4] / na),
+                              t.extrema[0],
+                              t.extrema[1],
+                              (float)(t.sums[5] / na),
+                              t.extrema[2],
+                              t.extrema[3]};
         for (int c = 0; c < 4; c++) lossTerms[c] = out[c];
         for (int c = 0; c < METRICS; c++) {
             float previous = global ? metrics[c] : 0.0f;
@@ -311,6 +332,7 @@ T* device(size_t count) {
 static unsigned blocks(size_t count, int width = 256) { return (unsigned)((count + width - 1) / width); }
 
 struct Layer {
+    std::string name;
     int input, width;
     size_t weight, bias;
     float *pre, *act, *delta;
@@ -325,6 +347,7 @@ struct Learner {
     float *rollout, *noise, *input, *returns, *advantage, *terms, *lossTerms, *metrics, *ones;
     unsigned* perm;
     double* stats;
+    Summary* partials;
     size_t rolloutSize, noiseSize, permSize;
     uint64_t count = 0;
     uint32_t step = 0;
@@ -332,18 +355,36 @@ struct Learner {
     cudaStream_t stream;
     void* workspace;
     std::vector<Gemm*> gemms;
+    // SHALLOT_RL_CUDA_PROFILE=1: an event before each launch, the last update's GPU ms per label.
+    bool profiling = getenv("SHALLOT_RL_CUDA_PROFILE") != nullptr;
+    std::vector<cudaEvent_t> events;
+    std::vector<std::string> labels;
+    std::map<std::string, double> profile;
+    void mark(const std::string& label) {
+        if (!profiling) return;
+        if (labels.size() == events.size()) {
+            cudaEvent_t event;
+            CUDA(cudaEventCreate(&event));
+            events.push_back(event);
+        }
+        CUDA(cudaEventRecord(events[labels.size()], stream));
+        labels.push_back(label);
+    }
+    static double since(std::chrono::steady_clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
 
     Gemm* gemm(bool ta, bool tb, int m, int n, int k, float beta = 0) {
         gemms.push_back(new Gemm(lt, ta, tb, m, n, k, beta));
         return gemms.back();
     }
-    std::vector<Layer> network(const std::vector<int>& hidden, int output, int samples) {
+    std::vector<Layer> network(const char* name, const std::vector<int>& hidden, int output, int samples) {
         std::vector<int> sizes{s.o};
         sizes.insert(sizes.end(), hidden.begin(), hidden.end());
         sizes.push_back(output);
         std::vector<Layer> layers;
         for (size_t i = 1; i < sizes.size(); i++) {
-            Layer l{sizes[i - 1], sizes[i]};
+            Layer l{std::string(name) + "." + std::to_string(i - 1), sizes[i - 1], sizes[i]};
             l.weight = parameters;
             parameters += (size_t)l.input * l.width;
             l.bias = parameters;
@@ -365,8 +406,8 @@ struct Learner {
         LT(cublasLtCreate(&lt));
         CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
         CUDA(cudaMalloc(&workspace, WORKSPACE));
-        policy = network(p, 2 * s.a, s.n);
-        value = network(v, 1, s.n + s.b);
+        policy = network("policy", p, 2 * s.a, s.n);
+        value = network("value", v, 1, s.n + s.b);
         weights = device<float>(parameters), gradient = device<float>(parameters);
         first = device<float>(parameters), second = device<float>(parameters);
         mean = device<float>(s.o), variance = device<float>(s.o), deviation = device<float>(s.o);
@@ -378,6 +419,7 @@ struct Learner {
         input = device<float>((size_t)(s.n + s.b) * s.o);
         returns = device<float>(s.n), advantage = device<float>(s.n), terms = device<float>((size_t)s.n * 3);
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
+        partials = device<Summary>(blocks(s.n, SUMMARY));
         std::vector<float> one(s.n, 1.0f);
         ones = device<float>(s.n);
         CUDA(cudaMemcpy(ones, one.data(), s.n * sizeof(float), cudaMemcpyHostToDevice));
@@ -386,8 +428,10 @@ struct Learner {
         const float* x = input;
         for (size_t i = 0; i < net.size(); i++) {
             Layer& l = net[i];
+            mark(l.name + " forward gemm");
             l.forward->run(lt, stream, workspace, x, weights + l.weight, l.pre);
             size_t cells = (size_t)samples * l.width;
+            mark("activate");
             activate<<<blocks(cells), 256, 0, stream>>>(cells, l.width, weights + l.bias, l.pre, l.act,
                                                         i + 1 == net.size());
             x = l.act;
@@ -397,12 +441,16 @@ struct Learner {
         for (size_t i = net.size(); i-- > 0;) {
             Layer& l = net[i];
             const float* x = i ? net[i - 1].act : input;
+            mark(l.name + " weight gradient gemm");
             l.weightGradient->run(lt, stream, workspace, x, l.delta, gradient + l.weight);
+            mark(l.name + " bias gradient gemm");
             l.biasGradient->run(lt, stream, workspace, ones, l.delta, gradient + l.bias);
             if (i) {
                 Layer& previous = net[i - 1];
+                mark(l.name + " input gradient gemm");
                 l.inputGradient->run(lt, stream, workspace, l.delta, weights + l.weight, previous.delta);
                 size_t cells = (size_t)s.n * previous.width;
+                mark("swish backward");
                 swishBackward<<<blocks(cells), 256, 0, stream>>>(cells, previous.pre, previous.delta);
             }
         }
@@ -410,39 +458,64 @@ struct Learner {
     void update() {
         size_t rows = (size_t)s.trajectories * s.t;
         count += rows;
+        labels.clear();
+        auto start = std::chrono::steady_clock::now();
+        mark("normalize");
         normalize<<<s.o, 1024, 0, stream>>>(rollout, (int)rows, s.row, mean, variance, deviation, (double)count);
         for (int epoch = 0; epoch < s.epochs; epoch++)
             for (int batch = 0; batch < s.minibatches; batch++) {
                 int global = epoch * s.minibatches + batch;
                 size_t cells = (size_t)(s.n + s.b) * s.o;
+                mark("gather");
                 gather<<<blocks(cells), 256, 0, stream>>>(s, rollout, perm, epoch, batch, mean, deviation, input);
                 forward(policy, s.n);
                 forward(value, s.n + s.b);
                 const float* baseline = value.back().act;
+                mark("gae");
                 gae<<<blocks(s.b), 256, 0, stream>>>(s, rollout, perm, epoch, batch, baseline, returns, advantage);
+                mark("moments");
                 moments<<<1, 1024, 0, stream>>>(s.n, advantage, stats);
+                mark("loss");
                 loss<<<blocks(s.n), 256, 0, stream>>>(s, rollout, noise, perm, epoch, batch, global, stats,
                                                       policy.back().act, baseline, returns, advantage,
                                                       policy.back().delta, value.back().delta, terms);
-                summarize<<<1, 256, 0, stream>>>(s, rollout, perm, epoch, batch, global, policy.back().act,
-                                                  terms, lossTerms, metrics);
+                mark("summarize");
+                summarize<<<blocks(s.n, SUMMARY), SUMMARY, 0, stream>>>(s, rollout, perm, epoch, batch,
+                                                                         policy.back().act, terms, partials);
+                mark("finish");
+                finish<<<1, SUMMARY, 0, stream>>>(s, (int)blocks(s.n, SUMMARY), global, partials, lossTerms,
+                                                  metrics);
                 backward(policy);
                 backward(value);
                 step = std::min<uint32_t>(step + 1, 2147483647u);
+                mark("adam");
                 adam<<<blocks(parameters), 256, 0, stream>>>(parameters, gradient, weights, first, second,
                                                             (float)(1 - std::pow(0.9, step)),
                                                             (float)(1 - std::pow(0.999, step)));
             }
+        mark("end");
         CUDA(cudaGetLastError());
+        double enqueue = since(start);
         CUDA(cudaStreamSynchronize(stream));
+        if (!profiling) return;
+        for (auto it = profile.begin(); it != profile.end();)
+            it = it->first.rfind("host ", 0) == 0 ? std::next(it) : profile.erase(it);
+        for (size_t i = 0; i + 1 < labels.size(); i++) {
+            float ms;
+            CUDA(cudaEventElapsedTime(&ms, events[i], events[i + 1]));
+            profile[labels[i]] += ms;
+        }
+        profile["host enqueue"] = enqueue;
+        profile["host update"] = since(start);
     }
     ~Learner() {
         for (Gemm* g : gemms) g->destroy(), delete g;
+        for (cudaEvent_t e : events) cudaEventDestroy(e);
         for (auto* net : {&policy, &value})
             for (Layer& l : *net) cudaFree(l.pre), cudaFree(l.act), cudaFree(l.delta);
         for (void* p : std::vector<void*>{weights, gradient, first, second, mean, variance, deviation, rollout,
                                           noise, perm, input, returns, advantage, terms, lossTerms, metrics,
-                                          stats, ones, workspace})
+                                          stats, partials, ones, workspace})
             cudaFree(p);
         cudaStreamDestroy(stream);
         cublasLtDestroy(lt);
@@ -607,9 +680,14 @@ static napi_value Update(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<4>(env, info);
         Learner* l = unwrap(env, argv[0]);
-        upload(env, argv[1], l->rollout, l->rolloutSize * 4);
-        upload(env, argv[2], l->noise, l->noiseSize * 4);
-        upload(env, argv[3], l->perm, l->permSize * 4);
+        for (auto [name, index, target, bytes] :
+             {std::tuple{"host upload rollout", 1, (void*)l->rollout, l->rolloutSize * 4},
+              {"host upload noise", 2, (void*)l->noise, l->noiseSize * 4},
+              {"host upload permutation", 3, (void*)l->perm, l->permSize * 4}}) {
+            auto start = std::chrono::steady_clock::now();
+            upload(env, argv[index], target, bytes);
+            if (l->profiling) l->profile[name] = Learner::since(start);
+        }
         l->update();
         napi_value undefined;
         NAPI(napi_get_undefined(env, &undefined));
@@ -646,6 +724,22 @@ static napi_value Read(napi_env env, napi_callback_info info) {
     });
 }
 
+// profile(learner): the last update's milliseconds by label, when SHALLOT_RL_CUDA_PROFILE is set.
+static napi_value Profile(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto argv = arguments<1>(env, info);
+        Learner* l = unwrap(env, argv[0]);
+        napi_value result;
+        NAPI(napi_create_object(env, &result));
+        for (auto& [label, ms] : l->profile) {
+            napi_value value;
+            NAPI(napi_create_double(env, ms, &value));
+            NAPI(napi_set_named_property(env, result, label.c_str(), value));
+        }
+        return result;
+    });
+}
+
 static napi_value Destroy(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<1>(env, info);
@@ -661,6 +755,7 @@ NAPI_MODULE_INIT() {
         {"gemm", nullptr, Gemm_, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"profile", nullptr, Profile, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},
     };

@@ -29,6 +29,10 @@ export class CUDALearner implements Learner {
     read(): NativeState {
         return native.read(this.live);
     }
+    /** The last update's milliseconds by part, when SHALLOT_RL_CUDA_PROFILE is set. */
+    profile(): Record<string, number> {
+        return native.profile(this.live);
+    }
     readonly parameters: Parameters = {
         readHost: async (): Promise<HostParameters> => {
             const { weights, mean, variance, deviation, counters, metrics } = this.read();
