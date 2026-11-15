@@ -128,20 +128,63 @@ __global__ void gather(Shape s, const float* rollout, const unsigned* perm, int 
     input[id] = (rollout[offset] - mean[j]) / deviation[j];
 }
 
-__global__ void activate(size_t count, int width, const float* bias, float* pre, float* act, bool last) {
+// pre holds the unbiased GEMM output; the backward pass adds the bias again rather than
+// the forward pass writing it back, a third less memory traffic.
+__device__ float swish(float z) {
+    float c = fmaxf(z, -120.0f);
+    return c / (1.0f + expf(-c));
+}
+__global__ void activate(size_t count, int width, const float* bias, const float* pre, float* act, bool last) {
     size_t id = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (id >= count) return;
     float z = pre[id] + bias[id % width];
-    pre[id] = z;
-    float c = fmaxf(z, -120.0f);
-    act[id] = last ? z : c / (1.0f + expf(-c));
+    act[id] = last ? z : swish(z);
 }
 
-__global__ void swishBackward(size_t count, const float* pre, float* delta) {
-    size_t id = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (id >= count) return;
-    float z = fminf(fmaxf(pre[id], -120.0f), 20.0f), s = sigmoid(z);
-    delta[id] *= s + z * s * (1.0f - s);
+// The activation's backward pass, with the layer's bias gradient as a by-product: each
+// block sums its CHUNK rows per column into partial, and columnSum adds the partials.
+// 256 threads span 256 / width rows of a width dividing 256.
+// Under a single linear output unit, outputDelta and outputWeight stand in for the output
+// layer's input gradient (their outer product), and weightPartial gathers its weight
+// gradient from the recomputed activations, so neither GEMV runs.
+constexpr int CHUNK = 64;
+__global__ void swishBackward(int rows, int width, const float* bias, const float* pre, float* delta,
+                              float* partial, const float* outputDelta, const float* outputWeight,
+                              float* weightPartial) {
+    __shared__ float tree[2][256];
+    int lanes = 256 / width, j = threadIdx.x % width, lane = threadIdx.x / width;
+    int start = blockIdx.x * CHUNK, end = min(start + CHUNK, rows);
+    float b = bias[j], w = outputDelta ? outputWeight[j] : 0, sum = 0, weightSum = 0;
+    for (int r = start + lane; r < end; r += lanes) {
+        size_t id = (size_t)r * width + j;
+        float pz = pre[id] + b, incoming = outputDelta ? outputDelta[r] * w : delta[id];
+        float z = fminf(fmaxf(pz, -120.0f), 20.0f), s = sigmoid(z);
+        float d = incoming * (s + z * s * (1.0f - s));
+        delta[id] = d;
+        sum += d;
+        if (outputDelta) weightSum += swish(pz) * outputDelta[r];
+    }
+    tree[0][threadIdx.x] = sum, tree[1][threadIdx.x] = weightSum;
+    __syncthreads();
+    if (lane) return;
+    for (int l = 1; l < lanes; l++) sum += tree[0][l * width + j], weightSum += tree[1][l * width + j];
+    partial[(size_t)blockIdx.x * width + j] = sum;
+    if (outputDelta) weightPartial[(size_t)blockIdx.x * width + j] = weightSum;
+}
+
+// One block per column.
+__global__ void columnSum(int chunks, int width, const float* partial, float* out) {
+    __shared__ double tree[128];
+    int j = blockIdx.x, lane = threadIdx.x;
+    double sum = 0;
+    for (int c = lane; c < chunks; c += 128) sum += partial[(size_t)c * width + j];
+    tree[lane] = sum;
+    __syncthreads();
+    for (int stride = 64; stride > 0; stride /= 2) {
+        if (lane < stride) tree[lane] += tree[lane + stride];
+        __syncthreads();
+    }
+    if (!lane) out[j] = (float)tree[0];
 }
 
 __global__ void gae(Shape s, const float* rollout, const unsigned* perm, int epoch, int batch,
@@ -191,36 +234,46 @@ __global__ void moments(int n, const float* advantage, double* stats) {
 }
 
 // Clipped surrogate, value and entropy terms per sample, and their output deltas.
+__device__ double warpSum(double x) {
+    for (int offset = 16; offset > 0; offset /= 2) x += __shfl_xor_sync(0xffffffff, x, offset);
+    return x;
+}
+
+// One warp per sample, its lanes over the actions.
 __global__ void loss(Shape s, const float* rollout, const float* noise, const unsigned* perm, int epoch,
                      int batch, int global, const double* stats, const float* logits, const float* value,
                      const float* returns, float* advantage, float* policyDelta, float* valueDelta,
                      float* terms) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = (blockIdx.x * blockDim.x + threadIdx.x) / 32, lane = threadIdx.x % 32;
     if (i >= s.n) return;
     int a = s.a;
     float adv = (float)((advantage[i] - stats[0]) / stats[1]);
-    advantage[i] = adv;
     size_t index = perm[(size_t)epoch * s.trajectories + (size_t)batch * s.b + i / s.t];
     const float* r = rollout + (index * s.t + i % s.t) * s.row;
     const float* out = logits + (size_t)i * 2 * a;
     const float* z = noise + (size_t)global * s.n * a + (size_t)i * a;
-    float logProb = 0, entropy = 0;
-    for (int j = 0; j < a; j++) {
+    double logProb = 0, entropy = 0;  // the lanes' tree sum in double, nearer the reference than float
+    for (int j = lane; j < a; j += 32) {
         float mu = out[j], scale = softplus(out[a + j]) + 0.001f, raw = r[s.o + j];
         float x = raw / scale - mu / scale;
         logProb += -0.5f * x * x - 0.9189385332046727f - logf(scale) - jacobian(raw);
         entropy += 1.4189385332046727f + logf(scale) + jacobian(mu + scale * z[j]);
     }
-    float ratio = expf(logProb - r[s.o + a]);
+    logProb = warpSum(logProb), entropy = warpSum(entropy);
+    float ratio = expf((float)logProb - r[s.o + a]);
     float n = s.n;
     float error = value[i] - returns[i];
-    terms[i * 3] = -fminf(ratio * adv, fminf(fmaxf(ratio, 0.7f), 1.3f) * adv) / n;
-    terms[i * 3 + 1] = 0.25f * error * error / n;
-    terms[i * 3 + 2] = -0.01f * entropy / n;
+    if (!lane) {
+        advantage[i] = adv;
+        terms[i * 3] = -fminf(ratio * adv, fminf(fmaxf(ratio, 0.7f), 1.3f) * adv) / n;
+        terms[i * 3 + 1] = 0.25f * error * error / n;
+        terms[i * 3 + 2] = -0.01f * (float)entropy / n;
+        valueDelta[i] = 0.5f * error / n;
+    }
     bool active = (adv >= 0 && ratio <= 1.3f) || (adv < 0 && ratio >= 0.7f);
     float coefficient = active ? -adv * ratio / n : 0.0f;
     float* d = policyDelta + (size_t)i * 2 * a;
-    for (int j = 0; j < a; j++) {
+    for (int j = lane; j < a; j += 32) {
         float mu = out[j], scale = softplus(out[a + j]) + 0.001f, diff = r[s.o + j] - mu;
         float t = tanhf(mu + scale * z[j]);
         d[j] = coefficient * diff / (scale * scale) + 0.02f * t / n;
@@ -228,7 +281,6 @@ __global__ void loss(Shape s, const float* rollout, const float* noise, const un
                     0.01f * (2.0f * t * z[j] - 1.0f / scale) / n) *
                    sigmoid(out[a + j]);
     }
-    valueDelta[i] = 0.5f * error / n;
 }
 
 // Loss sums and Brax's distribution sums and extrema over a span of a minibatch's samples.
@@ -256,26 +308,24 @@ __device__ void reduce(Summary* tree, Summary own) {
     }
 }
 
-// One thread per sample, one partial Summary per block.
+// One thread per sample and action, one partial Summary per block.
 __global__ void summarize(Shape s, const float* rollout, const unsigned* perm, int epoch, int batch,
                           const float* logits, const float* terms, Summary* partials) {
     __shared__ Summary tree[SUMMARY];
-    int i = blockIdx.x * SUMMARY + threadIdx.x, a = s.a;
+    int e = blockIdx.x * SUMMARY + threadIdx.x, a = s.a, i = e / a, j = e % a;
     Summary own;
     own.identity();
     if (i < s.n) {
-        for (int c = 0; c < 3; c++) own.sums[c] = terms[i * 3 + c];
+        if (!j)
+            for (int c = 0; c < 3; c++) own.sums[c] = terms[i * 3 + c];
         size_t index = perm[(size_t)epoch * s.trajectories + (size_t)batch * s.b + i / s.t];
         const float* old = rollout + (size_t)s.trajectories * s.t * s.row + (size_t)s.trajectories * s.o +
                            (index * s.t + i % s.t) * 2 * a;
-        for (int j = 0; j < a; j++) {
-            float loc = logits[(size_t)i * 2 * a + j], scale = softplus(logits[(size_t)i * 2 * a + a + j]) + 0.001f;
-            float oldScale = softplus(old[a + j]) + 0.001f, gap = old[j] - loc;
-            own.sums[3] += logf(scale / oldScale + 1e-5f) + (oldScale * oldScale + gap * gap) / (2.0f * scale * scale) - 0.5f;
-            own.sums[4] += scale, own.sums[5] += loc;
-            own.extrema[0] = fmaxf(own.extrema[0], scale), own.extrema[1] = fminf(own.extrema[1], scale);
-            own.extrema[2] = fmaxf(own.extrema[2], loc), own.extrema[3] = fminf(own.extrema[3], loc);
-        }
+        float loc = logits[(size_t)i * 2 * a + j], scale = softplus(logits[(size_t)i * 2 * a + a + j]) + 0.001f;
+        float oldScale = softplus(old[a + j]) + 0.001f, gap = old[j] - loc;
+        own.sums[3] = logf(scale / oldScale + 1e-5f) + (oldScale * oldScale + gap * gap) / (2.0f * scale * scale) - 0.5f;
+        own.sums[4] = scale, own.sums[5] = loc;
+        own.extrema[0] = own.extrema[1] = scale, own.extrema[2] = own.extrema[3] = loc;
     }
     reduce(tree, own);
     if (threadIdx.x == 0) partials[blockIdx.x] = tree[0];
@@ -348,6 +398,7 @@ struct Learner {
     unsigned* perm;
     double* stats;
     Summary* partials;
+    float* columns;
     size_t rolloutSize, noiseSize, permSize;
     uint64_t count = 0;
     uint32_t step = 0;
@@ -397,6 +448,8 @@ struct Learner {
             l.pre = device<float>(cells), l.act = device<float>(cells), l.delta = device<float>(cells);
             l.forward = gemm(false, false, samples, l.width, l.input);
             l.weightGradient = gemm(true, false, l.input, l.width, s.n);
+            if (i + 1 < layers.size() && 256 % l.width)
+                throw std::runtime_error("hidden layer widths must divide 256");
             l.biasGradient = gemm(false, false, 1, l.width, s.n);
             l.inputGradient = i ? gemm(false, true, s.n, l.input, l.width) : nullptr;
         }
@@ -419,7 +472,8 @@ struct Learner {
         input = device<float>((size_t)(s.n + s.b) * s.o);
         returns = device<float>(s.n), advantage = device<float>(s.n), terms = device<float>((size_t)s.n * 3);
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
-        partials = device<Summary>(blocks(s.n, SUMMARY));
+        partials = device<Summary>(blocks((size_t)s.n * s.a, SUMMARY));
+        columns = device<float>((size_t)(s.n + CHUNK - 1) / CHUNK * 256 * 2);
         std::vector<float> one(s.n, 1.0f);
         ones = device<float>(s.n);
         CUDA(cudaMemcpy(ones, one.data(), s.n * sizeof(float), cudaMemcpyHostToDevice));
@@ -441,17 +495,35 @@ struct Learner {
         for (size_t i = net.size(); i-- > 0;) {
             Layer& l = net[i];
             const float* x = i ? net[i - 1].act : input;
-            mark(l.name + " weight gradient gemm");
-            l.weightGradient->run(lt, stream, workspace, x, l.delta, gradient + l.weight);
-            mark(l.name + " bias gradient gemm");
-            l.biasGradient->run(lt, stream, workspace, ones, l.delta, gradient + l.bias);
+            bool unit = i && i + 1 == net.size() && l.width == 1;  // fused into the swish backward below
+            if (!unit) {
+                mark(l.name + " weight gradient gemm");
+                l.weightGradient->run(lt, stream, workspace, x, l.delta, gradient + l.weight);
+            }
+            if (i + 1 == net.size()) {
+                mark(l.name + " bias gradient gemm");
+                l.biasGradient->run(lt, stream, workspace, ones, l.delta, gradient + l.bias);
+            }
             if (i) {
                 Layer& previous = net[i - 1];
-                mark(l.name + " input gradient gemm");
-                l.inputGradient->run(lt, stream, workspace, l.delta, weights + l.weight, previous.delta);
-                size_t cells = (size_t)s.n * previous.width;
+                if (!unit) {
+                    mark(l.name + " input gradient gemm");
+                    l.inputGradient->run(lt, stream, workspace, l.delta, weights + l.weight, previous.delta);
+                }
+                int chunks = (s.n + CHUNK - 1) / CHUNK;
                 mark("swish backward");
-                swishBackward<<<blocks(cells), 256, 0, stream>>>(cells, previous.pre, previous.delta);
+                swishBackward<<<chunks, 256, 0, stream>>>(
+                    s.n, previous.width, weights + previous.bias, previous.pre, previous.delta, columns,
+                    unit ? l.delta : nullptr, weights + l.weight, columns + (size_t)chunks * 256);
+                mark("bias gradient sum");
+                columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width, columns,
+                                                              gradient + previous.bias);
+                if (unit) {
+                    mark("unit weight gradient sum");
+                    columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width,
+                                                                  columns + (size_t)chunks * 256,
+                                                                  gradient + l.weight);
+                }
             }
         }
     }
@@ -476,14 +548,14 @@ struct Learner {
                 mark("moments");
                 moments<<<1, 1024, 0, stream>>>(s.n, advantage, stats);
                 mark("loss");
-                loss<<<blocks(s.n), 256, 0, stream>>>(s, rollout, noise, perm, epoch, batch, global, stats,
+                loss<<<blocks((size_t)s.n * 32), 256, 0, stream>>>(s, rollout, noise, perm, epoch, batch, global, stats,
                                                       policy.back().act, baseline, returns, advantage,
                                                       policy.back().delta, value.back().delta, terms);
                 mark("summarize");
-                summarize<<<blocks(s.n, SUMMARY), SUMMARY, 0, stream>>>(s, rollout, perm, epoch, batch,
+                summarize<<<blocks((size_t)s.n * s.a, SUMMARY), SUMMARY, 0, stream>>>(s, rollout, perm, epoch, batch,
                                                                          policy.back().act, terms, partials);
                 mark("finish");
-                finish<<<1, SUMMARY, 0, stream>>>(s, (int)blocks(s.n, SUMMARY), global, partials, lossTerms,
+                finish<<<1, SUMMARY, 0, stream>>>(s, (int)blocks((size_t)s.n * s.a, SUMMARY), global, partials, lossTerms,
                                                   metrics);
                 backward(policy);
                 backward(value);
@@ -515,7 +587,7 @@ struct Learner {
             for (Layer& l : *net) cudaFree(l.pre), cudaFree(l.act), cudaFree(l.delta);
         for (void* p : std::vector<void*>{weights, gradient, first, second, mean, variance, deviation, rollout,
                                           noise, perm, input, returns, advantage, terms, lossTerms, metrics,
-                                          stats, partials, ones, workspace})
+                                          stats, partials, columns, ones, workspace})
             cudaFree(p);
         cudaStreamDestroy(stream);
         cublasLtDestroy(lt);
