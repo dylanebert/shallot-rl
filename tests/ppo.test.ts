@@ -17,16 +17,21 @@ const small = { trajectories: 4, steps: 3, minibatches: 1, epochs: 1 };
 const shuffled = { trajectories: 6, steps: 5, minibatches: 3, epochs: 2 };
 // Training's minibatch: 1024 trajectories of 30 steps, 30720 samples in each GEMM's k.
 const minibatch = { trajectories: 1024, steps: 30, minibatches: 1, epochs: 1 };
-for (const [name, shape, continued, observationShift = 0] of [
+// First-update ratios just below, inside and just above Brax's clipping interval [0.7, 1.3],
+// so moving either bound past them, or dropping the clip, changes the update; the test
+// asserts every side meets advantages of both signs in the minibatch it compares.
+const clipped = [0.6, 1.1, 1.4];
+for (const [name, shape, continued, observationShift = 0, ratios] of [
     ["cartpole fresh", { ...cartpole, ...small }, false],
     ["cartpole continued shuffled", { ...cartpole, ...shuffled }, true],
     ["cartpole training minibatch", { ...cartpole, ...minibatch }, true, 0.2],
     ["humanoid fresh", { ...humanoid, ...small }, false],
     ["humanoid continued shuffled", { ...humanoid, ...shuffled }, true],
+    ["humanoid clipped ratios", { ...humanoid, ...shuffled }, true, 0, clipped],
     ["humanoid training minibatch", { ...humanoid, ...minibatch }, true, 0.2],
-] as [string, PPOShape, boolean, number?][])
+] as [string, PPOShape, boolean, number?, number[]?][])
     test(`CUDA PPO float64 parity: ${name}`, async () => {
-        const fixture = ppoFixture(shape, continued, observationShift);
+        const fixture = ppoFixture(shape, continued, observationShift, ratios);
         const { state } = fixture;
         const pack = (key: "parameters" | "first" | "second") =>
             new Float32Array(
@@ -46,6 +51,22 @@ for (const [name, shape, continued, observationShift = 0] of [
             await learner.update({ shape, readHost: async () => batch });
             const actual = learner.read();
             const { last, metrics } = referenceUpdate(shape, fixture);
+            if (ratios) {
+                const sides = new Set(
+                    last.ratios.map(
+                        (r, i) =>
+                            `${r < 0.7 ? "below" : r > 1.3 ? "above" : "inside"}${last.advantages[i] < 0 ? "-" : "+"}`,
+                    ),
+                );
+                expect([...sides].sort()).toEqual([
+                    "above+",
+                    "above-",
+                    "below+",
+                    "below-",
+                    "inside+",
+                    "inside-",
+                ]);
+            }
             const gradients = [last.pg, last.vg].flatMap((network) => network.flatMap(flatten));
             const failures: string[] = [];
             const errors: Record<string, number> = {};
