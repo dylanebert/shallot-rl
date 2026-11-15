@@ -5,6 +5,7 @@ import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { assertFiniteTrainingState } from "./checkpoint";
 import { Evaluator } from "./evaluate";
 import { ITERATION_SHAPE, Iteration } from "./iteration";
+import type { Learner, LearnerFactory } from "./learner";
 import { ppoLayout } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { headerBytes, RolloutRecorder } from "./record";
@@ -16,7 +17,12 @@ export async function train(
     threshold?: number,
     task: Task = CARTPOLE,
     iterations = 90,
+    learnerModule = "webgpu",
 ) {
+    const createLearner: LearnerFactory | undefined =
+        learnerModule === "webgpu" ? undefined : (await import(learnerModule)).createLearner;
+    if (learnerModule !== "webgpu" && typeof createLearner !== "function")
+        throw new Error("Learner package must export createLearner");
     const shape = { ...ITERATION_SHAPE, observations: task.observations, actions: task.actions };
     const start = performance.now();
     mkdirSync(out, { recursive: true });
@@ -32,8 +38,19 @@ export async function train(
             16 * 983040 * task.actions,
             16 * 32768,
         );
+    const hostBatchBytes =
+        learnerModule === "webgpu"
+            ? 0
+            : 4 *
+              (layout.oldDistribution +
+                  shape.trajectories * shape.steps * 2 * task.actions +
+                  shape.epochs * shape.trajectories * shape.steps * task.actions +
+                  shape.epochs * shape.trajectories);
     const device = await adapter.requestDevice({
-        requiredLimits: { maxBufferSize: size, maxStorageBufferBindingSize: size },
+        requiredLimits: {
+            maxBufferSize: Math.max(size, hostBatchBytes),
+            maxStorageBufferBindingSize: size,
+        },
     });
     device.addEventListener("uncapturederror", (e) => {
         throw new Error(e.error.message);
@@ -78,6 +95,7 @@ export async function train(
                     : os.release(),
             seed,
             threshold,
+            learner: learnerModule,
             configuration: {
                 ...shape,
                 numEnvs: 2048,
@@ -162,8 +180,10 @@ export async function train(
         );
         return reward;
     }
+    let learner: Learner = iteration.webgpu;
     try {
         iteration.reset();
+        if (createLearner) learner = await createLearner(shape, iteration.webgpu.parameters);
         await evaluate(0);
         for (let index = 1; index <= Math.ceil(iterations / 10); index++) {
             for (let reset = 0; reset < 10 && (index - 1) * 10 + reset < iterations; reset++) {
@@ -173,14 +193,7 @@ export async function train(
                     iteration.encodeRollout(e, first, first + 30, (e) => recorder.encode(e));
                     device.queue.submit([e.finish()]);
                 }
-                for (let first = 0; first < 512; first++) {
-                    const e = device.createCommandEncoder();
-                    iteration.encodeUpdate(e, first, first + 1);
-                    device.queue.submit([e.finish()]);
-                    void device.queue.onSubmittedWorkDone();
-                    await new Promise<void>((resolve) => setImmediate(resolve));
-                }
-                await device.queue.onSubmittedWorkDone();
+                await iteration.learn(learner);
                 const seconds = (performance.now() - iterationStart) / 1000;
                 trainingWalltime += seconds;
                 steps += 983040;
@@ -242,6 +255,7 @@ export async function train(
         read.destroy();
         recorder.dispose();
         evaluator.dispose();
+        learner.dispose();
         iteration.dispose();
         device.destroy();
     }

@@ -37,6 +37,7 @@ if (command === "train" && (target === "cartpole" || target === "humanoid")) {
         Number.isNaN(threshold) ? undefined : threshold,
         target === "humanoid" ? HUMANOID : CARTPOLE,
         iterations,
+        flag("learner", "webgpu"),
     );
 } else if (command === "standard" && (target === "cartpole" || target === "humanoid")) {
     const { loadPolicy } = await import("./src/cpu-policy");
@@ -231,7 +232,7 @@ if (command === "train" && (target === "cartpole" || target === "humanoid")) {
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "bun run cli train <cartpole|humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations 90]\n    --threshold reports when an evaluation first reaches it; training continues to the iteration limit (1–90)\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "bun run cli train <cartpole|humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations 90] [--learner webgpu|package]\n    --learner loads a package exporting createLearner; webgpu is the default\n    --threshold reports when an evaluation first reaches it; training continues to the iteration limit (1–90)\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

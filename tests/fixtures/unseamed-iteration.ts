@@ -1,0 +1,169 @@
+// Frozen from 695b5ce src/iteration.ts; oracle for the learner seam.
+import { PPO, PPO_DEFAULTS } from "../../src/ppo";
+import { CARTPOLE, type Environment, type Task } from "../../src/task";
+
+export const ITERATION_SHAPE = { ...PPO_DEFAULTS, observations: 5, actions: 1 };
+
+// Policy/environment coupling and seeded device draws.
+// Integer hash streams are reproducible on one device, not JAX-key compatible.
+const random = `
+fn hash(x0:u32)->u32 { var x=x0; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; return x^(x>>16u); }
+fn uniform(x:u32)->f32 { return (f32(hash(x)>>8u)+0.5)/16777216.0; }
+fn gaussian(x:u32)->f32 { return sqrt(-2.0*log(uniform(x)))*cos(6.28318530718*uniform(x^0xa511e9b3u)); }
+`;
+export class Iteration {
+    readonly ppo: PPO;
+    readonly env: Environment;
+    private readonly buffers: GPUBuffer[] = [];
+    private readonly steps: ((e: GPUCommandEncoder) => void)[] = [];
+    private readonly draws;
+    private readonly initialize;
+    private readonly state: GPUBuffer;
+    constructor(
+        readonly device: GPUDevice,
+        readonly seed = 42,
+        metrics = true,
+        readonly task: Task = CARTPOLE,
+    ) {
+        const o = task.observations,
+            a = task.actions,
+            r = 2 * o + 5,
+            s = o + a + 4,
+            f = 4 * a + 1;
+        this.ppo = new PPO(device, { ...ITERATION_SHAPE, observations: o, actions: a }, metrics);
+        this.env = task.create(device, 2048);
+        const p = this.ppo;
+        const buffer = (size: number) => {
+            const b = device.createBuffer({
+                size,
+                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+            });
+            this.buffers.push(b);
+            return b;
+        };
+        const observations = buffer(2048 * o * 4);
+        const actionNoise = buffer(2048 * a * 4);
+        const results = buffer(2048 * f * 4);
+        const state = (this.state = buffer(16));
+        device.queue.writeBuffer(state, 0, new Uint32Array([seed, 0, 0, 0]));
+        const kernel = (buffers: GPUBuffer[], code: string, count: number) => {
+            const module = device.createShaderModule({
+                code: `${random}\n${buffers.map((_, i) => `@group(0) @binding(${i}) var<storage,read_write> b${i}:array<u32>;`).join("\n")}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u) { let i=id.x+id.y*4194240u; ${code} }`,
+            });
+            const pipeline = device.createComputePipeline({
+                layout: "auto",
+                compute: { module, entryPoint: "main" },
+            });
+            const group = device.createBindGroup({
+                layout: pipeline.getBindGroupLayout(0),
+                entries: buffers.map((b, binding) => ({ binding, resource: { buffer: b } })),
+            });
+            return (
+                encoder: GPUCommandEncoder,
+                timestampWrites?: GPUComputePassTimestampWrites,
+            ) => {
+                const pass = encoder.beginComputePass({ timestampWrites });
+                pass.setPipeline(pipeline);
+                pass.setBindGroup(0, group);
+                const groups = Math.ceil(count / 64);
+                pass.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535));
+                pass.end();
+            };
+        };
+        // Layout cache layers retain each parameter's Flax [input, output] span.
+        const layers = [...p.layout.p.layers, ...p.layout.v.layers];
+        this.initialize = kernel(
+            [p.memory],
+            `if(i>=${p.layout.parameters}u){return;} var value=0.0; ${layers.map((l) => `if(i>=${l.weight}u && i<${l.weight + l.input * l.width}u){value=(2.0*uniform(i^${seed}u)-1.0)*${Math.sqrt(3 / l.input)};}`).join("\n")} b0[i]=bitcast<u32>(value);`,
+            p.layout.parameters,
+        );
+        const noiseCount = PPO_DEFAULTS.epochs * PPO_DEFAULTS.trajectories * PPO_DEFAULTS.steps * a;
+        const noise = kernel(
+            [p.noise, state],
+            `if(i>=${noiseCount}u){return;} b0[i]=bitcast<u32>(gaussian(i^hash(b1[0]+b1[1]*0x9e3779b9u)));`,
+            noiseCount,
+        );
+        const permutation = kernel(
+            [p.permutation, state],
+            `if(i>=16u){return;} let base=i*32768u; for(var j=0u;j<32768u;j++){b0[base+j]=j;} for(var j=32767u;j>0u;j--){let k=min(u32(uniform(hash(b1[0]^b1[1])^hash(i)^j)*f32(j+1u)),j);let x=b0[base+j];b0[base+j]=b0[base+k];b0[base+k]=x;}`,
+            16,
+        );
+        const advance = kernel([state], "if(i==0u){b0[1]++;}", 1);
+        this.draws = (
+            e: GPUCommandEncoder,
+            timestamps?: (
+                stage: string,
+                batch: number,
+            ) => GPUComputePassTimestampWrites | undefined,
+        ) => {
+            noise(e, timestamps?.("random/entropy", 0));
+            permutation(e, timestamps?.("random/permutation", 0));
+            advance(e, timestamps?.("random/advance", 0));
+        };
+        const infer = p.createInference(2048, observations, actionNoise, results);
+        for (let step = 0; step < 480; step++) {
+            const outer = Math.floor(step / 30),
+                time = step % 30;
+            const prepare = kernel(
+                [this.env.results, observations, actionNoise, state],
+                `if(i>=2048u){return;} for(var j=0u;j<${o}u;j++){b1[i*${o}u+j]=b0[i*${r}u+j];} for(var j=0u;j<${a}u;j++){b2[i*${a}u+j]=bitcast<u32>(gaussian(hash(b3[0]^b3[1])^hash(i*${a}u+j)^${step}u));}`,
+                2048,
+            );
+            const before = kernel(
+                [observations, results, this.env.actions, p.rollout, state],
+                `if(i>=2048u){return;} let sample=((${outer}u*2048u+i)*30u+${time}u); let row=sample*${s}u;for(var j=0u;j<${o}u;j++){b3[row+j]=b0[i*${o}u+j];} for(var j=0u;j<${a}u;j++){b3[row+${o}u+j]=b1[i*${f}u+${a}u+j]; b2[i*${a}u+j]=b1[i*${f}u+j]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+sample*${2 * a}u+j]=b1[i*${f}u+${2 * a + 1}u+j];b3[${p.layout.oldDistribution}u+sample*${2 * a}u+${a}u+j]=b1[i*${f}u+${3 * a + 1}u+j];}} b3[row+${o + a}u]=b1[i*${f}u+${2 * a}u];`,
+                2048,
+            );
+            const after = kernel(
+                [this.env.results, p.rollout],
+                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*${s}u;b1[row+${o + a + 1}u]=b0[i*${r}u+${2 * o}u];b1[row+${o + a + 2}u]=bitcast<u32>(1.0-f32(b0[i*${r}u+${2 * o + 1}u]));b1[row+${o + a + 3}u]=bitcast<u32>(f32(b0[i*${r}u+${2 * o + 2}u])); ${time === 29 ? `for(var j=0u;j<${o}u;j++){b1[${p.layout.terminal}u+(${outer}u*2048u+i)*${o}u+j]=b0[i*${r}u+j];}` : ""}`,
+                2048,
+            );
+            this.steps.push((e) => {
+                prepare(e);
+                infer.encode(e);
+                before(e);
+                this.env.encode(e);
+                after(e);
+            });
+        }
+    }
+    // A nonzero iteration reconstructs RNG/reset streams for diagnostic
+    // checkpoint continuation; the caller restores learner buffers separately.
+    reset(iteration = 0) {
+        this.env.reset((this.seed + Math.imul(iteration, 0x9e3779b9)) >>> 0);
+        this.device.queue.writeBuffer(
+            this.state,
+            0,
+            new Uint32Array([this.seed, iteration, Number(this.ppo.metrics), 0]),
+        );
+        const e = this.device.createCommandEncoder();
+        this.initialize(e);
+        this.device.queue.submit([e.finish()]);
+    }
+    encodeRollout(
+        e: GPUCommandEncoder,
+        first = 0,
+        end = 480,
+        record?: (e: GPUCommandEncoder) => void,
+    ) {
+        for (const step of this.steps.slice(first, end)) {
+            step(e);
+            record?.(e);
+        }
+    }
+    encodeUpdate(
+        e: GPUCommandEncoder,
+        first = 0,
+        end = 512,
+        timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
+    ) {
+        if (first === 0) this.draws(e, timestamps);
+        this.ppo.encodeUpdate(e, first, end, timestamps);
+    }
+    dispose() {
+        this.ppo.dispose();
+        this.env.dispose();
+        for (const b of this.buffers) b.destroy();
+    }
+}

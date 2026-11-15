@@ -1,5 +1,7 @@
+import type { Learner } from "./learner";
 import { PPO, PPO_DEFAULTS } from "./ppo";
 import { CARTPOLE, type Environment, type Task } from "./task";
+import { DeviceRolloutBatch, WebGPULearner } from "./webgpu-learner";
 
 export const ITERATION_SHAPE = { ...PPO_DEFAULTS, observations: 5, actions: 1 };
 
@@ -30,6 +32,7 @@ export class Iteration {
             s = o + a + 4,
             f = 4 * a + 1;
         this.ppo = new PPO(device, { ...ITERATION_SHAPE, observations: o, actions: a }, metrics);
+        this.webgpu = new WebGPULearner(this.ppo);
         this.env = task.create(device, 2048);
         const p = this.ppo;
         const buffer = (size: number) => {
@@ -159,6 +162,13 @@ export class Iteration {
     ) {
         if (first === 0) this.draws(e, timestamps);
         this.ppo.encodeUpdate(e, first, end, timestamps);
+    }
+    readonly webgpu: WebGPULearner;
+    async learn(learner: Learner = this.webgpu) {
+        const e = this.device.createCommandEncoder();
+        this.draws(e);
+        this.device.queue.submit([e.finish()]);
+        await this.webgpu.apply(await learner.update(new DeviceRolloutBatch(this.ppo)));
     }
     dispose() {
         this.ppo.dispose();
