@@ -23,8 +23,10 @@ The complete checkpoint is retained so `loadPolicy` and the standard CLI use
 the original file format and the test does not depend on ignored local artifacts.
 
 The checkpoint is no longer provisional. This identity establishes the
-standard-against-port return measurement for the final checkpoint, not a waiver
-of stage 12's inherited prerequisites: `fb26a8b`'s physics speed bar remains unmet.
+standard-against-port return measurement for the final checkpoint. The person
+accepted the A10G physics gap on 2026-11-14: stage 9 closes on its environment
+comparison, with the physics pair still recorded as missing Warp by 16.7%
+(`fb26a8b`), not as meeting that speed bar.
 
 The regression test executes 100 full 1500-step deterministic closed loops per
 backend. GPU inference uses zero Gaussian noise; standard physics uses CPU
