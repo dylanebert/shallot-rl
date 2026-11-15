@@ -8,7 +8,7 @@ import {
     referenceAction,
     referenceMinibatch,
     updateStatistics,
-} from "./ppo-reference";
+} from "../src/ppo-reference";
 
 // Mac seed 0, iteration 88, Adam step 45057, minibatch sample 62.
 // Retain the captured logits/raw action/log probability/entropy draw exactly;

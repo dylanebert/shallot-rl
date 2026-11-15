@@ -248,11 +248,11 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
                 entropyLoss,
                 kl,
                 scale.reduce((sum, s) => sum + s, 0) / scale.length,
-                Math.max(...scale),
-                Math.min(...scale),
+                scale.reduce((x, y) => Math.max(x, y)),
+                scale.reduce((x, y) => Math.min(x, y)),
                 loc.reduce((sum, x) => sum + x, 0) / loc.length,
-                Math.max(...loc),
-                Math.min(...loc),
+                loc.reduce((x, y) => Math.max(x, y)),
+                loc.reduce((x, y) => Math.min(x, y)),
             ];
         })(),
         pg,
@@ -284,4 +284,158 @@ export function referenceAction(state: LearnerState, observation: number[], nois
 }
 export function networkState(parameters: Dense[]): NetworkState {
     return { parameters, first: zeros(parameters), second: zeros(parameters) };
+}
+
+/** The learner shape the fixture fills; structurally shallot-rl's PPOShape. */
+export interface ReferenceShape {
+    observations: number;
+    actions: number;
+    trajectories: number;
+    minibatches: number;
+    epochs: number;
+    steps: number;
+    policy: readonly number[];
+    value: readonly number[];
+}
+/** Deterministic float32 learner state, rollout, entropy draws and permutations.
+ * `continued` starts from nonzero normalizer statistics and Adam moments at step 7.
+ */
+export function ppoFixture(shape: ReferenceShape, continued: boolean, observationShift = 0) {
+    const f = Math.fround;
+    let k = 1;
+    const network = (hidden: readonly number[], out: number) => {
+        const sizes = [shape.observations, ...hidden, out];
+        return sizes.slice(1).map(
+            (width, layer): Dense => ({
+                weights: Array.from({ length: width }, () =>
+                    Array.from({ length: sizes[layer] }, () =>
+                        f((Math.sin(k++ * 1.71) * 0.7) / Math.sqrt(sizes[layer])),
+                    ),
+                ),
+                bias: Array.from({ length: width }, () => f(Math.cos(k++ * 0.47) * 0.13)),
+            }),
+        );
+    };
+    const state: LearnerState = {
+        policy: networkState(network(shape.policy, 2 * shape.actions)),
+        value: networkState(network(shape.value, 1)),
+        statistics: {
+            count: continued ? 19 : 0,
+            mean: Array.from({ length: shape.observations }, (_, i) =>
+                f(continued ? 0.1 * Math.cos(i) : 0),
+            ),
+            variance: Array.from({ length: shape.observations }, (_, i) =>
+                f(continued ? 8 + i : 0),
+            ),
+            deviation: Array.from({ length: shape.observations }, (_, i) =>
+                f(continued ? Math.sqrt((8 + i) / 19) : 1),
+            ),
+        },
+        step: continued ? 7 : 0,
+    };
+    if (continued)
+        for (const network of [state.policy, state.value])
+            for (let l = 0; l < network.parameters.length; l++) {
+                network.first[l].weights = network.first[l].weights.map((row) =>
+                    row.map(() => f(0.003 * Math.sin(k++))),
+                );
+                network.first[l].bias = network.first[l].bias.map(() => f(0.002 * Math.cos(k++)));
+                network.second[l].weights = network.second[l].weights.map((row) =>
+                    row.map(() => f(0.0001 + 0.0002 * Math.abs(Math.cos(k++)))),
+                );
+                network.second[l].bias = network.second[l].bias.map(() =>
+                    f(0.0001 + 0.0002 * Math.abs(Math.sin(k++))),
+                );
+            }
+    const data: Trajectory[] = Array.from({ length: shape.trajectories }, (_, s) => ({
+        transitions: Array.from({ length: shape.steps }, (_, t) => ({
+            observation: Array.from({ length: shape.observations }, (_, j) =>
+                f(observationShift + Math.sin((s * shape.steps + t + 1) * (j + 1) * 0.73) * 1.7),
+            ),
+            raw: Array.from({ length: shape.actions }, (_, j) =>
+                f(0.9 * Math.cos((s + 1) * (t + 2) + j)),
+            ),
+            logProbability: f([-0.2, -1.8, -0.7, -2.5][(s + t) % 4]),
+            reward: f(Math.sin(s * 1.7 + t * 0.9) * 0.3 + 0.05),
+            discount: (s + t) % 5 === 2 ? 0 : 1,
+            truncation: (s + t) % 7 === 3 ? 1 : 0,
+        })),
+        terminal: Array.from({ length: shape.observations }, (_, j) =>
+            f(0.8 * Math.cos(s + j * 0.4)),
+        ),
+    }));
+    const permutations = Array.from({ length: shape.epochs }, (_, epoch) =>
+        Array.from(
+            { length: shape.trajectories },
+            (_, i) => (shape.trajectories - 1 - i + epoch) % shape.trajectories,
+        ),
+    );
+    const noise = Array.from({ length: shape.epochs * shape.trajectories * shape.steps }, (_, i) =>
+        Array.from({ length: shape.actions }, (_, j) => f(1.2 * Math.sin(i * 2.21 + j + 0.1))),
+    );
+    return { state, data, permutations, noise };
+}
+export type PPOFixture = ReturnType<typeof ppoFixture>;
+/** A layer in Flax's [input, output] order, weights then bias. */
+export function flatten(layer: Dense) {
+    const result: number[] = [];
+    for (let i = 0; i < layer.weights[0].length; i++)
+        for (const row of layer.weights) result.push(row[i]);
+    return [...result, ...layer.bias];
+}
+/** The fixture as the host rollout batch crosses to a learner. Old distributions are
+ * nonuniform ([raw, 0.3 raw]) to exercise the shuffled trajectory lookup.
+ */
+export function referenceBatch({ data, noise, permutations }: PPOFixture) {
+    const f = Math.fround;
+    const rows = data.flatMap((seq) =>
+        seq.transitions.flatMap((x) => [
+            ...x.observation,
+            ...x.raw,
+            x.logProbability,
+            x.reward,
+            x.discount,
+            x.truncation,
+        ]),
+    );
+    const rollout = rows.concat(
+        data.flatMap((seq) => seq.terminal),
+        data.flatMap((seq) =>
+            seq.transitions.flatMap((x) => [...x.raw, ...x.raw.map((v) => f(v * 0.3))]),
+        ),
+    );
+    return {
+        rollout: new Float32Array(rollout),
+        noise: new Float32Array(noise.flat()),
+        permutation: new Uint32Array(permutations.flat()),
+    };
+}
+/** One iteration: the normalizer, then every epoch's minibatches in permutation order.
+ * Mutates the fixture's state; returns the last minibatch and the minibatch-mean metrics.
+ */
+export function referenceUpdate(
+    shape: ReferenceShape,
+    { state, data, noise, permutations }: PPOFixture,
+) {
+    updateStatistics(state.statistics, data);
+    let last!: ReturnType<typeof referenceMinibatch>;
+    let noiseOffset = 0;
+    const metrics = new Array<number>(11).fill(0);
+    const size = shape.trajectories / shape.minibatches;
+    for (const permutation of permutations)
+        for (let batch = 0; batch < shape.minibatches; batch++) {
+            const selected = permutation
+                .slice(batch * size, (batch + 1) * size)
+                .map((i) => data[i]);
+            last = referenceMinibatch(
+                state,
+                selected,
+                noise.slice(noiseOffset, noiseOffset + size * shape.steps),
+            );
+            last.metrics.forEach((value, i) => {
+                metrics[i] += value / (shape.epochs * shape.minibatches);
+            });
+            noiseOffset += size * shape.steps;
+        }
+    return { last, metrics };
 }
