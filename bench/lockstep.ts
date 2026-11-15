@@ -4,7 +4,8 @@
 // at the float64 reference's tolerance, 1e-4 of the tensor's largest magnitude, so drift
 // between learners is measured apart from the environment's divergence over rollouts.
 // A twin of the package, started with every other nonzero initial weight one float32 ulp
-// away, gives the update's own sensitivity to rounding: the floor any float32 learner meets.
+// away, measures the package's own sensitivity to rounding. On HumanoidWalk, shallot-rl-cuda
+// diverges from its twin about as far as from the WebGPU learner (a132a15).
 // bun --preload ./bench/preload.ts bench/lockstep.ts <cartpole|humanoid> <learner module> [iterations=5] [seed=0]
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { HUMANOID } from "../src/humanoid";
