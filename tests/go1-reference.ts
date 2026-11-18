@@ -63,7 +63,7 @@ export class JoystickReference {
         this.steps = 0;
         for (let i = 0; i < 33; i++) this.uniform(); // initial observation
     }
-    step(before: Float32Array, after: Float32Array, action: number[]) {
+    step(before: Float32Array, after: Float32Array, action: number[], elapsed = this.steps) {
         const pre = sensors(before),
             now = sensors(after);
         const contacts = now.sites.map(([x, y, z]) =>
@@ -98,7 +98,7 @@ export class JoystickReference {
             inverse(now.quat),
             add(
                 [0, 9.81, 0],
-                this.steps === 0 ? [0, 0, 0] : mul(sub(now.imuVelocity, pre.imuVelocity), 60),
+                elapsed === 0 ? [0, 0, 0] : mul(sub(now.imuVelocity, pre.imuVelocity), 60),
             ),
         );
         const relative = sub(now.angle, home);
@@ -130,7 +130,8 @@ export class JoystickReference {
             0,
         ];
         const terminated = Number(now.up[2] < 0);
-        const truncated = Number(++this.steps >= 1200);
+        this.steps = elapsed + 1;
+        const truncated = Number(this.steps >= 1200 && !terminated);
         const cmdNorm = Math.hypot(...this.command);
         const moving = Number(cmdNorm > 0.01);
         const speed = now.feet.map((v) => Math.hypot(v[0], v[1]));
@@ -164,15 +165,16 @@ export class JoystickReference {
         this.contact = contacts;
         this.air = this.air.map((x, i) => (contacts[i] ? 0 : x));
         this.peak = this.peak.map((x, i) => (contacts[i] ? 0 : x));
-        if (terminated || truncated) this.reset();
-        else if (--this.wait <= 0) {
+        const due = --this.wait <= 0;
+        if (due) {
             const fresh = [1.5, 0.8, 1.2].map((x) => x * this.signed());
             const candidate = [0.9, 0.25, 0.5].map((p, i) => (this.uniform() < p ? fresh[i] : 0));
             this.command = this.command.map((old, i) =>
                 this.uniform() < 0.5 ? candidate[i] : old,
             );
-            this.wait = this.timer();
         }
+        if (due || terminated) this.wait = this.timer();
+        if (terminated || truncated) this.steps = 0;
         return { policy, value, terms, reward: limit(sum(terms), 0, 10000), terminated, truncated };
     }
 }

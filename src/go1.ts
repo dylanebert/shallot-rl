@@ -44,6 +44,7 @@ struct History {
 @group(0) @binding(5) var<storage,read_write> targets: array<f32>;
 @group(0) @binding(6) var<storage,read_write> history: array<History>;
 @group(0) @binding(7) var<uniform> seed: u32;
+@group(0) @binding(8) var<storage,read_write> firstObservation: array<u32>;
 var<private> world: u32;
 var<private> h: History;
 ${humanoidRates}
@@ -283,21 +284,32 @@ fn touching(site:Wide3)->bool {
     var reward=0.0;
     for(var i=0u;i<16u;i++){let term=r[i]*0.02;put(347u+i,term);reward+=term;}
     put(96u,clamp(reward,0.0,10000.0));
-    h.steps++; let truncated=h.steps>=1200u;
+    h.steps++; let truncated=h.steps>=1200u&&!done;
     results[world*363u+97u]=u32(done); results[world*363u+98u]=u32(truncated);
     results[world*363u+99u]=h.steps;
-    mask[world]=0u;
-    if(done||truncated){resetWorld();}else if(h.wait<=1u){
+    let due=h.wait<=1u;
+    if(due){
         var candidate=vec3f(1.5,0.8,1.2)*vec3f(signed(),signed(),signed());
         candidate=select(vec3f(0),candidate,vec3f(random(),random(),random())<vec3f(0.9,0.25,0.5));
-        h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(0.5)); h.wait=wait();
-    }else{h.wait--;}
+        h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(0.5));
+    }
+    if(done||due){h.wait=wait();}else{h.wait--;}
+    // Brax's default wrapper restores data and obs only, not task info.
+    mask[world]=u32(done||truncated);
+    if(mask[world]!=0u){
+        h.steps=0u;
+        h.fresh=1u;
+        for(var i=0u;i<48u;i++){results[world*363u+i]=firstObservation[world*171u+i];}
+        for(var i=0u;i<123u;i++){results[world*363u+101u+i]=firstObservation[world*171u+48u+i];}
+    }
     history[world]=h;
 }
-@compute @workgroup_size(64) fn afterReset(@builtin(global_invocation_id) id:vec3u){
+@compute @workgroup_size(64) fn cacheFirstObservation(@builtin(global_invocation_id) id:vec3u){
     world=id.x; if(world>=arrayLength(&mask)||mask[world]==0u){return;}
     rateZero=results[world*363u+100u];
     h=history[world]; observe(false,joints(),footVelocities()); history[world]=h;
+    for(var i=0u;i<48u;i++){firstObservation[world*171u+i]=results[world*363u+i];}
+    for(var i=0u;i<123u;i++){firstObservation[world*171u+48u+i]=results[world*363u+101u+i];}
 }
 `;
 
@@ -309,6 +321,7 @@ export class Go1JoystickFlatTerrain {
     readonly resultSchema = Result;
     readonly history: GPUBuffer;
     private readonly seed: GPUBuffer;
+    private readonly firstObservation: GPUBuffer;
     private readonly passes: Record<string, [GPUComputePipeline, GPUBindGroup]>;
 
     constructor(
@@ -324,6 +337,7 @@ export class Go1JoystickFlatTerrain {
         this.actions = storage(numEnvs * 48);
         this.results = storage(numEnvs * d.sizeOf(Result));
         this.history = storage(numEnvs * 208);
+        this.firstObservation = storage(numEnvs * 171 * 4);
         this.seed = device.createBuffer({
             size: 4,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -338,13 +352,14 @@ export class Go1JoystickFlatTerrain {
             this.physics.targets,
             this.history,
             this.seed,
+            this.firstObservation,
         ];
         this.passes = Object.fromEntries(
             Object.entries({
                 initialize: [2, 3, 4, 6, 7],
                 control: [0, 1, 2, 3, 5, 6],
-                transition: [0, 1, 2, 3, 4, 6],
-                afterReset: [0, 2, 3, 6],
+                transition: [0, 1, 2, 3, 6, 8],
+                cacheFirstObservation: [0, 2, 3, 6, 8],
             }).map(([entryPoint, indices]) => {
                 const pipeline = device.createComputePipeline({
                     layout: "auto",
@@ -384,7 +399,7 @@ export class Go1JoystickFlatTerrain {
         const e = this.device.createCommandEncoder();
         this.dispatch(e, "initialize");
         this.physics.encodeReset(e);
-        this.dispatch(e, "afterReset");
+        this.dispatch(e, "cacheFirstObservation");
         this.device.queue.submit([e.finish()]);
         return this.results;
     }
@@ -395,12 +410,18 @@ export class Go1JoystickFlatTerrain {
         this.dispatch(e, "transition");
         beforeReset?.(e);
         this.physics.encodeReset(e);
-        this.dispatch(e, "afterReset");
     }
 
     dispose() {
         this.physics.dispose();
-        for (const b of [this.actions, this.results, this.history, this.seed]) b.destroy();
+        for (const b of [
+            this.actions,
+            this.results,
+            this.history,
+            this.seed,
+            this.firstObservation,
+        ])
+            b.destroy();
     }
 }
 
