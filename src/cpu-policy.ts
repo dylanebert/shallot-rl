@@ -12,20 +12,25 @@ export class CPUPolicy {
         if (
             !Number.isSafeInteger(shape.observations) ||
             shape.observations < 1 ||
+            (shape.valueObservations !== undefined &&
+                (!Number.isSafeInteger(shape.valueObservations) || shape.valueObservations < 1)) ||
             !Number.isSafeInteger(shape.actions) ||
             shape.actions < 1
         )
             throw new Error("Invalid policy dimensions");
         this.layout = ppoLayout(shape);
-        if (values.length < this.layout.deviation + shape.observations)
-            throw new Error("Incomplete checkpoint");
-        this.values = values.slice(0, this.layout.deviation + shape.observations);
+        if (values.length < this.layout.checkpointEnd) throw new Error("Incomplete checkpoint");
+        this.values = values.slice(0, this.layout.checkpointEnd);
         for (const value of this.values) {
             if (!Number.isFinite(value)) throw new Error("Non-finite checkpoint");
         }
-        for (let j = 0; j < shape.observations; j++) {
-            if (!(this.values[this.layout.deviation + j] > 0))
-                throw new Error("Invalid normalizer deviation");
+        const actor = { deviation: this.layout.deviation, size: shape.observations };
+        const critic = this.layout.valueNormalizer;
+        for (const { deviation, size } of critic ? [actor, critic] : [actor]) {
+            for (let j = 0; j < size; j++) {
+                if (!(this.values[deviation + j] > 0))
+                    throw new Error("Invalid normalizer deviation");
+            }
         }
     }
     action(observation: ArrayLike<number>): number {

@@ -4,7 +4,7 @@ import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { assertFiniteTrainingState } from "./checkpoint";
 import { Evaluator } from "./evaluate";
-import { ITERATION_SHAPE, Iteration } from "./iteration";
+import { Iteration, iterationShape } from "./iteration";
 import type { Learner, LearnerFactory } from "./learner";
 import { ppoLayout } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
@@ -23,7 +23,7 @@ export async function train(
         learnerModule === "webgpu" ? undefined : (await import(learnerModule)).createLearner;
     if (learnerModule !== "webgpu" && typeof createLearner !== "function")
         throw new Error("Learner package must export createLearner");
-    const shape = { ...ITERATION_SHAPE, observations: task.observations, actions: task.actions };
+    const shape = iterationShape(task);
     const start = performance.now();
     mkdirSync(out, { recursive: true });
     await setupGlobals();
@@ -123,7 +123,7 @@ export async function train(
     let trainingWalltime = 0;
     let firstThreshold: unknown = null;
     let steps = 0;
-    const snapshotBytes = (layout.deviation + task.observations) * 4;
+    const snapshotBytes = layout.checkpointEnd * 4;
     const read = device.createBuffer({
         size: snapshotBytes + 16,
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,

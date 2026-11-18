@@ -7,6 +7,7 @@ import type {
 } from "./learner";
 import type { PPO } from "./ppo";
 import { LOSS_METRICS } from "./ppo-metrics";
+import type { ValueRollout } from "./value-rollout";
 
 async function readBuffers(device: GPUDevice, spans: [GPUBuffer, number, number][]) {
     const size = spans.reduce((sum, [, , bytes]) => sum + bytes, 0);
@@ -60,8 +61,12 @@ export class DeviceRolloutBatch implements RolloutBatch {
     constructor(
         readonly ppo: PPO,
         readonly readback: BatchReadback,
+        readonly valueRollout?: ValueRollout,
     ) {
         this.shape = ppo.shape;
+    }
+    async readValueObservations() {
+        return this.valueRollout?.read();
     }
     /** Views of the mapped staging, not copies; release() detaches them. */
     readHost() {

@@ -1,9 +1,19 @@
+import * as d from "typegpu/data";
 import type { Learner, Parameters } from "./learner";
 import { PPO, PPO_DEFAULTS } from "./ppo";
 import { CARTPOLE, type Environment, type Task } from "./task";
+import { ValueRollout } from "./value-rollout";
 import { BatchReadback, DeviceRolloutBatch, WebGPULearner } from "./webgpu-learner";
 
 export const ITERATION_SHAPE = { ...PPO_DEFAULTS, observations: 5, actions: 1 };
+export function iterationShape(task: Task) {
+    return {
+        ...ITERATION_SHAPE,
+        observations: task.observations,
+        actions: task.actions,
+        ...(task.valueObservation ? { valueObservations: task.valueObservation.size } : {}),
+    };
+}
 
 // Policy/environment coupling and seeded device draws.
 // Integer hash streams are reproducible on one device, not JAX-key compatible.
@@ -20,6 +30,7 @@ export class Iteration {
     private readonly draws;
     private readonly initialize;
     private readonly state: GPUBuffer;
+    readonly valueRollout?: ValueRollout;
     constructor(
         readonly device: GPUDevice,
         readonly seed = 42,
@@ -28,12 +39,23 @@ export class Iteration {
     ) {
         const o = task.observations,
             a = task.actions,
-            r = 2 * o + 5,
             s = o + a + 4,
             f = 4 * a + 1;
-        this.ppo = new PPO(device, { ...ITERATION_SHAPE, observations: o, actions: a }, metrics);
+        this.ppo = new PPO(device, iterationShape(task), metrics);
         this.webgpu = new WebGPULearner(this.ppo);
         this.env = task.create(device, 2048);
+        const r = d.sizeOf(this.env.resultSchema) / 4;
+        if (task.valueObservation) {
+            this.valueRollout = new ValueRollout(
+                device,
+                this.env.results,
+                2048,
+                30,
+                16,
+                task.valueObservation,
+                2 * o + 1,
+            );
+        }
         const p = this.ppo;
         const buffer = (size: number) => {
             const b = device.createBuffer({
@@ -134,11 +156,13 @@ export class Iteration {
                 2048,
             );
             this.steps.push((e) => {
+                this.valueRollout?.encode(e, outer, time);
                 prepare(e);
                 infer.encode(e);
                 before(e);
                 this.env.encode(e);
                 after(e);
+                if (time === 29) this.valueRollout?.encode(e, outer, 30);
             });
         }
     }
@@ -177,10 +201,12 @@ export class Iteration {
     }
     readonly webgpu: WebGPULearner;
     async learn(learner: Learner = this.webgpu) {
+        if (this.valueRollout && learner === this.webgpu)
+            throw new Error("WebGPU PPO does not yet consume a distinct value observation");
         const e = this.device.createCommandEncoder();
         this.draws(e);
         this.device.queue.submit([e.finish()]);
-        const batch = new DeviceRolloutBatch(this.ppo, this.readback);
+        const batch = new DeviceRolloutBatch(this.ppo, this.readback, this.valueRollout);
         let parameters: Parameters;
         try {
             parameters = await learner.update(batch);
@@ -191,6 +217,7 @@ export class Iteration {
     }
     private readonly readback: BatchReadback;
     dispose() {
+        this.valueRollout?.dispose();
         this.readback.dispose();
         this.ppo.dispose();
         this.env.dispose();

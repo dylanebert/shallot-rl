@@ -2,9 +2,15 @@ import type { AnyWgslData } from "typegpu/data";
 import { CartpoleBalance as Cartpole } from "./cartpole";
 
 /** Packed results: observation, final observation, reward, terminated, truncated,
- * episode steps, task state. All entries occupy one 32-bit word. */
+ * episode steps, task state, then optional task-specific channels. */
 export interface Task {
     readonly observations: number;
+    /** Distinct critic observation, when present, in f32 words of each result row. */
+    readonly valueObservation?: {
+        readonly size: number;
+        readonly offset: number;
+        readonly final: number;
+    };
     readonly actions: number;
     readonly episodeLength: number;
     create(device: GPUDevice, worlds: number): Environment;

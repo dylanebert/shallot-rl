@@ -1,3 +1,4 @@
+import * as d from "typegpu/data";
 import type { PPO } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { CARTPOLE, type Environment, type Task } from "./task";
@@ -49,11 +50,11 @@ export class Evaluator {
         const device = ppo.device;
         const o = task.observations,
             a = task.actions,
-            r = 2 * o + 5,
             f = 4 * a + 1;
         if (ppo.shape.observations !== o || ppo.shape.actions !== a)
             throw new Error("Evaluator task does not match policy");
         this.env = task.create(device, 128);
+        const r = d.sizeOf(this.env.resultSchema) / 4;
         const buffer = (size: number) => {
             const b = device.createBuffer({
                 size,

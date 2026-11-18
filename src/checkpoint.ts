@@ -5,6 +5,7 @@ export interface CheckpointLayout {
     mean: number;
     variance: number;
     deviation: number;
+    valueNormalizer?: { size: number; mean: number; variance: number; deviation: number };
 }
 
 /** Validate the already-read checkpoint before reporting an evaluation score. */
@@ -14,6 +15,7 @@ export function assertFiniteTrainingState(
     observations: number,
     reward: { episodeReward: number; rewardPerStep: number },
 ): void {
+    const critic = layout.valueNormalizer;
     const spans = {
         parameters: [0, layout.parameters],
         firstMoment: [layout.firstMoment, layout.parameters],
@@ -21,6 +23,13 @@ export function assertFiniteTrainingState(
         mean: [layout.mean, observations],
         variance: [layout.variance, observations],
         deviation: [layout.deviation, observations],
+        ...(critic
+            ? {
+                  valueMean: [critic.mean, critic.size],
+                  valueVariance: [critic.variance, critic.size],
+                  valueDeviation: [critic.deviation, critic.size],
+              }
+            : {}),
     };
     for (const [name, [offset, count]] of Object.entries(spans)) {
         for (let i = 0; i < count; i++) {

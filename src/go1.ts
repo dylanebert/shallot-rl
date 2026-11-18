@@ -1,0 +1,413 @@
+import { BODY_LAYOUT, GO1_HOME, Go1Batch, go1Model } from "@dylanebert/shallot-gpu-physics";
+import * as d from "typegpu/data";
+import { humanoidRates } from "./humanoid-rates";
+import type { Task } from "./task";
+
+const Result = d.struct({
+    observation: d.arrayOf(d.f32, 48),
+    finalObservation: d.arrayOf(d.f32, 48),
+    reward: d.f32,
+    terminated: d.u32,
+    truncated: d.u32,
+    steps: d.u32,
+    state: d.u32,
+    valueObservation: d.arrayOf(d.f32, 123),
+    finalValueObservation: d.arrayOf(d.f32, 123),
+    rewardTerms: d.arrayOf(d.f32, 16),
+});
+const model = go1Model();
+const scalar = (x: number) => x.toExponential(12);
+const vector = (xs: readonly number[]) => `vec${xs.length}f(${xs.map(scalar).join(",")})`;
+const home = `array<f32,12>(${GO1_HOME.map(scalar).join(",")})`;
+const offset = (b: number) => vector(model[b - 1].center);
+const lever = (b: number, site: readonly number[]) =>
+    site.map((x, i) => x - model[b - 1].center[i]);
+const imuLever = lever(1, [-0.01592, -0.06659, -0.00617]);
+const wideConstant = (x: number) => `Wide(${scalar(Math.fround(x))},${scalar(x - Math.fround(x))})`;
+const wideLiteral = (xs: readonly number[]) => `Wide3(${xs.map(wideConstant).join(",")})`;
+const atanPolynomial = Array.from({ length: 8 }, (_, i) => 2 * i + 3).reduceRight(
+    (p, n) => `wideAdd(${wideConstant((n % 4 === 1 ? 1 : -1) / n)},wideMul(t,${p}))`,
+    "wide(0.0)",
+);
+const shader = /* wgsl */ `
+struct History {
+    rng: u32, wait: u32, steps: u32, fresh: u32,
+    command: vec3f, previousVelocity: vec3f, previousResidual: vec3f,
+    action: array<f32,12>, force: array<f32,12>,
+    contact: vec4f, air: vec4f, peak: vec4f,
+}
+@group(0) @binding(0) var<storage,read> bodies: array<vec4f>;
+@group(0) @binding(1) var<storage,read> actions: array<f32>;
+@group(0) @binding(2) var<storage,read_write> results: array<u32>;
+@group(0) @binding(3) var<storage,read_write> mask: array<u32>;
+@group(0) @binding(4) var<storage,read_write> resetStates: array<vec4f>;
+@group(0) @binding(5) var<storage,read_write> targets: array<f32>;
+@group(0) @binding(6) var<storage,read_write> history: array<History>;
+@group(0) @binding(7) var<uniform> seed: u32;
+var<private> world: u32;
+var<private> h: History;
+${humanoidRates}
+fn hash(input:u32)->u32 {
+    var x=input; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; return x^(x>>16u);
+}
+fn random()->f32 {
+    h.rng+=0x9e3779b9u;
+    return f32(hash(h.rng)>>8u)*0x1p-24;
+}
+fn signed()->f32 {return 2.0*random()-1.0;}
+fn wait()->u32 {return u32(round(-300.0*log(1.0-random())));}
+fn qi(q:vec4f)->vec4f{return vec4f(-q.xyz,q.w);}
+fn qm(a:vec4f,b:vec4f)->vec4f{return vec4f(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));}
+fn rot(q:vec4f,v:vec3f)->vec3f{return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+fn zup(v:vec3f)->vec3f{return vec3f(v.x,-v.z,v.y);}
+fn body(b:u32,l:u32)->vec4f{return bodies[(world*14u+b)*${BODY_LAYOUT.stride / 4}u+l];}
+fn q(b:u32)->vec4f{return body(b,1u);}
+fn omega(b:u32)->vec3f{return body(b,3u).xyz;}
+fn pointVelocity(b:u32, lever:vec3f)->vec3f{return body(b,2u).xyz+cross(omega(b),rot(q(b),lever));}
+const imu=vec3f(-0.01592,-0.06659,-0.00617)-${offset(1)};
+fn add3(a:Wide3,b:Wide3)->Wide3{return Wide3(wideAdd(a.x,b.x),wideAdd(a.y,b.y),wideAdd(a.z,b.z));}
+fn scale3(a:Wide3,s:f32)->Wide3{return Wide3(wideMul(a.x,wide(s)),wideMul(a.y,wide(s)),wideMul(a.z,wide(s)));}
+fn hi3(a:Wide3)->vec3f{return vec3f(a.x.hi,a.y.hi,a.z.hi);}
+fn lo3(a:Wide3)->vec3f{return vec3f(a.x.lo,a.y.lo,a.z.lo);}
+fn imuVelocity()->Wide3{
+    let lever=wideRotate(q(1u),${wideLiteral(imuLever)});
+    return add3(wide3(body(1u,2u).xyz),wideCross(wide3(omega(1u)),lever));
+}
+fn ratio(a:Wide,b:Wide)->Wide {
+    let high=a.hi/b.hi;
+    let residual=wideSub(a,wideMul(b,wide(high)));
+    return wideSum(high,(residual.hi+residual.lo)/b.hi);
+}
+fn wideAbs(x:Wide)->Wide {if(x.hi<0.0){return wideNeg(x);}return x;}
+// atan on [0,1] reduced to [-tan(pi/8),tan(pi/8)]. Preserve the
+// residual through the drive gain; even a rounded angle can exceed 1e-5 N m.
+fn smallAtan(x:Wide)->Wide {
+    let t=wideMul(x,x);
+    return wideAdd(x,wideMul(wideMul(x,t),${atanPolynomial}));
+}
+fn halfAngle(z:Wide,w:Wide)->Wide {
+    let a=wideAbs(z);let b=wideAbs(w);
+    if(max(a.hi,b.hi)==0.0){return wide(0.0);}
+    let flip=a.hi>b.hi;
+    var r=wide(0.0);
+    if(flip){r=ratio(b,a);}else{r=ratio(a,b);}
+    var theta=wide(0.0);
+    if(r.hi>0.41421356){
+        theta=wideAdd(${wideConstant(Math.PI / 4)},smallAtan(ratio(wideSub(r,wide(1.0)),wideAdd(r,wide(1.0)))));
+    }else{theta=smallAtan(r);}
+    if(flip){theta=wideSub(${wideConstant(Math.PI / 2)},theta);}
+    if((z.hi<0.0)!=(w.hi<0.0)){theta=wideNeg(theta);}
+    return theta;
+}
+fn hingeAngle(b:u32,p:u32,axis:vec3f,mid:f32)->Wide {
+    let a=q(p); let c=q(b); let av=wide3(a.xyz); let cv=wide3(c.xyz);
+    let z=wideAdd(wideSub(wideMul(wide(a.w),wideDot(cv,wide3(axis))),wideMul(wide(c.w),wideDot(av,wide3(axis)))),wideDot(wideCross(cv,av),wide3(axis)));
+    let w=wideAdd(wideMul(wide(a.w),wide(c.w)),wideDot(av,cv));
+    var angle=wideMul(wide(2.0),halfAngle(z,w));
+    // Same unwrapped coordinate as the pinned port's limit-centered hinge.
+    if(angle.hi-mid>3.14159265358979){angle=wideSub(angle,${wideConstant(2 * Math.PI)});}
+    if(angle.hi-mid< -3.14159265358979){angle=wideAdd(angle,${wideConstant(2 * Math.PI)});}
+    return angle;
+}
+fn joint(b:u32,p:u32,axis:vec3f,mid:f32)->vec2f {
+    let angle=hingeAngle(b,p,axis,mid);
+    let rate=wideDot(wideRotate(q(p),wide3(axis)),wide3Sub(wide3(omega(b)),wide3(omega(p))));
+    return vec2f(angle.hi+angle.lo,rate.hi+rate.lo);
+}
+fn joints()->array<vec2f,12>{return array<vec2f,12>(${model
+    .slice(1)
+    .map(
+        (b, i) =>
+            `joint(${i + 2}u,${b.parent + 1}u,${vector(b.hinge!.axis)},${scalar(b.midpoint)})`,
+    )
+    .join(",")});}
+fn resetWorld(){
+    let translation=vec3f(0.5*signed(),0.0,0.5*signed());
+    let half=1.57*signed(); let yaw=vec4f(0,sin(half),0,cos(half));
+    let linear=0.5*vec3f(signed(),signed(),signed());
+    let spin=rot(qm(yaw,${vector(model[0].rotation)}),0.5*vec3f(signed(),signed(),signed()));
+    var clean:History;
+    clean.rng=h.rng;
+    h=clean;
+    h.fresh=1u;
+    h.wait=wait();
+    h.command=vec3f(1.5,0.8,1.2)*vec3f(signed(),signed(),signed());
+    let base=world*52u;
+    ${model
+        .map(
+            (b, i) => `{
+        let position=translation+rot(yaw,${vector(b.position)});
+        let rotation=qm(yaw,${vector(b.rotation)});
+        let center=position+rot(rotation,${vector(b.center)});
+        let velocity=linear+cross(spin,center-vec3f(translation.x,0.278,translation.z));
+        resetStates[base+${i * 4}u]=vec4f(position,0);
+        resetStates[base+${i * 4 + 1}u]=rotation;
+        resetStates[base+${i * 4 + 2}u]=vec4f(velocity,0);
+        resetStates[base+${i * 4 + 3}u]=vec4f(spin,0);
+    }`,
+        )
+        .join("\n")}
+    mask[world]=1u;
+}
+@compute @workgroup_size(64) fn initialize(@builtin(global_invocation_id) id:vec3u){
+    world=id.x; if(world>=arrayLength(&mask)){return;}
+    h.rng=hash(seed^hash(world)); resetWorld(); history[world]=h;
+    for(var i=0u;i<363u;i++){results[world*363u+i]=0u;}
+}
+@compute @workgroup_size(64) fn control(@builtin(global_invocation_id) id:vec3u){
+    world=id.x; if(world>=arrayLength(&mask)){return;} h=history[world];
+    rateZero=results[world*363u+100u];
+    let home=${home};
+    ${model
+        .slice(1)
+        .map((b, i) => {
+            const { range, maxForce } = b.hinge!;
+            return `{
+        let goal=home[${i}]+0.5*actions[world*12u+${i}u]; targets[world*12u+${i}u]=goal;
+        // Record the position drive held by Go1Batch, not the total couple
+        // (which also includes damping and friction).
+        let command=clamp(goal,${scalar(range[0])},${scalar(range[1])});
+        let angle=hingeAngle(${i + 2}u,${b.parent + 1}u,${vector(b.hinge!.axis)},${scalar(b.midpoint)});
+        let force=wideMul(wide(35.0),wideSub(wide(command),angle));
+        h.force[${i}]=clamp(force.hi+force.lo,-${scalar(maxForce)},${scalar(maxForce)});
+    }`;
+        })
+        .join("\n")}
+    history[world]=h;
+}
+fn put(i:u32,x:f32){results[world*363u+i]=bitcast<u32>(x);}
+fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
+    let torso=q(1u); let gyro=rot(qi(torso),omega(1u));
+    let gravity=rot(qi(torso),vec3f(0,-1,0));
+    let velocity=imuVelocity();
+    let local=rot(qi(torso),hi3(velocity));
+    let pv=h.previousVelocity;let r=h.previousResidual;
+    let previous=Wide3(Wide(pv.x,r.x),Wide(pv.y,r.y),Wide(pv.z,r.z));
+    var specific=Wide3(wide(0.0),${wideConstant(9.81)},wide(0.0));
+    if(h.fresh==0u){specific=add3(specific,scale3(wide3Sub(velocity,previous),60.0));}
+    let acceleration=hi3(wideRotate(qi(torso),specific));
+    h.previousVelocity=hi3(velocity);h.previousResidual=lo3(velocity);
+    let spin=zup(omega(1u)); let home=${home};
+    var clean:array<f32,33>;
+    var value:array<f32,123>;
+    var policy:array<f32,48>;
+    for(var k=0u;k<3u;k++){
+        clean[k]=local[k]; clean[3u+k]=gyro[k]; clean[6u+k]=gravity[k];
+        value[48u+k]=gyro[k]; value[51u+k]=acceleration[k]; value[54u+k]=gravity[k];
+        value[57u+k]=local[k]; value[60u+k]=spin[k]; policy[45u+k]=h.command[k];
+    }
+    for(var k=0u;k<12u;k++){
+        clean[9u+k]=j[k].x-home[k]; clean[21u+k]=j[k].y;
+        value[63u+k]=clean[9u+k]; value[75u+k]=clean[21u+k]; value[87u+k]=h.force[k];
+        value[103u+k]=feet[k/3u][k%3u]; policy[33u+k]=h.action[k];
+    }
+    for(var k=0u;k<4u;k++){value[99u+k]=h.contact[k];value[115u+k]=h.air[k];}
+    for(var k=0u;k<33u;k++){
+        let scale=select(select(select(select(1.5,0.03,k<21u),0.05,k<9u),0.2,k<6u),0.1,k<3u);
+        policy[k]=clean[k]+scale*signed();
+    }
+    let p=select(0u,48u,terminal);let v=select(101u,224u,terminal);
+    for(var k=0u;k<48u;k++){put(p+k,policy[k]);value[k]=policy[k];}
+    for(var k=0u;k<123u;k++){put(v+k,value[k]);}
+}
+${[0, 1, 2, 3]
+    .map((i) => {
+        const b = 4 + 3 * i;
+        return `const foot${i}=vec3f(0,0,-0.213)-${offset(b)};`;
+    })
+    .join("\n")}
+fn footVelocities()->array<vec3f,4>{ return array<vec3f,4>(${[0, 1, 2, 3].map((i) => `zup(pointVelocity(${4 + 3 * i}u,foot${i}))`).join(",")}); }
+fn footPosition(b:u32,lever:Wide3)->Wide3{return add3(wide3(body(b,0u).xyz),wideRotate(q(b),lever));}
+fn outside(x:Wide,lo:f32,hi:f32)->Wide {
+    if(x.hi<lo || (x.hi==lo && x.lo<0.0)){return wideSub(wide(lo),x);}
+    if(x.hi>hi || (x.hi==hi && x.lo>0.0)){return wideSub(x,wide(hi));}
+    return wide(0.0);
+}
+fn touching(site:Wide3)->bool {
+    // Use overlap rather than a Box3D speculative manifold. Keep the pose
+    // residual through this discrete test: a rounded height can flip contact.
+    let excess=Wide3(outside(site.x,-50.0,50.0),outside(site.y,-2.0,0.0),outside(site.z,-50.0,50.0));
+    let radius=${wideConstant(0.023)};
+    let delta=wideSub(wideDot(excess,excess),wideMul(radius,radius));
+    return delta.hi+delta.lo<=0.0;
+}
+@compute @workgroup_size(64) fn transition(@builtin(global_invocation_id) id:vec3u){
+    world=id.x; if(world>=arrayLength(&mask)){return;} h=history[world];
+    rateZero=results[world*363u+100u];
+    let j=joints(); let feet=footVelocities();
+    ${[0, 1, 2, 3].map((i) => `let site${i}=footPosition(${4 + 3 * i}u,${wideLiteral(lever(4 + 3 * i, [0, 0, -0.213]))});`).join("\n")}
+    let heights=vec4f(site0.y.hi,site1.y.hi,site2.y.hi,site3.y.hi);
+    let contacts=vec4<bool>(touching(site0),touching(site1),touching(site2),touching(site3));
+    let first=(h.air>vec4f(0)) & (contacts | (h.contact>vec4f(0)));
+    h.air+=vec4f(1.0/60.0); h.peak=max(h.peak,heights);
+    // Playground observes the old command, action and contact before updating them.
+    observe(true,j,feet);
+    h.fresh=0u;
+    for(var i=0u;i<48u;i++){results[world*363u+i]=results[world*363u+48u+i];}
+    for(var i=0u;i<123u;i++){results[world*363u+101u+i]=results[world*363u+224u+i];}
+    let torso=q(1u); let up=zup(rot(torso,vec3f(0,0,1)));
+    let vel=zup(pointVelocity(1u,imu)); let local=rot(qi(torso),pointVelocity(1u,imu));
+    let spin=zup(omega(1u)); let gyro=rot(qi(torso),omega(1u));
+    let done=up.z<0.0; let moving=length(h.command)>0.01;
+    let delta=h.command.xy-local.xy;
+    var r:array<f32,16>;
+    r[0]=exp(-dot(delta,delta)/0.25);
+    r[1]=0.5*exp(-pow(abs(h.command.z-gyro.z),2.0)/0.25);
+    r[2]=-0.5*vel.z*vel.z; r[3]=-0.05*dot(spin.xy,spin.xy); r[4]=-5.0*dot(up.xy,up.xy);
+    r[6]=-f32(done);
+    let home=${home}; var forceSq=0.0; var forceAbs=0.0; var pose=0.0;
+    let lower=vec3f(-0.863,-0.686,-2.818)*0.95;
+    let upper=vec3f(0.863,4.501,-0.888)*0.95;
+    for(var i=0u;i<12u;i++){
+        let error=j[i].x-home[i]; let a=actions[world*12u+i];
+        r[5]-=select(0.0,abs(error),length(h.command)<0.01);
+        pose+=error*error*select(1.0,0.1,i%3u==2u);
+        forceSq+=h.force[i]*h.force[i]; forceAbs+=abs(h.force[i]);
+        let change=a-h.action[i]; r[9]-=0.01*change*change;
+        r[10]-=0.001*abs(j[i].y*h.force[i]);
+        r[15]-=max(0.0,lower[i%3u]-j[i].x)+max(0.0,j[i].x-upper[i%3u]);
+        h.action[i]=a;
+    }
+    r[7]=0.5*exp(-pose); r[8]=-0.0002*(sqrt(forceSq)+forceAbs);
+    for(var k=0u;k<4u;k++){
+        let speedSq=dot(feet[k].xy,feet[k].xy);
+        if(moving&&contacts[k]){r[11]-=0.1*speedSq;}
+        r[12]-=2.0*abs(heights[k]-0.1)*sqrt(sqrt(speedSq));
+        if(moving&&first[k]){
+            let error=h.peak[k]/0.1-1.0; r[13]-=0.2*error*error;
+            r[14]+=0.1*(h.air[k]-0.1);
+        }
+        h.contact[k]=f32(contacts[k]);
+        if(contacts[k]){h.air[k]=0.0;h.peak[k]=0.0;}
+    }
+    var reward=0.0;
+    for(var i=0u;i<16u;i++){let term=r[i]*0.02;put(347u+i,term);reward+=term;}
+    put(96u,clamp(reward,0.0,10000.0));
+    h.steps++; let truncated=h.steps>=1200u;
+    results[world*363u+97u]=u32(done); results[world*363u+98u]=u32(truncated);
+    results[world*363u+99u]=h.steps;
+    mask[world]=0u;
+    if(done||truncated){resetWorld();}else if(h.wait<=1u){
+        var candidate=vec3f(1.5,0.8,1.2)*vec3f(signed(),signed(),signed());
+        candidate=select(vec3f(0),candidate,vec3f(random(),random(),random())<vec3f(0.9,0.25,0.5));
+        h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(0.5)); h.wait=wait();
+    }else{h.wait--;}
+    history[world]=h;
+}
+@compute @workgroup_size(64) fn afterReset(@builtin(global_invocation_id) id:vec3u){
+    world=id.x; if(world>=arrayLength(&mask)||mask[world]==0u){return;}
+    rateZero=results[world*363u+100u];
+    h=history[world]; observe(false,joints(),footVelocities()); history[world]=h;
+}
+`;
+
+/** Flat-terrain joystick task on the pinned Go1 physics step. */
+export class Go1JoystickFlatTerrain {
+    readonly physics: Go1Batch;
+    readonly actions: GPUBuffer;
+    readonly results: GPUBuffer;
+    readonly resultSchema = Result;
+    readonly history: GPUBuffer;
+    private readonly seed: GPUBuffer;
+    private readonly passes: Record<string, [GPUComputePipeline, GPUBindGroup]>;
+
+    constructor(
+        readonly device: GPUDevice,
+        readonly numEnvs: number,
+    ) {
+        this.physics = new Go1Batch(device, numEnvs);
+        const storage = (size: number) =>
+            device.createBuffer({
+                size,
+                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+            });
+        this.actions = storage(numEnvs * 48);
+        this.results = storage(numEnvs * d.sizeOf(Result));
+        this.history = storage(numEnvs * 208);
+        this.seed = device.createBuffer({
+            size: 4,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const module = device.createShaderModule({ label: "Go1 joystick", code: shader });
+        const buffers = [
+            this.physics.bodies,
+            this.actions,
+            this.results,
+            this.physics.resetMask,
+            this.physics.resetStates,
+            this.physics.targets,
+            this.history,
+            this.seed,
+        ];
+        this.passes = Object.fromEntries(
+            Object.entries({
+                initialize: [2, 3, 4, 6, 7],
+                control: [0, 1, 2, 3, 5, 6],
+                transition: [0, 1, 2, 3, 4, 6],
+                afterReset: [0, 2, 3, 6],
+            }).map(([entryPoint, indices]) => {
+                const pipeline = device.createComputePipeline({
+                    layout: "auto",
+                    compute: { module, entryPoint },
+                });
+                return [
+                    entryPoint,
+                    [
+                        pipeline,
+                        device.createBindGroup({
+                            layout: pipeline.getBindGroupLayout(0),
+                            entries: indices.map((binding) => ({
+                                binding,
+                                resource: { buffer: buffers[binding] },
+                            })),
+                        }),
+                    ],
+                ];
+            }),
+        );
+        this.reset();
+    }
+
+    private dispatch(encoder: GPUCommandEncoder, name: string) {
+        const [pipeline, group] = this.passes[name];
+        const pass = encoder.beginComputePass({ label: name });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(Math.ceil(this.numEnvs / 64));
+        pass.end();
+    }
+
+    reset(seed = 0) {
+        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+            throw new Error("seed must be a u32");
+        this.device.queue.writeBuffer(this.seed, 0, new Uint32Array([seed]));
+        const e = this.device.createCommandEncoder();
+        this.dispatch(e, "initialize");
+        this.physics.encodeReset(e);
+        this.dispatch(e, "afterReset");
+        this.device.queue.submit([e.finish()]);
+        return this.results;
+    }
+
+    encode(e: GPUCommandEncoder, beforeReset?: (encoder: GPUCommandEncoder) => void) {
+        this.dispatch(e, "control");
+        this.physics.encode(e);
+        this.dispatch(e, "transition");
+        beforeReset?.(e);
+        this.physics.encodeReset(e);
+        this.dispatch(e, "afterReset");
+    }
+
+    dispose() {
+        this.physics.dispose();
+        for (const b of [this.actions, this.results, this.history, this.seed]) b.destroy();
+    }
+}
+
+export const GO1: Task = {
+    observations: 48,
+    valueObservation: { size: 123, offset: 101, final: 224 },
+    actions: 12,
+    episodeLength: 1200,
+    create: (device, worlds) => new Go1JoystickFlatTerrain(device, worlds),
+};

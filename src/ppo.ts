@@ -27,6 +27,8 @@ export const PPO_DEFAULTS = {
 } as const;
 export interface PPOShape {
     observations: number;
+    /** Critic input width for asymmetric checkpoints. */
+    valueObservations?: number;
     actions: number;
     trajectories: number;
     minibatches: number;
@@ -66,6 +68,7 @@ const compute = (fn: (input: { id: d.v3u }) => undefined) =>
 /** All offsets are floats. Dense kernels use Flax's [input, output] ordering. */
 export function ppoLayout(shape: PPOShape) {
     const o = shape.observations,
+        v = shape.valueObservations ?? o,
         a = shape.actions;
     const n = (shape.steps * shape.trajectories) / shape.minibatches;
     const b = shape.trajectories / shape.minibatches;
@@ -76,15 +79,20 @@ export function ppoLayout(shape: PPOShape) {
         cursor = offset + size;
         return offset;
     };
-    const network = (hidden: readonly number[], output: number, samples: number) => {
-        const sizes = [o, ...hidden, output];
+    const network = (
+        inputs: number,
+        hidden: readonly number[],
+        output: number,
+        samples: number,
+    ) => {
+        const sizes = [inputs, ...hidden, output];
         return sizes.slice(1).map((width, i) => {
             const input = sizes[i];
             return { input, width, weight: reserve(input * width), bias: reserve(width), samples };
         });
     };
-    const policy = network(shape.policy, 2 * a, n);
-    const value = network(shape.value, 1, n + b);
+    const policy = network(o, shape.policy, 2 * a, n);
+    const value = network(v, shape.value, 1, n + b);
     const parameters = cursor;
     alignment = 4;
     const gradient = reserve(parameters),
@@ -93,8 +101,18 @@ export function ppoLayout(shape: PPOShape) {
     const mean = reserve(o),
         variance = reserve(o),
         deviation = reserve(o);
+    const valueNormalizer =
+        shape.valueObservations === undefined
+            ? undefined
+            : {
+                  size: v,
+                  mean: reserve(v),
+                  variance: reserve(v),
+                  deviation: reserve(v),
+              };
+    const checkpointEnd = cursor;
     const cache = (layers: typeof policy, samples: number) => {
-        const input = reserve(samples * o);
+        const input = reserve(samples * layers[0].input);
         const result = layers.map((layer) => ({
             ...layer,
             pre: reserve(samples * layer.width),
@@ -105,7 +123,7 @@ export function ppoLayout(shape: PPOShape) {
         return { input, layers: result };
     };
     const p = cache(policy, n),
-        v = cache(value, n + b);
+        critic = cache(value, n + b);
     const returns = reserve(n),
         advantage = reserve(n),
         terms = reserve(4);
@@ -124,8 +142,10 @@ export function ppoLayout(shape: PPOShape) {
         mean,
         variance,
         deviation,
+        valueNormalizer,
+        checkpointEnd,
         p,
-        v,
+        v: critic,
         returns,
         advantage,
         terms,
@@ -170,6 +190,7 @@ export class PPO {
     ) {
         for (const size of [
             shape.observations,
+            shape.valueObservations ?? shape.observations,
             shape.actions,
             shape.trajectories,
             shape.steps,
@@ -197,6 +218,12 @@ export class PPO {
         this.permutation = buffer(shape.epochs * trajectories);
         this.counters = buffer(3);
         device.queue.writeBuffer(this.memory, l.deviation * 4, new Float32Array(o).fill(1));
+        if (l.valueNormalizer)
+            device.queue.writeBuffer(
+                this.memory,
+                l.valueNormalizer.deviation * 4,
+                new Float32Array(l.valueNormalizer.size).fill(1),
+            );
         this.groups = Array.from({ length: shape.epochs * shape.minibatches }, (_, batch) => {
             const uniform = device.createBuffer({
                 size: 16,
@@ -719,6 +746,8 @@ export class PPO {
         timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
         observe?: (stage: string, batch: number) => void,
     ): void {
+        if (this.layout.valueNormalizer)
+            throw new Error("PPO update does not yet consume a separate value observation");
         if (
             !Number.isInteger(first) ||
             !Number.isInteger(end) ||
