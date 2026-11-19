@@ -132,7 +132,7 @@ struct TaskAllocation {
     Params *params = nullptr;
     uint32_t *rollout = nullptr;
     unsigned rolloutSteps = 0;
-    cudaEvent_t events[6]{};
+    std::vector<cudaEvent_t> events;
     unsigned valueSteps = 0;
     ~TaskAllocation() { release(); }
     void release() {
@@ -323,20 +323,26 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
                          cudaMemcpyDeviceToHost));
         break;
     }
-    case 12:
+    case 12: {
+        const unsigned count = number(env, a[2]);
+        if (count < 2) throw std::runtime_error("Expected at least two timing markers");
+        if (t.events.size() < count) t.events.resize(count);
         for (auto &event : t.events)
             if (!event) check(cudaEventCreate(&event));
         break;
+    }
     case 13: {
         const unsigned i = number(env, a[2]);
-        if (i >= 6 || !t.events[i]) throw std::runtime_error("Invalid Go1 timing marker");
+        if (i >= t.events.size() || !t.events[i]) throw std::runtime_error("Invalid Go1 timing marker");
         check(cudaEventRecord(t.events[i], cudaStreamLegacy));
         break;
     }
     case 14: {
-        auto *ms = static_cast<float *>(data(env, a[3], napi_float32_array, 5));
-        check(cudaEventSynchronize(t.events[5]));
-        for (unsigned i = 0; i < 5; ++i)
+        const unsigned intervals = number(env, a[2]);
+        if (intervals >= t.events.size()) throw std::runtime_error("Invalid timing interval count");
+        auto *ms = static_cast<float *>(data(env, a[3], napi_float32_array, intervals));
+        check(cudaEventSynchronize(t.events[intervals]));
+        for (unsigned i = 0; i < intervals; ++i)
             check(cudaEventElapsedTime(ms + i, t.events[i], t.events[i + 1]));
         break;
     }
@@ -347,6 +353,13 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
         check(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(t.actions), &actions));
         check(napi_set_named_property(env, out, "results", results));
         check(napi_set_named_property(env, out, "actions", actions));
+        return out;
+    }
+    case 16: {
+        const unsigned i = number(env, a[2]);
+        if (i >= t.events.size()) throw std::runtime_error("Invalid Go1 timing marker");
+        napi_value out;
+        check(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(t.events[i]), &out));
         return out;
     }
     default:

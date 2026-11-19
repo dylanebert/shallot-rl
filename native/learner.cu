@@ -1081,6 +1081,13 @@ static napi_value RolloutStep(napi_env env, napi_callback_info info) {
         rolloutCapture<<<blocks(size_t(worlds) * s.o), 256, 0, cudaStreamLegacy>>>(
             s, worlds, step % s.t, stride, obs, after ? reward : -1, done, cut, result, row, terminal + sequence * s.o);
         if (!after) {
+            if (l->profiling) {
+                auto marker = get("actorStartEvent");
+                napi_valuetype type;
+                NAPI(napi_typeof(env, marker, &type));
+                if (type == napi_bigint)
+                    CUDA(cudaEventRecord(reinterpret_cast<cudaEvent_t>(pointer(env, marker)), cudaStreamLegacy));
+            }
             ActorRows layout{size_t(s.t) * s.row, s.o, s.o + s.a, 0, s.a,
                 terminal + size_t(s.trajectories) * s.o + sample * 2 * s.a, size_t(s.t) * 2 * s.a};
             l->act(worlds, result + obs, stride, actions, row, layout, {false, key, nullptr});

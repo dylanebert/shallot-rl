@@ -132,6 +132,7 @@ const Command = {
     MarkEvent: 13,
     ReadEvents: 14,
     DevicePointers: 15,
+    BorrowEvent: 16,
 } as const;
 interface Addon {
     createTask(
@@ -143,6 +144,7 @@ interface Addon {
         history: typeof H,
         params: Record<string, number>,
     ): object;
+    taskCommand(handle: object, command: typeof Command.BorrowEvent, index: number): bigint;
     taskCommand(
         handle: object,
         command: number,
@@ -210,8 +212,8 @@ export class CudaGo1Task {
         this.command(Command.WriteActions, actions);
     }
 
-    step(beforeReset?: () => void) {
-        this.runStep(beforeReset);
+    step(beforeReset?: () => void, mark?: (index: number) => void) {
+        this.runStep(beforeReset, mark);
     }
 
     private runStep(beforeReset?: () => void, mark?: (index: number) => void) {
@@ -255,14 +257,32 @@ export class CudaGo1Task {
 
     profileRetainedStep() {
         if (!this.rolloutSteps) throw new Error("Go1 rollout is not allocated");
-        this.command(Command.CreateEvents);
+        this.command(Command.CreateEvents, 6);
         const mark = (index: number) => this.command(Command.MarkEvent, index);
         this.runStep(undefined, mark);
         this.retain(0);
         mark(5);
         const ms = new Float32Array(5);
-        this.command(Command.ReadEvents, 0, ms);
+        this.command(Command.ReadEvents, ms.length, ms);
         return { control: ms[0], physics: ms[1], transition: ms[2], reset: ms[3], retain: ms[4] };
+    }
+
+    /** Allocate legacy-stream timing markers, and borrow their handles until disposal. */
+    rolloutTiming(count: number) {
+        const handle = this.handle;
+        if (!handle) throw new Error("Go1 task is disposed");
+        this.command(Command.CreateEvents, count);
+        return {
+            events: Array.from({ length: count }, (_, i) =>
+                this.addon.taskCommand(handle, Command.BorrowEvent, i),
+            ),
+            mark: (index: number) => this.command(Command.MarkEvent, index),
+            read: (intervals = count - 1) => {
+                const ms = new Float32Array(intervals);
+                this.command(Command.ReadEvents, ms.length, ms);
+                return ms;
+            },
+        };
     }
 
     readBodies() {

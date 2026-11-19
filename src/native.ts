@@ -46,6 +46,8 @@ export interface ActorArguments {
 }
 
 export interface RolloutStep {
+    /** Optional borrowed legacy-stream timing marker, recorded before actor launches. */
+    actorStartEvent?: bigint;
     worlds: number;
     step: number;
     results: bigint;
