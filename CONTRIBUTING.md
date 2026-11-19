@@ -9,7 +9,7 @@ bun run test
 ```
 
 - `bun check` and `bun run lint` are the package's checks, green on any host. `bun check` type-checks the shallot-rl sources the package imports, as shallot-rl's own check does Shallot's; a frozen install keeps their checker the lockfile's. `bun run build` and `bun run test` need linux-x86_64 and a CUDA device.
-- Depend inward on shallot-rl only: `src/` imports its types, never its runtime, so the learner loads beside any shallot-rl that has the seam. Tests import shallot-rl's float64 reference (`@dylanebert/shallot-rl/reference`).
+- The learner imports shallot-rl's types, never its runtime, so it loads beside any shallot-rl that has the seam. Tests import its float64 reference (`@dylanebert/shallot-rl/reference`). Go1's CUDA addon reads and writes shallot-gpu-physics buffers through device pointers in one CUDA context on the legacy default stream.
 - Hold the learner to that reference at its WebGPU learner's tolerance, every tensor within 1e-4 of its largest magnitude, at cartpole's and the humanoid's sizes and at training's minibatch. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.
 - Show new assertions red with their behavior broken and record the result in the commit.
 - The toolchain is NVIDIA's CUDA redistributables at the release in `cuda.json`, each archive checked by sha256; change the pin there, never by a system toolkit. The build records the prefix as the addon's rpath.
