@@ -56,7 +56,7 @@ export class ValueRollout {
             Math.ceil(bytes / storageAlignment) * storageAlignment);
         this.buffer = device.createBuffer({
             size: (unrolls - 1) * strideBytes + bytes,
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
         });
         this.groups = Array.from({ length: unrolls }, (_, i) => i).flatMap((unroll) =>
             Array.from({ length: steps + 1 }, (_, t) =>

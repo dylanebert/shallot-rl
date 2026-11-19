@@ -83,7 +83,7 @@ function backward(
             });
     }
 }
-function adam(state: NetworkState, gradient: Dense[], step: number) {
+function adam(state: NetworkState, gradient: Dense[], step: number, learningRate: number) {
     for (let layer = 0; layer < gradient.length; layer++)
         for (const key of ["weights", "bias"] as const) {
             const gs = key === "bias" ? [gradient[layer].bias] : gradient[layer].weights;
@@ -97,7 +97,7 @@ function adam(state: NetworkState, gradient: Dense[], step: number) {
                     ms[row][i] = 0.9 * ms[row][i] + 0.1 * g;
                     vs[row][i] = 0.999 * vs[row][i] + 0.001 * g * g;
                     ps[row][i] -=
-                        (0.001 * (ms[row][i] / (1 - 0.9 ** step))) /
+                        (learningRate * (ms[row][i] / (1 - 0.9 ** step))) /
                         (Math.sqrt(vs[row][i] / (1 - 0.999 ** step)) + 1e-8);
                 }
         }
@@ -126,7 +126,17 @@ export function updateStatistics(statistics: Statistics, data: Trajectory[], val
     }
     statistics.count = count;
 }
-export function referenceMinibatch(state: LearnerState, data: Trajectory[], noise: number[][]) {
+export function referenceMinibatch(
+    state: LearnerState,
+    data: Trajectory[],
+    noise: number[][],
+    {
+        learningRate = 0.001,
+        discounting = 0.995,
+        rewardScaling = 10,
+        maxGradNorm,
+    }: PPOCoefficients = {},
+) {
     const normalize = (obs: number[]) =>
         obs.map((x, i) => (x - state.statistics.mean[i]) / state.statistics.deviation[i]);
     const valueStatistics = state.valueStatistics ?? state.statistics;
@@ -160,8 +170,11 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
             const termination = (1 - transition.discount) * mask;
             const next = t === steps - 1 ? bootstrap : baseline[t + 1];
             const delta =
-                (10 * transition.reward + 0.995 * (1 - termination) * next - baseline[t]) * mask;
-            carry = delta + 0.995 * (1 - termination) * mask * 0.95 * carry;
+                (rewardScaling * transition.reward +
+                    discounting * (1 - termination) * next -
+                    baseline[t]) *
+                mask;
+            carry = delta + discounting * (1 - termination) * mask * 0.95 * carry;
             returns[t] = baseline[t] + carry;
         }
         for (let t = 0; t < steps; t++) {
@@ -169,7 +182,9 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
             const termination = (1 - transition.discount) * (1 - transition.truncation);
             const next = t === steps - 1 ? bootstrap : returns[t + 1];
             advantages.push(
-                (10 * transition.reward + 0.995 * (1 - termination) * next - baseline[t]) *
+                (rewardScaling * transition.reward +
+                    discounting * (1 - termination) * next -
+                    baseline[t]) *
                     (1 - transition.truncation),
             );
         }
@@ -239,8 +254,15 @@ export function referenceMinibatch(state: LearnerState, data: Trajectory[], nois
         );
     }
     state.step++;
-    adam(state.policy, pg, state.step);
-    adam(state.value, vg, state.step);
+    if (maxGradNorm !== undefined) {
+        const rows = [...pg, ...vg].flatMap((layer) => [...layer.weights, layer.bias]);
+        let squareSum = 0;
+        for (const row of rows) for (const g of row) squareSum += g * g;
+        const scale = maxGradNorm / Math.max(maxGradNorm, Math.sqrt(squareSum));
+        for (const row of rows) for (let i = 0; i < row.length; i++) row[i] *= scale;
+    }
+    adam(state.policy, pg, state.step, learningRate);
+    adam(state.value, vg, state.step, learningRate);
     return {
         terms: [policyLoss + valueLoss + entropyLoss, policyLoss, valueLoss, entropyLoss],
         metrics: (() => {
@@ -305,7 +327,14 @@ export function networkState(parameters: Dense[]): NetworkState {
 }
 
 /** The learner shape the fixture fills; structurally shallot-rl's PPOShape. */
-export interface ReferenceShape {
+interface PPOCoefficients {
+    learningRate?: number;
+    discounting?: number;
+    rewardScaling?: number;
+    maxGradNorm?: number;
+}
+
+export interface ReferenceShape extends PPOCoefficients {
     observations: number;
     valueObservations?: number;
     actions: number;
@@ -508,6 +537,7 @@ export function referenceUpdate(
                 state,
                 selected,
                 noise.slice(noiseOffset, noiseOffset + size * shape.steps),
+                shape,
             );
             last.metrics.forEach((value, i) => {
                 metrics[i] += value / (shape.epochs * shape.minibatches);

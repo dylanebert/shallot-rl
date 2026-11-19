@@ -17,7 +17,7 @@ export function iterationShape(task: Task) {
 
 // Policy/environment coupling and seeded device draws.
 // Integer hash streams are reproducible on one device, not JAX-key compatible.
-const random = `
+export const PPO_RANDOM_WGSL = `
 fn hash(x0:u32)->u32 { var x=x0; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; return x^(x>>16u); }
 fn uniform(x:u32)->f32 { return (f32(hash(x)>>8u)+0.5)/16777216.0; }
 fn gaussian(x:u32)->f32 { return sqrt(-2.0*log(uniform(x)))*cos(6.28318530718*uniform(x^0xa511e9b3u)); }
@@ -81,7 +81,7 @@ export class Iteration {
         device.queue.writeBuffer(state, 0, new Uint32Array([seed, 0, 0, 0]));
         const kernel = (buffers: GPUBuffer[], code: string, count: number) => {
             const module = device.createShaderModule({
-                code: `${random}\n${buffers.map((_, i) => `@group(0) @binding(${i}) var<storage,read_write> b${i}:array<u32>;`).join("\n")}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u) { let i=id.x+id.y*4194240u; ${code} }`,
+                code: `${PPO_RANDOM_WGSL}\n${buffers.map((_, i) => `@group(0) @binding(${i}) var<storage,read_write> b${i}:array<u32>;`).join("\n")}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3u) { let i=id.x+id.y*4194240u; ${code} }`,
             });
             const pipeline = device.createComputePipeline({
                 layout: "auto",

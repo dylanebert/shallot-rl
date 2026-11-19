@@ -12,7 +12,7 @@ import { gaeMean } from "./ppo-advantage";
 import { matmul, rawCompute, reduction } from "./ppo-kernels";
 import { lossFinish } from "./ppo-loss";
 import { LOSS_METRICS, lossMetrics } from "./ppo-metrics";
-import { finishAdam } from "./ppo-optimizer";
+import { adamOnly, finishAdam, gradientFinish, gradientNorm } from "./ppo-optimizer";
 import { packedMatmul, packedRead } from "./ppo-packed";
 import { packedTileFor } from "./ppo-tiles";
 
@@ -25,6 +25,24 @@ export const PPO_DEFAULTS = {
     epochs: 16,
     steps: 30,
 } as const;
+
+/** Playground's Go1JoystickFlatTerrain PPO batch and coefficients. */
+export const GO1_PPO_SHAPE = {
+    observations: 48,
+    valueObservations: 123,
+    actions: 12,
+    trajectories: 8192,
+    steps: 20,
+    minibatches: 32,
+    epochs: 4,
+    policy: [512, 256, 128],
+    value: [512, 256, 128],
+    learningRate: 3e-4,
+    discounting: 0.97,
+    rewardScaling: 1,
+    maxGradNorm: 1,
+} as const satisfies PPOShape;
+
 export interface PPOShape {
     observations: number;
     /** Critic input width for asymmetric checkpoints. */
@@ -36,6 +54,10 @@ export interface PPOShape {
     steps: number;
     policy: readonly number[];
     value: readonly number[];
+    learningRate?: number;
+    discounting?: number;
+    rewardScaling?: number;
+    maxGradNorm?: number;
 }
 
 const bindings = tgpu.bindGroupLayout({
@@ -671,18 +693,33 @@ export class PPO {
                 }
             }
         }
-        const optimizer = finishAdam(
-            l,
-            [...l.p.layers, ...l.v.layers].map((layer) => ({
-                weight: layer.weight,
-                size: (layer.input + 1) * layer.width,
-                partial: layer.partial,
-            })),
-            Math.ceil(n / 512),
-            bindings.$,
-            0,
-        );
-        add(optimizer.kernel, optimizer.count, "optimizer/finish-adam");
+        const gradients = [...l.p.layers, ...l.v.layers].map((layer) => ({
+            weight: layer.weight,
+            size: (layer.input + 1) * layer.width,
+            partial: layer.partial,
+        }));
+        const splits = Math.ceil(n / 512);
+        if (shape.maxGradNorm !== undefined) {
+            for (const part of gradients)
+                add(
+                    gradientFinish(part, l.gradient, splits, bindings.$),
+                    Math.ceil(part.size / 16) * 128,
+                    "optimizer/gradient",
+                );
+            // Split-K partials are dead once each layer's gradient has been finished.
+            const scratch = gradients[0].partial;
+            const norm = gradientNorm(l, scratch, shape.maxGradNorm, bindings.$);
+            add(norm.partials, norm.count, "optimizer/squared-norm");
+            add(norm.finish, 128, "optimizer/clip-scale");
+            add(
+                adamOnly(l, bindings.$, 0, shape.learningRate, scratch),
+                l.parameters,
+                "optimizer/adam",
+            );
+        } else {
+            const optimizer = finishAdam(l, gradients, splits, bindings.$, 0, shape.learningRate);
+            add(optimizer.kernel, optimizer.count, "optimizer/finish-adam");
+        }
     }
     /** Results rows: [action..., raw_action..., log_prob, logits...].
      * Inference shares the learner's scratch; encode calls sequentially.

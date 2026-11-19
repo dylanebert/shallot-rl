@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
-import { PPO, PPO_DEFAULTS, type PPOShape } from "../src/ppo";
+import { GO1_PPO_SHAPE, PPO, PPO_DEFAULTS, type PPOShape } from "../src/ppo";
 import {
     flatten,
     ppoFixture,
@@ -55,6 +55,18 @@ for (const [name, shape, continued, observationShift = 0] of [
             epochs: 1,
             policy: [512, 256, 128],
             value: [512, 256, 128],
+        },
+        true,
+    ],
+    [
+        "separate critic Go1 configured",
+        {
+            ...GO1_PPO_SHAPE,
+            trajectories: 4,
+            steps: 3,
+            minibatches: 1,
+            epochs: 1,
+            maxGradNorm: 0.01,
         },
         true,
     ],

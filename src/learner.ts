@@ -36,11 +36,15 @@ export interface HostParameters {
     metrics: Float32Array;
 }
 
+export type HostLearnerParameters = HostParameters & {
+    valueNormalizer?: Pick<HostParameters, "mean" | "variance" | "deviation">;
+};
+
 /** Lazy so the device learner need not read parameters back to its own actor.
  * Consume before the next update; implementations may return live device state.
  */
 export interface Parameters {
-    readHost(): Promise<HostParameters>;
+    readHost(): Promise<HostLearnerParameters>;
 }
 
 export interface Learner {

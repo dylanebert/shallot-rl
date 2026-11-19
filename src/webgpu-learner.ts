@@ -1,5 +1,5 @@
 import type {
-    HostParameters,
+    HostLearnerParameters,
     HostRolloutBatch,
     Learner,
     Parameters,
@@ -104,9 +104,10 @@ export class WebGPULearner implements Learner {
     constructor(readonly ppo: PPO) {}
     /** A live device result; consume before the next update. */
     readonly parameters: Parameters = { readHost: () => this.readParameters() };
-    private async readParameters(): Promise<HostParameters> {
+    private async readParameters(): Promise<HostLearnerParameters> {
         const p = this.ppo;
         const l = p.layout;
+        const v = l.valueNormalizer;
         const data = await readBuffers(p.device, [
             [p.memory, 0, l.parameters * 4],
             [p.memory, l.mean * 4, p.shape.observations * 4],
@@ -114,6 +115,13 @@ export class WebGPULearner implements Learner {
             [p.memory, l.deviation * 4, p.shape.observations * 4],
             [p.counters, 0, 12],
             [p.memory, l.metrics * 4, LOSS_METRICS.length * 4],
+            ...(v
+                ? ([v.mean, v.variance, v.deviation].map((start) => [
+                      p.memory,
+                      start * 4,
+                      v.size * 4,
+                  ]) as [GPUBuffer, number, number][])
+                : []),
         ]);
         let offset = 0;
         const floats = (n: number) => {
@@ -127,13 +135,20 @@ export class WebGPULearner implements Learner {
         const deviation = floats(p.shape.observations);
         const counters = new Uint32Array(data, offset, 3);
         offset += 12;
+        const metrics = floats(LOSS_METRICS.length);
+        const valueNormalizer = v && {
+            mean: floats(v.size),
+            variance: floats(v.size),
+            deviation: floats(v.size),
+        };
         return {
             weights,
             mean,
             variance,
             deviation,
             counters,
-            metrics: floats(LOSS_METRICS.length),
+            metrics,
+            ...(valueNormalizer && { valueNormalizer }),
         };
     }
     async update(batch: RolloutBatch): Promise<Parameters> {
@@ -154,6 +169,9 @@ export class WebGPULearner implements Learner {
         const value = await parameters.readHost();
         const p = this.ppo;
         const l = p.layout;
+        const layout = l.valueNormalizer;
+        const stats = value.valueNormalizer;
+        if (layout && !stats) throw new Error("Learner returned no critic normalizer");
         for (const [offset, data] of [
             [0, value.weights],
             [l.mean, value.mean],
@@ -162,6 +180,9 @@ export class WebGPULearner implements Learner {
             [l.metrics, value.metrics],
         ] as const)
             p.device.queue.writeBuffer(p.memory, offset * 4, data);
+        if (layout && stats)
+            for (const key of ["mean", "variance", "deviation"] as const)
+                p.device.queue.writeBuffer(p.memory, layout[key] * 4, stats[key]);
         p.device.queue.writeBuffer(p.counters, 0, value.counters);
     }
     // PPO belongs to the actor, which also uses it for inference and checkpoints.

@@ -8,6 +8,8 @@ export type AdvantageShape = {
     observations: number;
     actions: number;
     minibatches: number;
+    discounting?: number;
+    rewardScaling?: number;
 };
 export type AdvantageLayout = {
     n: number;
@@ -22,6 +24,8 @@ export type AdvantageLayout = {
 /** Producer/reduction fusion: sum each trajectory's already-resident advantages. */
 export function gaeMean(shape: AdvantageShape, l: AdvantageLayout, bound: unknown, fused = true) {
     const { trajectories, steps: t, observations: o, actions: a } = shape;
+    const discounting = shape.discounting ?? 0.995;
+    const rewardScaling = shape.rewardScaling ?? 10;
     const tree = tgpu.workgroupVar(d.arrayOf(d.f32, 128));
     const kernel = rawCompute(`{
         let sequence=id.x;var sum=0.0;
@@ -31,12 +35,12 @@ export function gaeMean(shape: AdvantageShape, l: AdvantageLayout, bound: unknow
             for(var reverse=0u;reverse<${t}u;reverse++){
                 let time=${t - 1}u-reverse;let sample=sequence*${t}u+time;
                 let offset=(index*${t}u+time)*${l.row}u+${o + a}u;
-                let reward=10.0*bound.rollout[offset+1u];let mask=1.0-bound.rollout[offset+3u];
+                let reward=${rewardScaling}f*bound.rollout[offset+1u];let mask=1.0-bound.rollout[offset+3u];
                 let continuation=1.0-(1.0-bound.rollout[offset+2u])*mask;
                 let value=bound.memory[${l.value}u+sample];
-                let delta=(reward+0.995*continuation*nextValue-value)*mask;
-                carry=delta+0.995*continuation*mask*0.95*carry;
-                let result=carry+value;let advantage=(reward+0.995*continuation*nextReturn-value)*mask;
+                let delta=(reward+${discounting}f*continuation*nextValue-value)*mask;
+                carry=delta+${discounting}f*continuation*mask*0.95*carry;
+                let result=carry+value;let advantage=(reward+${discounting}f*continuation*nextReturn-value)*mask;
                 bound.memory[${l.returns}u+sample]=result;bound.memory[${l.advantage}u+sample]=advantage;
                 ${fused ? "sum+=advantage;" : ""}
                 nextValue=value;nextReturn=result;
