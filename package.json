@@ -10,6 +10,9 @@
     "exports": {
         ".": "./src/index.ts",
         "./reference": "./src/ppo-reference.ts",
+        "./humanoid-task": "./src/humanoid-task.ts",
+        "./testing/humanoid": "./tests/humanoid-backend.ts",
+        "./testing/humanoid-deploy": "./tests/humanoid-deploy.ts",
         "./testing/cartpole": "./tests/cartpole-backend.ts",
         "./testing/go1": "./tests/go1-backend.ts"
     },
@@ -17,6 +20,10 @@
         "src",
         "!src/**/*.test.ts",
         "tests/cartpole-backend.ts",
+        "tests/humanoid-backend.ts",
+        "tests/humanoid-reference.ts",
+        "tests/fixtures/humanoid-rates.json",
+        "tests/humanoid-deploy.ts",
         "tests/reference.ts",
         "tests/go1-backend.ts",
         "tests/go1-distribution.ts",

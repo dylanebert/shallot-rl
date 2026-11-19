@@ -15,6 +15,7 @@ import {
 } from "@dylanebert/shallot-gpu-physics";
 import type { CPUPolicy } from "./cpu-policy";
 import { evaluateHumanoidCPU } from "./humanoid-cpu";
+import { HUMANOID_RESULT as R, HUMANOID_TASK as T } from "./humanoid-task";
 
 export async function runStandardHumanoid(
     policy: CPUPolicy,
@@ -39,7 +40,7 @@ export async function runStandardHumanoid(
     const snapshot = world.snapshot();
     const model = humanoidModel();
     const rows = () => {
-        const out = new Float32Array(14 * BODY_LAYOUT.stride);
+        const out = new Float32Array(model.bodies.length * BODY_LAYOUT.stride);
         const t = world.storage(Transform);
         entities.forEach((e, b) => {
             const q = [
@@ -84,29 +85,29 @@ export async function runStandardHumanoid(
         for (let episode = 0; episode < episodes; episode++) {
             world.restore(snapshot);
             let total = 0;
-            for (let step = 1; step <= 1500; step++) {
-                const obs = evaluateHumanoidCPU(rows(), new Float32Array(21)).obs;
+            for (let step = 1; step <= T.episodeLength; step++) {
+                const obs = evaluateHumanoidCPU(rows(), new Float32Array(T.actions)).obs;
                 const action = policy.actions(obs);
                 applyHumanoidActions(world, entities, action);
                 world.tick();
                 const body = rows();
                 const result = evaluateHumanoidCPU(body, action);
                 total += result.reward;
-                const frame = new Float32Array(body.length + 21 + 139);
+                const frame = new Float32Array(body.length + T.actions + R.stride);
                 frame.set(body);
                 frame.set(action, body.length);
-                const base = body.length + 21;
+                const base = body.length + T.actions;
                 frame.set(result.obs, base);
-                frame.set(obs, base + 67);
-                frame[base + 134] = result.reward;
+                frame.set(obs, base + R.finalObservation);
+                frame[base + R.reward] = result.reward;
                 const ints = new Uint32Array(frame.buffer);
-                ints[base + 135] = Number(result.invalid);
-                ints[base + 136] = Number(step === 1500);
-                ints[base + 137] = step;
+                ints[base + R.terminated] = Number(result.invalid);
+                ints[base + R.truncated] = Number(step === T.episodeLength);
+                ints[base + R.steps] = step;
                 record?.(new Uint8Array(frame.buffer));
                 if (result.invalid) world.restore(snapshot);
             }
-            returns.push(total / 1500);
+            returns.push(total / T.episodeLength);
         }
         return returns;
     } finally {

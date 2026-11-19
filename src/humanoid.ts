@@ -1,38 +1,18 @@
 import { BODY_LAYOUT, HumanoidBatch, humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
 import { humanoidRates } from "./humanoid-rates";
+import { HUMANOID_RESULT as R, HUMANOID_TASK as T } from "./humanoid-task";
 import type { Task } from "./task";
 
 const Result = d.struct({
-    observation: d.arrayOf(d.f32, 67),
-    finalObservation: d.arrayOf(d.f32, 67),
+    observation: d.arrayOf(d.f32, T.observations),
+    finalObservation: d.arrayOf(d.f32, T.observations),
     reward: d.f32,
     terminated: d.u32,
     truncated: d.u32,
     steps: d.u32,
     state: d.u32,
 });
-// XML qpos order, not actuator order (abdomen and ankles differ).
-const order = [1, 0, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 14, 13, 15, 16, 17, 18, 19, 20];
-// Relative Euler chart: remove the authored parent-to-child rest rotation.
-// Singles retain the principal signed twist about their XML axis. For groups,
-// decompose about first / middle / last XML axes; a two-axis group completes
-// the basis with last × first and discards that middle swing coordinate.
-// This names a projection, not a recovered MuJoCo qpos off its hinge manifold.
-const groups = [
-    [1, 0],
-    [2],
-    [3, 4, 5],
-    [6],
-    [8, 7],
-    [9, 10, 11],
-    [12],
-    [14, 13],
-    [15, 16],
-    [17],
-    [18, 19],
-    [20],
-];
 type V = readonly number[];
 const cross = (a: V, b: V) => [
     a[1] * b[2] - a[2] * b[1],
@@ -58,7 +38,9 @@ const norm = (v: V) => v.map((x) => x / Math.hypot(...v));
 function shader() {
     const { stride, position: p, rotation: q, linearVelocity: v, angularVelocity: w } = BODY_LAYOUT;
     const n = model.bodies.length;
-    const jointCode = groups
+    const { layout: L, reward, termination } = T;
+    const jointOrder = T.jointGroups.flat();
+    const jointCode = T.jointGroups
         .map((group) => {
             const first = model.motors[group[0]],
                 last = model.motors[group[group.length - 1]];
@@ -70,7 +52,7 @@ function shader() {
                     ? norm(cross(a, c)).map((x) => x * model.motors[group[1]].sign)
                     : norm(cross(c, a));
             const handed = dot(cross(a, b), c);
-            const names = group.map((i) => order.indexOf(i));
+            const names = group.map((i) => jointOrder.indexOf(i));
             const angle =
                 group.length === 1
                     ? `let t=dot(rel.xyz,${literal(c)}); o[${names[0]}]=atan2(2.0*rel.w*t,rel.w*rel.w-t*t);`
@@ -90,11 +72,11 @@ function shader() {
             let lastAxis=wideRotate(qb,${wideLiteral(last.axis)});
             ${
                 group.length === 1
-                    ? `let rate=wideDot(omega,lastAxis);o[${46 + names[0]}]=rate.hi+rate.lo;`
+                    ? `let rate=wideDot(omega,lastAxis);o[${L.jointRates + names[0]}]=rate.hi+rate.lo;`
                     : `let firstAxis=wideRotate(qa,${wideLiteral(first.axis)});
             let rates=wideRates(firstAxis,lastAxis,omega,${group.length === 3 ? model.motors[group[1]].sign.toFixed(1) : "1.0"});
-            o[${46 + names[0]}]=rates.x;o[${46 + names.at(-1)!}]=rates.z;
-            ${group.length === 3 ? `o[${46 + names[1]}]=rates.y;` : ""}`
+            o[${L.jointRates + names[0]}]=rates.x;o[${L.jointRates + names.at(-1)!}]=rates.z;
+            ${group.length === 3 ? `o[${L.jointRates + names[1]}]=rates.y;` : ""}`
             }
         }`;
         })
@@ -122,41 +104,41 @@ fn angular(world:u32,b:u32)->vec3f{return vector(world,b,${w}u);}
 fn linear(world:u32,b:u32)->vec3f{return vector(world,b,${v}u);}
 fn origin(world:u32,b:u32)->vec3f{let centers=array<vec3f,${n}>(${model.bodies.map((b) => literal(b.center)).join(",")});return vector(world,b,${p}u)-rot(quat(world,b),centers[b]);}
 fn zup(v:vec3f)->vec3f{return vec3f(v.x,-v.z,v.y);}
-fn observation(world:u32)->array<f32,67>{
- rateZero=results[world*139u+138u]; // reserved state word, initialized to zero
- var o:array<f32,67>;
+fn observation(world:u32)->array<f32,${T.observations}>{
+ rateZero=results[world*${R.stride}u+${R.state}u]; // reserved state word, initialized to zero
+ var o:array<f32,${T.observations}>;
  ${jointCode}
- let torso=quat(world,1u); let pos=origin(world,1u);
- o[21]=(pos+rot(torso,vec3f(0,0,0.19))).y;
+ let torso=quat(world,${T.torso}u); let pos=origin(world,${T.torso}u);
+ o[${L.headHeight}]=(pos+rot(torso,vec3f(${T.head.join(",")}))).y;
  // Jointless hands/head are welded into their parent's body in the translation.
- let extremities=array<vec3f,4>(origin(world,13u)+rot(quat(world,13u),vec3f(0.18,-0.18,0.18)),origin(world,9u),origin(world,11u)+rot(quat(world,11u),vec3f(0.18,0.18,0.18)),origin(world,6u));
- for(var k=0u;k<4u;k++){let e=rot(qi(torso),extremities[k]-pos);for(var j=0u;j<3u;j++){o[22u+3u*k+j]=e[j];}}
+ let extremities=array<vec3f,${T.extremities.length}>(${T.extremities.map((point) => `origin(world,${point.body}u)${"offset" in point ? `+rot(quat(world,${point.body}u),vec3f(${point.offset.join(",")}))` : ""}`).join(",")});
+ for(var k=0u;k<${T.extremities.length}u;k++){let e=rot(qi(torso),extremities[k]-pos);for(var j=0u;j<3u;j++){o[${L.extremities}u+3u*k+j]=e[j];}}
  let vertical=rot(qi(torso),vec3f(0,1,0));
  var com=vec3f(0); ${com} com=zup(com/${model.bodies.reduce((s, b) => s + b.mass, 0).toExponential(12)});
  // Root qvel: body-origin translation in global z-up, angular velocity in torso frame.
- let root= zup(linear(world,1u)-cross(angular(world,1u),rot(torso,${literal(model.bodies[1].center)})));
- let spin=rot(qi(torso),angular(world,1u));
- for(var j=0u;j<3u;j++){o[34u+j]=vertical[j];o[37u+j]=com[j];o[40u+j]=root[j];o[43u+j]=spin[j];}
+ let root= zup(linear(world,${T.torso}u)-cross(angular(world,${T.torso}u),rot(torso,${literal(model.bodies[T.torso].center)})));
+ let spin=rot(qi(torso),angular(world,${T.torso}u));
+ for(var j=0u;j<3u;j++){o[${L.vertical}u+j]=vertical[j];o[${L.comVelocity}u+j]=com[j];o[${L.rootVelocity}u+j]=root[j];o[${L.torsoSpin}u+j]=spin[j];}
  return o;
 }
-fn observe(world:u32){let o=observation(world);for(var j=0u;j<67u;j++){results[world*139u+j]=bitcast<u32>(o[j]);}}
-@compute @workgroup_size(64) fn initialize(@builtin(global_invocation_id) id:vec3u){let world=id.x;if(world>=arrayLength(&mask)){return;} mask[world]=1u;for(var j=0u;j<139u;j++){results[world*139u+j]=0u;}}
+fn observe(world:u32){let o=observation(world);for(var j=0u;j<${T.observations}u;j++){results[world*${R.stride}u+j]=bitcast<u32>(o[j]);}}
+@compute @workgroup_size(64) fn initialize(@builtin(global_invocation_id) id:vec3u){let world=id.x;if(world>=arrayLength(&mask)){return;} mask[world]=1u;for(var j=0u;j<${R.stride}u;j++){results[world*${R.stride}u+j]=0u;}}
 @compute @workgroup_size(64) fn afterReset(@builtin(global_invocation_id) id:vec3u){let world=id.x;if(world>=arrayLength(&mask)){return;}if(mask[world]!=0u){observe(world);}}
 @compute @workgroup_size(64) fn evaluate(@builtin(global_invocation_id) id:vec3u){
- let world=id.x;if(world>=arrayLength(&mask)){return;}let base=world*139u;let o=observation(world);
+ let world=id.x;if(world>=arrayLength(&mask)){return;}let base=world*${R.stride}u;let o=observation(world);
  var invalid=false;
  for(var b=1u;b<${n}u;b++){for(var j=0u;j<4u;j++){
- let bits=bitcast<u32>(bodies[row(world,b)+${q}u+j]);invalid=invalid||((bits&0x7fffffffu)>0x7f800000u);
- if(j<3u){let lanes=array<u32,3>(${p}u,${v}u,${w}u);for(var k=0u;k<3u;k++){let bits=bitcast<u32>(bodies[row(world,b)+lanes[k]+j]);invalid=invalid||((bits&0x7fffffffu)>0x7f800000u);}}
+ let bits=bitcast<u32>(bodies[row(world,b)+${termination.quaternion}u+j]);invalid=invalid||((bits&0x7fffffffu)>0x7f800000u);
+ if(j<3u){let lanes=array<u32,3>(${termination.vectors.map((offset) => `${offset}u`).join(",")});for(var k=0u;k<3u;k++){let bits=bitcast<u32>(bodies[row(world,b)+lanes[k]+j]);invalid=invalid||((bits&0x7fffffffu)>0x7f800000u);}}
  }}
- for(var j=0u;j<67u;j++){results[base+j]=bitcast<u32>(o[j]);results[base+67u+j]=bitcast<u32>(o[j]);}
- let height=max(0.0,(1.4-o[21])/0.35);let standing=exp(-2.302585092994046*height*height);
- let upright=clamp((o[36]+1.0)/1.9,0.0,1.0);
- var control=0.0;for(var j=0u;j<21u;j++){let a=actions[world*21u+j];control+=max(0.0,1.0-a*a);}control=(4.0+control/21.0)/5.0;
- let speed=length(vec2f(o[37],o[38]));let moving=(5.0*clamp(speed,0.0,1.0)+1.0)/6.0;
- results[base+134u]=bitcast<u32>(select(standing*upright*control*moving,0.0,invalid));
- results[base+135u]=u32(invalid);results[base+137u]++;let truncated=results[base+137u]>=1500u;results[base+136u]=u32(truncated);
- mask[world]=u32(invalid||truncated);if(mask[world]!=0u){results[base+137u]=0u;}
+ for(var j=0u;j<${T.observations}u;j++){results[base+j]=bitcast<u32>(o[j]);results[base+${R.finalObservation}u+j]=bitcast<u32>(o[j]);}
+ let height=max(0.0,(${reward.standHeight}-o[${L.headHeight}])/${reward.heightMargin});let standing=exp(-${reward.standFalloff}*height*height);
+ let upright=clamp((o[${L.vertical + 2}]+1.0)/${reward.uprightMargin},0.0,1.0);
+ var control=0.0;for(var j=0u;j<${T.actions}u;j++){let a=actions[world*${T.actions}u+j];control+=max(0.0,1.0-a*a);}control=(${reward.controlBaseline.toFixed(1)}+control/${T.actions.toFixed(1)})/${(reward.controlBaseline + 1).toFixed(1)};
+ let speed=length(vec2f(o[${L.comVelocity}],o[${L.comVelocity + 1}]));let moving=(${reward.moveWeight.toFixed(1)}*clamp(speed,0.0,${reward.targetSpeed.toFixed(1)})+1.0)/${(reward.moveWeight + 1).toFixed(1)};
+ results[base+${R.reward}u]=bitcast<u32>(select(standing*upright*control*moving,${termination.reward.toFixed(1)},invalid));
+ results[base+${R.terminated}u]=u32(invalid);results[base+${R.steps}u]++;let truncated=results[base+${R.steps}u]>=${T.episodeLength}u;results[base+${R.truncated}u]=u32(truncated);
+ mask[world]=u32(invalid||truncated);if(mask[world]!=0u){results[base+${R.steps}u]=0u;}
 }`;
 }
 
@@ -178,7 +160,7 @@ export class HumanoidWalk {
                 size,
                 usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
             });
-        this.actions = buffer(numEnvs * 21 * 4);
+        this.actions = buffer(numEnvs * T.actions * 4);
         this.results = buffer(numEnvs * d.sizeOf(Result));
         const module = device.createShaderModule({ code: shader() });
         const layout = device.createBindGroupLayout({
@@ -209,7 +191,7 @@ export class HumanoidWalk {
         pass.dispatchWorkgroups(Math.ceil(this.numEnvs / 64));
         pass.end();
     }
-    reset(seed = 0): GPUBuffer {
+    reset(seed: number = T.reset.defaultSeed): GPUBuffer {
         if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
             throw new Error("seed must be a u32");
         const e = this.device.createCommandEncoder();
@@ -239,8 +221,8 @@ export class HumanoidWalk {
     }
 }
 export const HUMANOID: Task = {
-    observations: 67,
-    actions: 21,
-    episodeLength: 1500,
+    observations: T.observations,
+    actions: T.actions,
+    episodeLength: T.episodeLength,
     create: (device, worlds) => new HumanoidWalk(device, worlds),
 };

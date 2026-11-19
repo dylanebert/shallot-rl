@@ -1,8 +1,9 @@
 // CPU observation and reward for standard-physics policy replay.
 // Playground humanoid.py at d59156e0; geometry/inertia from the translated model.
 import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics";
+import { HUMANOID_TASK as T } from "./humanoid-task";
 
-type V = number[];
+type V = readonly number[];
 const dot = (a: V, b: V) => a.reduce((s, x, i) => s + x * b[i], 0);
 const cross = (a: V, b: V) => [
     a[1] * b[2] - a[2] * b[1],
@@ -35,73 +36,15 @@ const apply = (m: number[][], v: V) => m.map((row) => dot(row, v));
 const rotate = (q: V, v: V) => apply(matrix(q), v);
 const zup = (v: V) => [v[0], -v[2], v[1]];
 const model = humanoidModel();
-// XML body indices after jointless bodies are welded. Axes are authored in
-// child frames, in qpos order, and normalized as MuJoCo normalizes them.
-const joints: [number, number, V[]][] = [
-    [
-        1,
-        2,
-        [
-            [0, 0, 1],
-            [0, 1, 0],
-        ],
-    ],
-    [2, 3, [[1, 0, 0]]],
-    [
-        3,
-        4,
-        [
-            [1, 0, 0],
-            [0, 0, 1],
-            [0, 1, 0],
-        ],
-    ],
-    [4, 5, [[0, -1, 0]]],
-    [
-        5,
-        6,
-        [
-            [0, 1, 0],
-            [1, 0, 0.5],
-        ],
-    ],
-    [
-        3,
-        7,
-        [
-            [-1, 0, 0],
-            [0, 0, -1],
-            [0, 1, 0],
-        ],
-    ],
-    [7, 8, [[0, -1, 0]]],
-    [
-        8,
-        9,
-        [
-            [0, 1, 0],
-            [1, 0, 0.5],
-        ],
-    ],
-    [
-        1,
-        10,
-        [
-            [2, 1, 1],
-            [0, -1, 1],
-        ],
-    ],
-    [10, 11, [[0, -1, 1]]],
-    [
-        1,
-        12,
-        [
-            [2, -1, 1],
-            [0, 1, 1],
-        ],
-    ],
-    [12, 13, [[0, -1, -1]]],
-];
+const joints = T.jointGroups.map((group) => {
+    const { a: parent, b: child } = model.motors[group[0]];
+    const rest = multiply(conjugate(model.bodies[parent].rotation), model.bodies[child].rotation);
+    const axes = group.map((i) => {
+        const motor = model.motors[i];
+        return motor.frame === "a" ? rotate(conjugate(rest), motor.axis) : motor.axis;
+    });
+    return { parent, child, rest, axes };
+});
 export function evaluateHumanoidCPU(rows: Float32Array, action: Float32Array) {
     const field = (b: number, offset: number, n = 3) =>
         Array.from(
@@ -114,12 +57,7 @@ export function evaluateHumanoidCPU(rows: Float32Array, action: Float32Array) {
         sub(field(b, BODY_LAYOUT.position), rotate(q(b), model.bodies[b].center));
     const angles: number[] = [],
         rates: number[] = [];
-    for (const [parent, child, raw] of joints) {
-        const axes = raw.map(unit);
-        const rest =
-            child === 2 || child === 3
-                ? [0, -0.002 / Math.sqrt(1.000004), 0, 1 / Math.sqrt(1.000004)]
-                : [0, 0, 0, 1];
+    for (const { parent, child, rest, axes } of joints) {
         const relative = multiply(conjugate(rest), multiply(conjugate(q(parent)), q(child)));
         if (axes.length === 1) {
             const projection = dot(relative.slice(0, 3), axes[0]);
@@ -168,16 +106,15 @@ export function evaluateHumanoidCPU(rows: Float32Array, action: Float32Array) {
                 );
         }
     }
-    const torso = q(1),
-        torsoPos = origin(1),
+    const torso = q(T.torso),
+        torsoPos = origin(T.torso),
         inverse = conjugate(torso);
-    const head = add(torsoPos, rotate(torso, [0, 0, 0.19]));
-    const extremities = [
-        add(origin(13), rotate(q(13), [0.18, -0.18, 0.18])),
-        origin(9),
-        add(origin(11), rotate(q(11), [0.18, 0.18, 0.18])),
-        origin(6),
-    ].flatMap((p) => rotate(inverse, sub(p, torsoPos)));
+    const head = add(torsoPos, rotate(torso, T.head));
+    const extremities = T.extremities.flatMap((point) => {
+        const p = origin(point.body);
+        const landmark = "offset" in point ? add(p, rotate(q(point.body), point.offset)) : p;
+        return rotate(inverse, sub(landmark, torsoPos));
+    });
     const vertical = rotate(inverse, [0, 1, 0]);
     let com = [0, 0, 0],
         mass = 0;
@@ -186,25 +123,45 @@ export function evaluateHumanoidCPU(rows: Float32Array, action: Float32Array) {
         com = add(com, scale(velocity(b), model.bodies[b].mass));
     }
     com = zup(scale(com, 1 / mass));
-    const root = zup(sub(velocity(1), cross(omega(1), rotate(torso, model.bodies[1].center))));
-    const obs = [
-        ...angles,
-        head[1],
-        ...extremities,
-        ...vertical,
-        ...com,
-        ...root,
-        ...rotate(inverse, omega(1)),
-        ...rates,
-    ];
-    const standing = Math.exp(-Math.log(10) * (Math.max(0, 1.4 - head[1]) / 0.35) ** 2);
-    const upright = Math.max(0, Math.min(1, (vertical[2] + 1) / 1.9));
+    const root = zup(
+        sub(velocity(T.torso), cross(omega(T.torso), rotate(torso, model.bodies[T.torso].center))),
+    );
+    const obs = new Array<number>(T.observations);
+    const L = T.layout;
+    obs[L.headHeight] = head[1];
+    for (const [offset, lanes] of [
+        [L.jointAngles, angles],
+        [L.extremities, extremities],
+        [L.vertical, vertical],
+        [L.comVelocity, com],
+        [L.rootVelocity, root],
+        [L.torsoSpin, rotate(inverse, omega(T.torso))],
+        [L.jointRates, rates],
+    ] as const)
+        lanes.forEach((value, i) => {
+            obs[offset + i] = value;
+        });
+    const r = T.reward;
+    const standing = Math.exp(
+        -r.standFalloff * (Math.max(0, r.standHeight - head[1]) / r.heightMargin) ** 2,
+    );
+    const upright = Math.max(0, Math.min(1, (vertical[2] + 1) / r.uprightMargin));
     const smallControl =
-        (4 + Array.from(action).reduce((s, a) => s + Math.max(0, 1 - a * a), 0) / 21) / 5;
-    const move = (5 * Math.min(1, Math.hypot(com[0], com[1])) + 1) / 6;
+        (r.controlBaseline +
+            Array.from(action).reduce((s, a) => s + Math.max(0, 1 - a * a), 0) / T.actions) /
+        (r.controlBaseline + 1);
+    const move =
+        (r.moveWeight * Math.min(r.targetSpeed, Math.hypot(com[0], com[1])) + 1) /
+        (r.moveWeight + 1);
     const invalid = model.bodies.some(
         (_, b) =>
-            b > 0 && [...q(b), ...field(b, 0), ...velocity(b), ...omega(b)].some(Number.isNaN),
+            b >= T.termination.firstBody &&
+            (field(b, T.termination.quaternion, 4).some(Number.isNaN) ||
+                T.termination.vectors.some((offset) => field(b, offset).some(Number.isNaN))),
     );
-    return { obs, reward: invalid ? 0 : standing * upright * smallControl * move, invalid };
+    return {
+        obs,
+        reward: invalid ? T.termination.reward : standing * upright * smallControl * move,
+        invalid,
+    };
 }
