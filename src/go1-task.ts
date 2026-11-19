@@ -157,6 +157,10 @@ interface Addon {
 /** Flat Go1 joystick task and its physics batch, ordered on CUDA's legacy stream. */
 export class CudaGo1Task {
     readonly physics: CudaGo1Batch;
+    readonly bodyCount = go1Model().length + 1;
+    readonly actionWidth = GO1_HOME.length;
+    readonly resultLayout = R;
+    readonly episodeSteps = task.episodeSteps;
     private readonly addon: Addon;
     private handle?: object;
     private readonly bodyWords: number;
