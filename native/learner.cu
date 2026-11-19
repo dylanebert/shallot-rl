@@ -441,6 +441,8 @@ T* device(size_t count) {
 }
 static unsigned blocks(size_t count, int width = 256) { return (unsigned)((count + width - 1) / width); }
 
+#include "actor.cuh"
+
 struct Layer {
     std::string name;
     int input, width;
@@ -467,6 +469,7 @@ struct Learner {
     uint32_t step = 0;
     cublasLtHandle_t lt;
     cudaStream_t stream;
+    cudaEvent_t acted;
     void* workspace;
     std::vector<Gemm*> gemms;
     // SHALLOT_RL_CUDA_PROFILE=1: an event before each launch, the last update's GPU ms per label.
@@ -522,6 +525,7 @@ struct Learner {
     Learner(Shape shape, const std::vector<int>& p, const std::vector<int>& v) : s(shape) {
         LT(cublasLtCreate(&lt));
         CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        CUDA(cudaEventCreateWithFlags(&acted, cudaEventDisableTiming));
         CUDA(cudaMalloc(&workspace, WORKSPACE));
         policy = network("policy", p, 2 * s.a, s.n, s.o);
         value = network("value", v, 1, s.n + s.b, s.v ? s.v : s.o);
@@ -666,6 +670,30 @@ struct Learner {
         profile["host enqueue"] = enqueue;
         profile["host update"] = since(start);
     }
+    void act(int worlds, const float* observations, int stride, float* actions, float* output,
+             ActorRows layout, ActorNoise noise) {
+        for (int first = 0; first < worlds;) {
+            int rows = std::min(std::min(s.n, worlds - first), 65535 * ACTOR_TILE);
+            actorInput<<<blocks(size_t(rows) * s.o), 256, 0, cudaStreamLegacy>>>(
+                rows, s.o, stride, observations + size_t(first) * stride, mean, deviation, input);
+            const float* x = input;
+            for (const Layer& layer : policy) {
+                dim3 threads(ACTOR_TILE, ACTOR_TILE);
+                dim3 tiles(blocks(layer.width, ACTOR_TILE), blocks(rows, ACTOR_TILE));
+                actorDense<<<tiles, threads, 0, cudaStreamLegacy>>>(
+                    rows, layer.input, layer.width, x, weights + layer.weight, weights + layer.bias,
+                    &layer != &policy.back(), layer.pre);
+                x = layer.pre;  // Leave the last update's logits (policy.back().act) intact.
+            }
+            actorSample<<<blocks(rows), 256, 0, cudaStreamLegacy>>>(rows, s.a, first, x, noise, actions, output, layout);
+            first += rows;
+        }
+        CUDA(cudaGetLastError());
+        // A subsequent update may reuse activations and write the live policy parameters.
+        CUDA(cudaEventRecord(acted, cudaStreamLegacy));
+        CUDA(cudaStreamWaitEvent(stream, acted, 0));
+    }
+
     ~Learner() {
         for (Gemm* g : gemms) g->destroy(), delete g;
         for (cudaEvent_t e : events) cudaEventDestroy(e);
@@ -676,6 +704,7 @@ struct Learner {
                                           stats, clipPartials, partials, columns, ones, workspace, criticRows, criticInput,
                                           criticMean, criticVariance, criticDeviation})
             cudaFree(p);
+        cudaEventDestroy(acted);
         cudaStreamDestroy(stream);
         cublasLtDestroy(lt);
     }
@@ -740,12 +769,12 @@ static napi_value hostArray(napi_env env, const void* source, size_t count, napi
     NAPI(napi_create_typedarray(env, type, count, buffer, 0, &array));
     return array;
 }
-template <size_t N>
+template <size_t N, size_t Minimum = N>
 static std::vector<napi_value> arguments(napi_env env, napi_callback_info info) {
     size_t argc = N;
     std::vector<napi_value> argv(N);
     NAPI(napi_get_cb_info(env, info, &argc, argv.data(), nullptr, nullptr));
-    if (argc != N) throw std::runtime_error("wrong argument count");
+    if (argc < Minimum) throw std::runtime_error("wrong argument count");
     return argv;
 }
 static Learner* unwrap(napi_env env, napi_value value) {
@@ -928,6 +957,76 @@ static napi_value Read(napi_env env, napi_callback_info info) {
     });
 }
 
+static bool isUndefined(napi_env env, napi_value value) {
+    if (!value) return true;
+    napi_valuetype type;
+    NAPI(napi_typeof(env, value, &type));
+    return type == napi_undefined;
+}
+
+static float* pointer(napi_env env, napi_value value) {
+    uint64_t ptr;
+    bool exact;
+    NAPI(napi_get_value_bigint_uint64(env, value, &ptr, &exact));
+    if (!exact || !ptr || ptr % alignof(float)) throw std::runtime_error("Invalid CUDA device pointer");
+    return reinterpret_cast<float*>(ptr);
+}
+
+static napi_value Act(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto argv = arguments<3, 2>(env, info);
+        auto* l = unwrap(env, argv[0]);
+        auto args = argv[1];
+        auto get = [&](const char* name) { return property(env, args, name); };
+        auto word = [&](const char* name) { return integer(env, get(name)); };
+        auto key = [&](const char* name) {
+            uint32_t result;
+            NAPI(napi_get_value_uint32(env, get(name), &result));
+            return result;
+        };
+        int worlds = word("worlds"), stride = word("observationStride"), offset = word("observationOffset");
+        ActorRows layout{word("outputStride"), word("rawOffset"), word("logProbabilityOffset"),
+                         word("meanOffset"), word("logitOffset")};
+        if (worlds <= 0 || offset < 0 || stride < l->s.o || offset > stride - l->s.o ||
+            layout.stride < l->s.a || layout.raw < 0 || layout.raw > layout.stride - l->s.a ||
+            layout.mean < 0 || layout.mean > layout.stride - l->s.a ||
+            layout.logit < 0 || layout.logit > layout.stride - l->s.a ||
+            layout.logProbability < 0 || layout.logProbability >= layout.stride)
+            throw std::runtime_error("Invalid actor row layout");
+        bool deterministic;
+        NAPI(napi_get_value_bool(env, get("deterministic"), &deterministic));
+        ActorNoise noise{deterministic, hash(key("seed") ^ key("counter")) ^ key("step"), nullptr};
+        if (!isUndefined(env, argv[2])) noise.draws = pointer(env, argv[2]);
+        l->act(worlds, pointer(env, get("observations")) + offset, stride, pointer(env, get("actions")),
+               pointer(env, get("output")), layout, noise);
+        napi_value undefined;
+        NAPI(napi_get_undefined(env, &undefined));
+        return undefined;
+    });
+}
+
+// Test-only device storage for observing the actor's writes and exact draws.
+static napi_value ActorTestBuffer(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto argv = arguments<2, 1>(env, info);
+        int count = integer(env, argv[0]);
+        if (count < 0) throw std::runtime_error("Invalid test buffer size");
+        if (isUndefined(env, argv[1])) {
+            float* ptr = device<float>(count);
+            CUDA(cudaMemset(ptr, 0, size_t(count) * sizeof(float)));
+            napi_value result;
+            NAPI(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(ptr), &result));
+            return result;
+        }
+        auto* ptr = pointer(env, argv[1]);
+        if (count) return download(env, ptr, count, napi_float32_array);
+        CUDA(cudaFree(ptr));
+        napi_value undefined;
+        NAPI(napi_get_undefined(env, &undefined));
+        return undefined;
+    });
+}
+
 // noise(noiseKey, first, count): entropy draws [first, first + count) as update draws them.
 static napi_value Noise(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
@@ -982,6 +1081,8 @@ NAPI_MODULE_INIT() {
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"noise", nullptr, Noise, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"act", nullptr, Act, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"actorTestBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"profile", nullptr, Profile, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},

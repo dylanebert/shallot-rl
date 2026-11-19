@@ -131,6 +131,7 @@ const Command = {
     CreateEvents: 12,
     MarkEvent: 13,
     ReadEvents: 14,
+    DevicePointers: 15,
 } as const;
 interface Addon {
     createTask(
@@ -147,7 +148,7 @@ interface Addon {
         command: number,
         arg?: number | Float32Array,
         data?: Uint32Array | Float32Array,
-    ): void;
+    ): { results: bigint; actions: bigint } | undefined;
 }
 
 /** Flat Go1 joystick task and its physics batch, ordered on CUDA's legacy stream. */
@@ -188,7 +189,12 @@ export class CudaGo1Task {
 
     private command(op: number, arg?: number | Float32Array, data?: Uint32Array | Float32Array) {
         if (!this.handle) throw new Error("Go1 task is disposed");
-        this.addon.taskCommand(this.handle, op, arg, data);
+        return this.addon.taskCommand(this.handle, op, arg, data);
+    }
+
+    /** Borrowed CUDA pointers, valid until this task is disposed. */
+    devicePointers() {
+        return this.command(Command.DevicePointers)!;
     }
 
     reset(seed = 0) {

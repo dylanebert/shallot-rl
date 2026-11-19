@@ -6,9 +6,16 @@ import type {
     PPOShape,
     RolloutBatch,
 } from "@dylanebert/shallot-rl";
-import { type Handle, type InitialState, type NativeState, native } from "./native";
+import {
+    type ActorArguments,
+    type Handle,
+    type InitialState,
+    type NativeState,
+    native,
+} from "./native";
 
 export { CudaGo1Task } from "./go1-task";
+export type { ActorArguments } from "./native";
 
 /** Brax's PPO update on cuBLASLt in float32. Its state stays on the CUDA device;
  * each update takes one host crossing of the rollout batch, as shallot-rl's seam settles.
@@ -27,6 +34,11 @@ export class CUDALearner implements Learner {
     private get live() {
         if (!this.handle) throw new Error("CUDA learner was disposed");
         return this.handle;
+    }
+    /** Enqueue on the task's legacy stream. Pointers are borrowed device storage;
+     * strides and offsets are in float32 words, and actions are packed by world. */
+    act(args: ActorArguments) {
+        native.act(this.live, args);
     }
     /** Every tensor the parity tests compare, including the last minibatch's intermediates. */
     read(): NativeState {

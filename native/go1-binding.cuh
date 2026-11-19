@@ -329,6 +329,15 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
             check(cudaEventElapsedTime(ms + i, t.events[i], t.events[i + 1]));
         break;
     }
+    case 15: {
+        napi_value out, results, actions;
+        check(napi_create_object(env, &out));
+        check(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(b.results), &results));
+        check(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(t.actions), &actions));
+        check(napi_set_named_property(env, out, "results", results));
+        check(napi_set_named_property(env, out, "actions", actions));
+        return out;
+    }
     default:
         throw std::runtime_error("Unknown Go1 task command");
     }

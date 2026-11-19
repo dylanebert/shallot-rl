@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { test as bunTest, expect } from "bun:test";
+import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
 import { GO1_PPO_SHAPE, PPO_DEFAULTS, type PPOShape } from "@dylanebert/shallot-rl";
 import {
     entropyNoise,
@@ -7,8 +8,8 @@ import {
     referenceBatch,
     referenceUpdate,
 } from "@dylanebert/shallot-rl/reference";
-import { CUDALearner } from "../src";
-import { native } from "../src/native";
+
+const test = bunTest.skipIf(!cudaAvailable());
 
 // Held to shallot-rl's float64 PPO reference at its WebGPU learner's tolerance:
 // every tensor within 1e-4 of its largest magnitude.
@@ -69,6 +70,8 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
     ["humanoid training minibatch", { ...humanoid, ...minibatch }, true, 0.2],
 ] as [string, PPOShape, boolean, number?, number[]?][])
     test(`CUDA PPO float64 parity: ${name}`, async () => {
+        const { CUDALearner } = await import("../src");
+        const { native } = await import("../src/native");
         // The learner draws its entropy noise from the batch's key; the reference takes the
         // draws it read back.
         const noiseKey = 0x9e3779b9 + name.length;
@@ -225,7 +228,8 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
 
 // The draws are shallot-rl's generator: within 4 float32 ulps of its float64 definition,
 // at the start and the end of training's humanoid draws.
-test("CUDA entropy draws: shallot-rl's counter-based generator", () => {
+test("CUDA entropy draws: shallot-rl's counter-based generator", async () => {
+    const { native } = await import("../src/native");
     const count = 16 * 32768 * 30 * humanoid.actions;
     for (const noiseKey of [0, 0x9e3779b9, 12345])
         for (const first of [0, count - 65536]) {

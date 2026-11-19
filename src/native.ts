@@ -27,7 +27,29 @@ export type InitialState = Pick<
 > &
     Partial<Pick<NativeState, "first" | "second">>;
 export type Handle = { readonly __learner: unique symbol };
+export interface ActorArguments {
+    worlds: number;
+    observations: bigint;
+    observationStride: number;
+    observationOffset: number;
+    actions: bigint;
+    output: bigint;
+    outputStride: number;
+    rawOffset: number;
+    logProbabilityOffset: number;
+    meanOffset: number;
+    logitOffset: number;
+    deterministic: boolean;
+    seed: number;
+    counter: number;
+    step: number;
+}
+
 export interface Native {
+    act(learner: Handle, args: ActorArguments, testDraws?: bigint): void;
+    actorTestBuffer(count: number): bigint;
+    actorTestBuffer(count: number, pointer: bigint): Float32Array;
+    actorTestBuffer(count: 0, pointer: bigint): void;
     gemm(
         a: Float32Array,
         b: Float32Array,
