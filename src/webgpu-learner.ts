@@ -65,6 +65,7 @@ export class DeviceRolloutBatch implements RolloutBatch {
     ) {
         this.shape = ppo.shape;
     }
+    /** Views of the mapped value staging, valid until release(). */
     async readValueObservations() {
         return this.valueRollout?.read();
     }
@@ -94,6 +95,7 @@ export class DeviceRolloutBatch implements RolloutBatch {
     }
     /** Unmaps a read batch once its update has resolved. */
     async release() {
+        await this.valueRollout?.release();
         if (!this.host) return;
         await this.host;
         this.readback.buffer().unmap();

@@ -94,34 +94,42 @@ export class ValueRollout {
         pass.end();
     }
 
-    async read(): Promise<Float32Array[]> {
-        const staging = this.device.createBuffer({
-            size: this.shardBytes,
-            usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-        });
-        try {
-            const values: Float32Array[] = [];
-            for (let unroll = 0; unroll < this.unrolls; unroll++) {
-                const e = this.device.createCommandEncoder();
-                e.copyBufferToBuffer(
-                    this.buffer,
-                    unroll * this.shardStride,
-                    staging,
-                    0,
-                    this.shardBytes,
-                );
-                this.device.queue.submit([e.finish()]);
-                await staging.mapAsync(GPUMapMode.READ);
-                values.push(new Float32Array(staging.getMappedRange().slice(0)));
-                staging.unmap();
-            }
-            return values;
-        } finally {
-            staging.destroy();
-        }
+    private staging?: GPUBuffer;
+    private mapped?: Promise<Float32Array[]>;
+    /** Views of one persistent staging buffer holding every shard, cached until release().
+     * A fresh mappable buffer per read cost 30-60 ms of Go1's 85 MB crossing on the A10G. */
+    read(): Promise<Float32Array[]> {
+        this.mapped ??= (async () => {
+            const size = this.buffer.size;
+            this.staging ??= this.device.createBuffer({
+                size,
+                usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+            });
+            const staging = this.staging;
+            const e = this.device.createCommandEncoder();
+            e.copyBufferToBuffer(this.buffer, 0, staging, 0, size);
+            this.device.queue.submit([e.finish()]);
+            await staging.mapAsync(GPUMapMode.READ);
+            const data = staging.getMappedRange();
+            return Array.from(
+                { length: this.unrolls },
+                (_, unroll) =>
+                    new Float32Array(data, unroll * this.shardStride, this.shardBytes / 4),
+            );
+        })();
+        return this.mapped;
+    }
+
+    /** Unmaps a read, detaching its views. */
+    async release() {
+        if (!this.mapped) return;
+        await this.mapped;
+        this.staging?.unmap();
+        this.mapped = undefined;
     }
 
     dispose() {
+        this.staging?.destroy();
         this.step.destroy();
         this.buffer.destroy();
     }

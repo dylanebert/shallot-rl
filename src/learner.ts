@@ -19,7 +19,8 @@ export interface RolloutBatch {
     /** Lazy, cached single readback of the batch for this iteration; the arrays
      * may view mapped memory and are valid only until update resolves. */
     readHost(): Promise<HostRolloutBatch>;
-    /** Privileged value observations, when a task has its own value input. */
+    /** Privileged value observations, when a task has its own value input; like readHost's,
+     * the arrays may view mapped memory and are valid only until update resolves. */
     readValueObservations?(): Promise<readonly Float32Array[] | undefined>;
 }
 
