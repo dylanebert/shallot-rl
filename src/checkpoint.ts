@@ -13,7 +13,7 @@ export function assertFiniteTrainingState(
     values: ArrayLike<number>,
     layout: CheckpointLayout,
     observations: number,
-    reward: { episodeReward: number; rewardPerStep: number },
+    reward?: { episodeReward: number; rewardPerStep: number },
 ): void {
     const critic = layout.valueNormalizer;
     const spans = {
@@ -37,6 +37,10 @@ export function assertFiniteTrainingState(
                 throw new Error(`Non-finite ${name}[${i}]; refusing to report evaluation reward`);
         }
     }
+    if (reward) assertFiniteEvaluation(reward);
+}
+
+export function assertFiniteEvaluation(reward: { episodeReward: number; rewardPerStep: number }) {
     for (const [name, value] of Object.entries({
         episodeReward: reward.episodeReward,
         rewardPerStep: reward.rewardPerStep,

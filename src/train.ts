@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import os from "node:os";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
-import { assertFiniteTrainingState } from "./checkpoint";
+import { assertFiniteEvaluation, assertFiniteTrainingState } from "./checkpoint";
 import { Evaluator } from "./evaluate";
+import { evaluationProgress } from "./evaluation-progress";
 import { Iteration, iterationShape } from "./iteration";
 import type { Learner, LearnerFactory } from "./learner";
 import { ppoLayout } from "./ppo";
@@ -145,8 +146,7 @@ export async function train(
         size: snapshotBytes + 16,
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
-    async function evaluate(index: number) {
-        const reward = await evaluator.run(index);
+    async function saveCheckpoint() {
         // Compact checkpoint: parameters, gradients, Adam moments, normalizer and
         // counters. No activation/rollout scratch leaves the device.
         const e = device.createCommandEncoder();
@@ -156,28 +156,11 @@ export async function train(
         await read.mapAsync(GPUMapMode.READ);
         const checkpoint = read.getMappedRange();
         try {
+            assertFiniteTrainingState(new Float32Array(checkpoint), layout, task.observations);
             await Bun.write(`${out}/checkpoint-${steps}.bin`, new Uint8Array(checkpoint).slice());
-            assertFiniteTrainingState(
-                new Float32Array(checkpoint),
-                layout,
-                task.observations,
-                reward,
-            );
         } finally {
             read.unmap();
         }
-        const wallSeconds = (performance.now() - start) / 1000;
-        const evaluation = {
-            index,
-            steps,
-            ...reward,
-            wallSeconds,
-            samplesPerSecond: steps / wallSeconds,
-        };
-        if (threshold !== undefined && reward.rewardPerStep >= threshold && firstThreshold === null)
-            firstThreshold = evaluation;
-        console.log(JSON.stringify({ evaluation }));
-        writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
         await Bun.write(
             `${out}/checkpoint-${steps}.json`,
             JSON.stringify(
@@ -189,12 +172,43 @@ export async function train(
                     layout,
                     bytes: snapshotBytes,
                     countersOffset: snapshotBytes,
-                    evaluation,
                 },
                 null,
                 2,
             ),
         );
+    }
+    async function drain() {
+        writeSync(fd, await recorder.drain());
+    }
+    let finalEvaluationWall = 0;
+    async function evaluate(index: number, reset?: () => void) {
+        const trained = index !== 0;
+        const { reward, wallSeconds, preparationSeconds } = await evaluationProgress({
+            drain: trained ? drain : undefined,
+            reset,
+            checkpoint: trained ? saveCheckpoint : undefined,
+            evaluate: async () => {
+                const reward = await evaluator.run(index);
+                assertFiniteEvaluation(reward);
+                return reward;
+            },
+            synchronize: () => device.queue.onSubmittedWorkDone(),
+            now: () => (performance.now() - start) / 1000,
+        });
+        finalEvaluationWall = wallSeconds;
+        const evaluation = {
+            index,
+            steps,
+            ...reward,
+            wallSeconds,
+            preparationSeconds,
+            samplesPerSecond: steps / wallSeconds,
+        };
+        if (threshold !== undefined && reward.rewardPerStep >= threshold && firstThreshold === null)
+            firstThreshold = evaluation;
+        console.log(JSON.stringify({ evaluation }));
+        writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
         return reward;
     }
     let learner: Learner = iteration.webgpu;
@@ -215,8 +229,18 @@ export async function train(
             steps += samples;
             let losses: Record<string, number>;
             let evaluation: Record<string, number> = {};
-            if (update % updatesPerEval === 0 || update === iterations) {
-                const reward = await evaluate(Math.ceil(update / updatesPerEval));
+            const evaluating = update % updatesPerEval === 0 || update === iterations;
+            // Reset after each Brax training epoch, keeping learner state.
+            const reset =
+                update % schedule.updatesPerReset === 0
+                    ? () =>
+                          iteration.env.reset(
+                              (seed + Math.imul(update / schedule.updatesPerReset, 0x9e3779b9)) >>>
+                                  0,
+                          )
+                    : undefined;
+            if (evaluating) {
+                const reward = await evaluate(Math.ceil(update / updatesPerEval), reset);
                 losses = reward.losses;
                 evaluation = {
                     "eval/episode_reward": reward.episodeReward,
@@ -247,20 +271,17 @@ export async function train(
             const line = JSON.stringify(record);
             console.log(line);
             writeSync(trainingMetrics, `${line}\n`);
-            writeSync(fd, await recorder.drain());
-            // Brax num_resets_per_eval=10 resets the training worlds after
-            // each training_epoch, without reinitializing policy/optimizer.
-            if (update % schedule.updatesPerReset === 0)
-                iteration.env.reset(
-                    (seed + Math.imul(update / schedule.updatesPerReset, 0x9e3779b9)) >>> 0,
-                );
+            if (!evaluating) {
+                await drain();
+                reset?.();
+            }
         }
         writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
         console.log(
             JSON.stringify({
                 firstThreshold,
                 endSteps: steps,
-                wallSeconds: (performance.now() - start) / 1000,
+                wallSeconds: finalEvaluationWall,
             }),
         );
     } finally {
