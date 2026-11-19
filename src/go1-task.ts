@@ -147,7 +147,8 @@ interface Addon {
         handle: object,
         command: number,
         arg?: number | Float32Array,
-        data?: Uint32Array | Float32Array,
+        data?: Uint32Array | Float32Array | bigint,
+        steps?: number,
     ): { results: bigint; actions: bigint } | undefined;
 }
 
@@ -296,6 +297,12 @@ export class CudaGo1Task {
         if (!this.valueSteps || !Number.isInteger(time) || time < 0 || time > this.valueSteps)
             throw new Error("Invalid Go1 value capture time");
         this.command(Command.ValueCapture, time);
+    }
+
+    /** Capture into a borrowed learner shard on the legacy stream. */
+    captureValueInto(time: number, steps: number, target: bigint) {
+        if (!this.handle) throw new Error("Go1 task is disposed");
+        this.addon.taskCommand(this.handle, Command.ValueCapture, time, target, steps);
     }
 
     readValues() {

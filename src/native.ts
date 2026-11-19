@@ -45,7 +45,33 @@ export interface ActorArguments {
     step: number;
 }
 
+export interface RolloutStep {
+    worlds: number;
+    step: number;
+    results: bigint;
+    actions: bigint;
+    resultStride: number;
+    observationOffset: number;
+    rewardOffset: number;
+    terminatedOffset: number;
+    truncatedOffset: number;
+    seed: number;
+    counter: number;
+}
+
 export interface Native {
+    rolloutStep(learner: Handle, args: RolloutStep, after: boolean): void;
+    criticShard(learner: Handle, worlds: number, chunk: number): bigint;
+    rolloutDraws(learner: Handle, seed: number, counter: number): void;
+    updateDevice(learner: Handle, worlds: number, noiseKey: number): void;
+    rolloutTestRead(learner: Handle, worlds: number, region: 0 | 2): Float32Array;
+    rolloutTestRead(learner: Handle, worlds: number, region: 1): Uint32Array;
+    rolloutTestWrite(
+        learner: Handle,
+        rollout: Float32Array,
+        permutation: Uint32Array,
+        critic: Float32Array | undefined,
+    ): void;
     act(learner: Handle, args: ActorArguments, testDraws?: bigint): void;
     actorTestBuffer(count: number): bigint;
     actorTestBuffer(count: number, pointer: bigint): Float32Array;

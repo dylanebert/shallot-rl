@@ -207,8 +207,8 @@ napi_value createTask(napi_env env, napi_callback_info info) {
 }
 
 napi_value taskCommand(napi_env env, napi_callback_info info) {
-    size_t argc = 4;
-    napi_value a[4]{};
+    size_t argc = 5;
+    napi_value a[5]{};
     check(napi_get_cb_info(env, info, &argc, a, nullptr, nullptr));
     if (argc < 2)
         throw std::runtime_error("Expected Go1 task command");
@@ -282,10 +282,21 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
     }
     case 7: {
         const unsigned time = number(env, a[2]);
-        if (!t.capture || time > t.valueSteps)
+        float* target = t.capture;
+        unsigned steps = t.valueSteps;
+        if (argc >= 5) {
+            uint64_t address;
+            bool exact;
+            check(napi_get_value_bigint_uint64(env, a[3], &address, &exact));
+            if (!exact || !address || address % alignof(float))
+                throw std::runtime_error("Invalid Go1 value capture pointer");
+            target = reinterpret_cast<float*>(address);
+            steps = number(env, a[4]);
+        }
+        if (!target || !steps || time > steps)
             throw std::runtime_error("Invalid Go1 value capture time");
         valueCapture<<<(b.worlds * valueObservations + 127) / 128, 128, 0, cudaStreamLegacy>>>(
-            b, t.capture, t.valueSteps, time);
+            b, target, steps, time);
         break;
     }
     case 8: {

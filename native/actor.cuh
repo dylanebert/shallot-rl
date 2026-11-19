@@ -1,5 +1,8 @@
 struct ActorRows {
-    int stride, raw, logProbability, mean, logit;
+    size_t stride;
+    int raw, logProbability, mean, logit;
+    float* distribution{};
+    size_t distributionStride{};
 };
 
 struct ActorNoise {
@@ -48,6 +51,8 @@ __global__ void actorSample(int worlds, int width, int first, const float* logit
     size_t base = size_t(first + i) * width;
     const float* logit = logits + size_t(i) * 2 * width;
     float* row = output + size_t(first + i) * layout.stride;
+    float* distribution = layout.distribution
+        ? layout.distribution + size_t(first + i) * layout.distributionStride : row;
     float lp = 0;
     for (int j = 0; j < width; ++j) {
         float z = actorDraw(noise, uint32_t(base + j));
@@ -57,8 +62,8 @@ __global__ void actorSample(int worlds, int width, int first, const float* logit
         float raw = mu + scale * z;
         actions[base + j] = tanhf(raw);
         row[layout.raw + j] = raw;
-        row[layout.mean + j] = mu;
-        row[layout.logit + j] = scaleLogit;
+        distribution[layout.mean + j] = mu;
+        distribution[layout.logit + j] = scaleLogit;
         float standard = raw / scale - mu / scale;
         lp += -0.5f * standard * standard - 0.9189385332046727f - logf(scale) - jacobian(raw);
     }

@@ -53,6 +53,12 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
         0,
         [0.73, 0.98, 1.1, 1.31],
     ],
+    [
+        "Go1 training minibatch",
+        { ...GO1_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
+        true,
+        0.2,
+    ],
     ["Go1 configured", { ...GO1_PPO_SHAPE, ...small }, true, 0, [0.73, 0.98, 1.1, 1.31]],
     [
         "Go1 configured with active clipping",
@@ -69,7 +75,7 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
     ["humanoid clipped ratios", { ...humanoid, ...shuffled }, true, 0, clipped],
     ["humanoid training minibatch", { ...humanoid, ...minibatch }, true, 0.2],
 ] as [string, PPOShape, boolean, number?, number[]?][])
-    test(`CUDA PPO float64 parity: ${name}`, async () => {
+    test(`CUDA PPO float64 parity: ${name} (host and device)`, async () => {
         const { CUDALearner } = await import("../src");
         const { native } = await import("../src/native");
         // The learner draws its entropy noise from the batch's key; the reference takes the
@@ -81,7 +87,7 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             new Float32Array(
                 [state.policy, state.value].flatMap((network) => network[key].flatMap(flatten)),
             );
-        const learner = new CUDALearner(shape, {
+        const initial = {
             weights: pack("parameters"),
             first: pack("first"),
             second: pack("second"),
@@ -94,54 +100,71 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
                 deviation: new Float32Array(state.valueStatistics.deviation),
             },
             counters: new Uint32Array([state.statistics.count, 0, state.step]),
-        });
-        try {
-            const batch = referenceBatch(fixture, noiseKey);
-            const worlds = shape.trajectories / 2;
-            const values =
-                shape.valueObservations === undefined
-                    ? undefined
-                    : [0, 1].map((shard) => {
-                          const rows = fixture.data.slice(shard * worlds, (shard + 1) * worlds);
-                          return new Float32Array([
-                              ...rows.flatMap((seq) =>
-                                  seq.transitions.flatMap((row) => row.valueObservation!),
-                              ),
-                              ...rows.flatMap((seq) => seq.valueTerminal!),
-                          ]);
-                      });
-            await learner.update({
-                shape,
-                readHost: async () => batch,
-                readValueObservations: async () => values,
-            });
-            const actual = learner.read();
-            const draws = native.noise(
-                noiseKey,
-                0,
-                shape.epochs * shape.trajectories * shape.steps * shape.actions,
-            );
-            fixture.noise = Array.from({ length: fixture.noise.length }, (_, i) =>
-                Array.from(draws.subarray(i * shape.actions, (i + 1) * shape.actions)),
-            );
-            const { last, metrics } = referenceUpdate(shape, fixture);
-            if (ratios && !shape.valueObservations) {
-                const sides = new Set(
-                    last.ratios.map(
-                        (r, i) =>
-                            `${r < 0.7 ? "below" : r > 1.3 ? "above" : "inside"}${last.advantages[i] < 0 ? "-" : "+"}`,
-                    ),
-                );
-                expect([...sides].sort()).toEqual([
-                    "above+",
-                    "above-",
-                    "below+",
-                    "below-",
-                    "inside+",
-                    "inside-",
-                ]);
+        };
+        const batch = referenceBatch(fixture, noiseKey);
+        const worlds = shape.trajectories / 2;
+        const values =
+            shape.valueObservations === undefined
+                ? undefined
+                : [0, 1].map((shard) => {
+                      const rows = fixture.data.slice(shard * worlds, (shard + 1) * worlds);
+                      return new Float32Array([
+                          ...rows.flatMap((seq) =>
+                              seq.transitions.flatMap((row) => row.valueObservation!),
+                          ),
+                          ...rows.flatMap((seq) => seq.valueTerminal!),
+                      ]);
+                  });
+        const run = async (path: "host" | "device") => {
+            const learner = new CUDALearner(shape, initial);
+            try {
+                if (path === "host") {
+                    await learner.update({
+                        shape,
+                        readHost: async () => batch,
+                        readValueObservations: async () => values,
+                    });
+                } else {
+                    const critic = values && new Float32Array(values[0].length * values.length);
+                    values?.forEach((shard, i) => {
+                        critic!.set(shard, i * shard.length);
+                    });
+                    learner.writeRolloutForTest(batch.rollout, batch.permutation, critic);
+                    learner.updateDevice(worlds, noiseKey);
+                }
+                return [path, learner.read()] as const;
+            } finally {
+                learner.dispose();
             }
-            const gradients = [last.pg, last.vg].flatMap((network) => network.flatMap(flatten));
+        };
+        const actuals = [await run("host"), await run("device")];
+        const draws = native.noise(
+            noiseKey,
+            0,
+            shape.epochs * shape.trajectories * shape.steps * shape.actions,
+        );
+        fixture.noise = Array.from({ length: fixture.noise.length }, (_, i) =>
+            Array.from(draws.subarray(i * shape.actions, (i + 1) * shape.actions)),
+        );
+        const { last, metrics } = referenceUpdate(shape, fixture);
+        if (ratios && !shape.valueObservations) {
+            const sides = new Set(
+                last.ratios.map(
+                    (r, i) =>
+                        `${r < 0.7 ? "below" : r > 1.3 ? "above" : "inside"}${last.advantages[i] < 0 ? "-" : "+"}`,
+                ),
+            );
+            expect([...sides].sort()).toEqual([
+                "above+",
+                "above-",
+                "below+",
+                "below-",
+                "inside+",
+                "inside-",
+            ]);
+        }
+        const gradients = [last.pg, last.vg].flatMap((network) => network.flatMap(flatten));
+        for (const [path, actual] of actuals) {
             const failures: string[] = [];
             const errors: Record<string, number> = {};
             const tensor = (label: string, values: Float32Array, reference: number[]) => {
@@ -212,17 +235,15 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             expect([...actual.counters]).toEqual([state.statistics.count, 0, state.step]);
             const worst = Object.entries(errors).sort((x, y) => y[1] - x[1]);
             console.log(
-                `CUDA PPO ${name} worst relative errors ${JSON.stringify(worst.slice(0, 3))}`,
+                `CUDA PPO ${name} (${path}) worst relative errors ${JSON.stringify(worst.slice(0, 3))}`,
             );
             if (state.valueStatistics) {
                 const largest = Math.max(...last.baselines.map(Math.abs));
                 console.log(
-                    `CUDA PPO ${name} critic forward absolute error ${errors["forward.value"] * largest}; limit ${1e-4 * largest}`,
+                    `CUDA PPO ${name} (${path}) critic forward absolute error ${errors["forward.value"] * largest}; limit ${1e-4 * largest}`,
                 );
             }
             expect(failures).toEqual([]);
-        } finally {
-            learner.dispose();
         }
     }, 600000);
 

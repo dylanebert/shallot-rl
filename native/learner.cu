@@ -599,6 +599,10 @@ struct Learner {
             }
         }
     }
+    void waitForRollout() {
+        CUDA(cudaEventRecord(acted, cudaStreamLegacy));
+        CUDA(cudaStreamWaitEvent(stream, acted, 0));
+    }
     void update() {
         size_t rows = (size_t)s.trajectories * s.t;
         count += rows;
@@ -689,9 +693,6 @@ struct Learner {
             first += rows;
         }
         CUDA(cudaGetLastError());
-        // A subsequent update may reuse activations and write the live policy parameters.
-        CUDA(cudaEventRecord(acted, cudaStreamLegacy));
-        CUDA(cudaStreamWaitEvent(stream, acted, 0));
     }
 
     ~Learner() {
@@ -913,6 +914,8 @@ static napi_value Update(napi_env env, napi_callback_info info) {
             }
             if (l->profiling) l->profile["host upload value"] = Learner::since(start);
         }
+        // Pageable uploads can return once staged, before the legacy-stream copies finish.
+        l->waitForRollout();
         l->update();
         napi_value undefined;
         NAPI(napi_get_undefined(env, &undefined));
@@ -985,9 +988,9 @@ static napi_value Act(napi_env env, napi_callback_info info) {
             return result;
         };
         int worlds = word("worlds"), stride = word("observationStride"), offset = word("observationOffset");
-        ActorRows layout{word("outputStride"), word("rawOffset"), word("logProbabilityOffset"),
+        ActorRows layout{size_t(word("outputStride")), word("rawOffset"), word("logProbabilityOffset"),
                          word("meanOffset"), word("logitOffset")};
-        if (worlds <= 0 || offset < 0 || stride < l->s.o || offset > stride - l->s.o ||
+        if (word("outputStride") <= 0 || worlds <= 0 || offset < 0 || stride < l->s.o || offset > stride - l->s.o ||
             layout.stride < l->s.a || layout.raw < 0 || layout.raw > layout.stride - l->s.a ||
             layout.mean < 0 || layout.mean > layout.stride - l->s.a ||
             layout.logit < 0 || layout.logit > layout.stride - l->s.a ||
@@ -999,6 +1002,8 @@ static napi_value Act(napi_env env, napi_callback_info info) {
         if (!isUndefined(env, argv[2])) noise.draws = pointer(env, argv[2]);
         l->act(worlds, pointer(env, get("observations")) + offset, stride, pointer(env, get("actions")),
                pointer(env, get("output")), layout, noise);
+        // Preserve ordering for the standalone actor and host update.
+        l->waitForRollout();
         napi_value undefined;
         NAPI(napi_get_undefined(env, &undefined));
         return undefined;
@@ -1006,6 +1011,147 @@ static napi_value Act(napi_env env, napi_callback_info info) {
 }
 
 // Test-only device storage for observing the actor's writes and exact draws.
+// Result rows contain float observations/rewards and uint32 flags.
+__global__ void rolloutCapture(Shape s, int worlds, int time, int stride, int observation,
+                               int reward, int terminated, int truncated, const float* result,
+                               float* row, float* terminal) {
+    size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= size_t(worlds) * s.o) return;
+    size_t world = i / s.o;
+    int lane = i % s.o;
+    const float* r = result + world * stride;
+    float* out = row + world * s.t * s.row;
+    if (reward < 0) out[lane] = r[observation + lane];
+    else {
+        if (lane == 0) {
+            out[s.o + s.a + 1] = r[reward];
+            out[s.o + s.a + 2] = 1.0f - float(__float_as_uint(r[terminated]));
+            out[s.o + s.a + 3] = float(__float_as_uint(r[truncated]));
+        }
+        if (time == s.t - 1) terminal[i] = r[observation + lane];
+    }
+}
+
+__global__ void shuffle(unsigned* permutation, int trajectories, unsigned key) {
+    unsigned epoch = blockIdx.x;
+    unsigned* p = permutation + size_t(epoch) * trajectories;
+    for (int j = 0; j < trajectories; ++j) p[j] = j;
+    key ^= hash(epoch);
+    for (unsigned j = trajectories - 1; j > 0; --j) {
+        unsigned k = min(unsigned(uniform(key ^ j) * float(j + 1)), j);
+        unsigned x = p[j]; p[j] = p[k]; p[k] = x;
+    }
+}
+
+static unsigned u32(napi_env env, napi_value value) {
+    unsigned n;
+    NAPI(napi_get_value_uint32(env, value, &n));
+    return n;
+}
+
+static int rolloutWorlds(napi_env env, Learner* l, napi_value value) {
+    int worlds = integer(env, value);
+    if (worlds <= 0 || l->s.trajectories % worlds) throw std::runtime_error("Invalid rollout worlds");
+    return worlds;
+}
+
+static napi_value RolloutStep(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<3>(env, info);
+        auto* l = unwrap(env, a[0]);
+        auto get = [&](const char* name) { return property(env, a[1], name); };
+        auto word = [&](const char* name) { return integer(env, get(name)); };
+        bool after;
+        NAPI(napi_get_value_bool(env, a[2], &after));
+        Shape s = l->s;
+        int worlds = rolloutWorlds(env, l, get("worlds")), step = word("step");
+        int stride = word("resultStride"), obs = word("observationOffset");
+        int reward = word("rewardOffset"), done = word("terminatedOffset"), cut = word("truncatedOffset");
+        if (step < 0 || step / s.t >= s.trajectories / worlds || stride < s.o || obs < 0 || obs > stride - s.o ||
+            reward < 0 || reward >= stride || done < 0 || done >= stride || cut < 0 || cut >= stride)
+            throw std::runtime_error("Invalid rollout step layout");
+        size_t sequence = size_t(step / s.t) * worlds;
+        size_t sample = sequence * s.t + step % s.t;
+        size_t samples = size_t(s.trajectories) * s.t;
+        auto* result = pointer(env, get("results"));
+        auto* actions = after ? nullptr : pointer(env, get("actions"));
+        unsigned key = after ? 0 : hash(u32(env, get("seed")) ^ u32(env, get("counter"))) ^ unsigned(step);
+        auto* row = l->rollout + sample * s.row;
+        auto* terminal = l->rollout + samples * s.row;
+        rolloutCapture<<<blocks(size_t(worlds) * s.o), 256, 0, cudaStreamLegacy>>>(
+            s, worlds, step % s.t, stride, obs, after ? reward : -1, done, cut, result, row, terminal + sequence * s.o);
+        if (!after) {
+            ActorRows layout{size_t(s.t) * s.row, s.o, s.o + s.a, 0, s.a,
+                terminal + size_t(s.trajectories) * s.o + sample * 2 * s.a, size_t(s.t) * 2 * s.a};
+            l->act(worlds, result + obs, stride, actions, row, layout, {false, key, nullptr});
+        }
+        CUDA(cudaGetLastError());
+        return (napi_value)nullptr;
+    });
+}
+
+static napi_value CriticShard(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<3>(env, info);
+        auto* l = unwrap(env, a[0]);
+        int worlds = rolloutWorlds(env, l, a[1]), chunk = integer(env, a[2]);
+        if (!l->s.v || chunk < 0 || chunk >= l->s.trajectories / worlds)
+            throw std::runtime_error("Invalid critic shard");
+        napi_value result;
+        NAPI(napi_create_bigint_uint64(env, reinterpret_cast<uint64_t>(
+            l->criticRows + size_t(chunk) * worlds * (l->s.t + 1) * l->s.v), &result));
+        return result;
+    });
+}
+
+static napi_value RolloutDraws(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<3>(env, info);
+        auto* l = unwrap(env, a[0]);
+        shuffle<<<l->s.epochs, 1, 0, cudaStreamLegacy>>>(l->perm, l->s.trajectories, hash(u32(env, a[1]) ^ u32(env, a[2])));
+        CUDA(cudaGetLastError());
+        return (napi_value)nullptr;
+    });
+}
+
+static napi_value UpdateDevice(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<3>(env, info);
+        auto* l = unwrap(env, a[0]);
+        l->worlds = rolloutWorlds(env, l, a[1]);
+        l->noiseKey = u32(env, a[2]);
+        l->profile.clear();
+        l->waitForRollout();
+        l->update();
+        return (napi_value)nullptr;
+    });
+}
+
+static napi_value RolloutTestRead(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<3>(env, info);
+        auto* l = unwrap(env, a[0]);
+        rolloutWorlds(env, l, a[1]);
+        switch (integer(env, a[2])) {
+        case 0: return download(env, l->rollout, l->rolloutSize, napi_float32_array);
+        case 1: return download(env, l->perm, l->permSize, napi_uint32_array);
+        case 2: return download(env, l->criticRows, size_t(l->s.trajectories) * (l->s.t + 1) * l->s.v, napi_float32_array);
+        default: throw std::runtime_error("Invalid test rollout region");
+        }
+    });
+}
+
+static napi_value RolloutTestWrite(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<4>(env, info);
+        auto* l = unwrap(env, a[0]);
+        upload(env, a[1], l->rollout, l->rolloutSize * 4);
+        upload(env, a[2], l->perm, l->permSize * 4);
+        if (l->s.v) upload(env, a[3], l->criticRows, size_t(l->s.trajectories) * (l->s.t + 1) * l->s.v * 4);
+        return (napi_value)nullptr;
+    });
+}
+
 static napi_value ActorTestBuffer(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<2, 1>(env, info);
@@ -1080,6 +1226,12 @@ NAPI_MODULE_INIT() {
         {"gemm", nullptr, Gemm_, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"updateDevice", nullptr, UpdateDevice, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"rolloutStep", nullptr, RolloutStep, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"criticShard", nullptr, CriticShard, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"rolloutDraws", nullptr, RolloutDraws, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"rolloutTestRead", nullptr, RolloutTestRead, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"rolloutTestWrite", nullptr, RolloutTestWrite, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"noise", nullptr, Noise, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"act", nullptr, Act, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"actorTestBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
