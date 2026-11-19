@@ -11,6 +11,7 @@ import {
 // Offsets in float64 lanes. The native addon verifies the row at create.
 function parameters() {
     const model = go1Model();
+    const torso = model.findIndex((b) => b.parent < 0) + 1;
     const { command, reset, observationNoise: noise, floor, reward } = task;
     const lever = (body: number, site: readonly number[]) =>
         site.map((x, i) => x - model[body - 1].center[i]);
@@ -38,7 +39,7 @@ function parameters() {
         ),
         actionScale: [task.actionScale],
         driveGain: [GO1_KP],
-        imuLever: lever(1, task.imuSite),
+        imuLever: lever(torso, task.imuSite),
         floorExtent: [floor.halfExtent],
         floorBottom: [floor.bottom],
         floorTop: [floor.top],
@@ -72,23 +73,33 @@ function parameters() {
             w.limits,
         ],
         pose: model.flatMap((b) => [...b.position, ...b.rotation, ...b.center]),
-        joint: model.slice(1).flatMap((b, i) => {
-            const h = b.hinge!;
+        joint: model.flatMap((b, i) => {
+            const h = b.hinge;
+            if (!h) return [];
             return [
                 b.parent + 1,
+                i + 1,
                 ...h.axis,
                 b.midpoint,
                 ...h.range,
                 h.maxForce,
-                GO1_HOME[i],
+                GO1_HOME[i - 1],
                 ...h.range.map((x) =>
                     Math.fround(Math.fround(x) * Math.fround(reward.softLimitFactor)),
                 ),
-                i % 3 === 2 ? reward.kneePoseFactor : 1,
+                i % 3 === 0 ? reward.kneePoseFactor : 1,
             ];
         }),
         foot: task.footBodies.flatMap((b) => [b, ...lever(b, task.footSite)]),
-        bodyStride: [BODY_LAYOUT.stride / 4],
+        bodyCount: [model.length + 1],
+        resetBodyCount: [model.length],
+        targetCount: [GO1_HOME.length],
+        bodyStride: [BODY_LAYOUT.stride],
+        position: [BODY_LAYOUT.position],
+        rotation: [BODY_LAYOUT.rotation],
+        linearVelocity: [BODY_LAYOUT.linearVelocity],
+        angularVelocity: [BODY_LAYOUT.angularVelocity],
+        torso: [torso],
     };
     const values: number[] = [];
     const layout: Record<string, number> = {};
@@ -97,7 +108,11 @@ function parameters() {
         values.push(...lanes);
     }
     layout.stride = values.length;
-    return { layout, row: new Float64Array(values) };
+    return {
+        layout,
+        row: new Float64Array(values),
+        bodyWords: fields.bodyCount[0] * BODY_LAYOUT.stride,
+    };
 }
 
 const Command = {
@@ -140,7 +155,7 @@ export class CudaGo1Task {
     readonly physics: CudaGo1Batch;
     private readonly addon: Addon;
     private handle?: object;
-    private readonly bodyWords = (go1Model().length + 1) * BODY_LAYOUT.stride;
+    private readonly bodyWords: number;
 
     constructor(
         readonly worlds: number,
@@ -151,9 +166,10 @@ export class CudaGo1Task {
         const path = new URL("../build/go1.node", import.meta.url).pathname;
         if (!existsSync(path)) throw new Error(`${path} is missing; run bun run build`);
         this.addon = createRequire(import.meta.url)(path);
+        const { row, layout, bodyWords } = parameters();
+        this.bodyWords = bodyWords;
         this.physics = new CudaGo1Batch(worlds);
         try {
-            const { row, layout } = parameters();
             this.handle = this.addon.createTask(
                 worlds,
                 this.physics.devicePointers(),

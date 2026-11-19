@@ -76,19 +76,54 @@ void layouts(napi_env env, napi_value result, napi_value history, napi_value par
     PARAM(pose);
     PARAM(joint);
     PARAM(foot);
+    PARAM(bodyCount);
+    PARAM(resetBodyCount);
+    PARAM(targetCount);
     PARAM(bodyStride);
+    PARAM(position);
+    PARAM(rotation);
+    PARAM(linearVelocity);
+    PARAM(angularVelocity);
+    PARAM(torso);
 #undef PARAM
 }
 
-constexpr unsigned retainedWords = 48 + 123 + 3;
+void physicsLayout(const Params &p) {
+    if (p.bodyCount != bodyCount || p.resetBodyCount != resetBodyCount ||
+        p.targetCount != targetCount)
+        throw std::runtime_error("Go1 physics body, reset body or target count mismatch");
+    if (p.bodyStride != bodyStride || p.position != bodyPosition ||
+        p.rotation != bodyRotation || p.linearVelocity != bodyLinear ||
+        p.angularVelocity != bodyAngular)
+        throw std::runtime_error("Go1 physics body stride or lane mismatch");
+    // Ground then torso, then one child per target in actuator order.
+    if (p.torso != 1)
+        throw std::runtime_error("Go1 physics torso ID mismatch");
+    for (int i = 0; i < targetCount; i++) {
+        const auto &j = p.joint[i];
+        if (j.child != p.torso + 1 + i || !(j.parent >= p.torso && j.parent < j.child) ||
+            j.parent != floor(j.parent))
+            throw std::runtime_error("Go1 physics joint body ID mismatch");
+    }
+    for (int i = 0; i < footCount; i++) {
+        const double body = p.foot[i].body;
+        if (!(body > p.torso && body < bodyCount) || body != floor(body))
+            throw std::runtime_error("Go1 physics foot body ID mismatch");
+        for (int j = 0; j < i; j++)
+            if (p.foot[j].body == body)
+                throw std::runtime_error("Duplicate Go1 physics foot body ID");
+    }
+}
+
+constexpr unsigned retainedWords = cachedWords + 3;
 __global__ void retain(TaskBuffers b, uint32_t *output) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= b.worlds * retainedWords) return;
     const auto &row = b.results[i / retainedWords];
     const unsigned j = i % retainedWords;
-    output[i] = j < 48 ? __float_as_uint(row.observation[j]) :
-        j < 171 ? __float_as_uint(row.valueObservation[j - 48]) :
-        j == 171 ? __float_as_uint(row.reward) : j == 172 ? row.terminated : row.truncated;
+    output[i] = j < observations ? __float_as_uint(row.observation[j]) :
+        j < cachedWords ? __float_as_uint(row.valueObservation[j - observations]) :
+        j == cachedWords ? __float_as_uint(row.reward) : j == cachedWords + 1 ? row.terminated : row.truncated;
 }
 
 struct TaskAllocation {
@@ -98,7 +133,7 @@ struct TaskAllocation {
     uint32_t *rollout = nullptr;
     unsigned rolloutSteps = 0;
     cudaEvent_t events[6]{};
-    unsigned valueSteps = 0, bodyStride = 0;
+    unsigned valueSteps = 0;
     ~TaskAllocation() { release(); }
     void release() {
         for (const void *ptr :
@@ -147,25 +182,25 @@ napi_value createTask(napi_env env, napi_callback_info info) {
     b.worlds = number(env, a[0]);
     const Params &p =
         *static_cast<const Params *>(data(env, a[2], napi_float64_array, sizeof(Params) / 8));
-    t->bodyStride = unsigned(p.bodyStride);
+    physicsLayout(p);
     t->valueSteps = number(env, a[3]);
-    if (!b.worlds || b.worlds > 65535 || t->bodyStride < 4)
+    if (!b.worlds || b.worlds > 65535)
         throw std::runtime_error("Invalid Go1 task dimensions");
     b.bodies = reinterpret_cast<const float4 *>(address(env, prop(env, a[1], "bodies")));
     b.targets = reinterpret_cast<float *>(address(env, prop(env, a[1], "targets")));
     b.mask = reinterpret_cast<uint32_t *>(address(env, prop(env, a[1], "resetMask")));
     b.reset = reinterpret_cast<float4 *>(address(env, prop(env, a[1], "resetStates")));
-    allocate(&t->actions, b.worlds * 12);
+    allocate(&t->actions, b.worlds * targetCount);
     b.actions = t->actions;
-    check(cudaMemsetAsync(t->actions, 0, b.worlds * 12 * sizeof(float), cudaStreamLegacy));
+    check(cudaMemsetAsync(t->actions, 0, b.worlds * targetCount * sizeof(float), cudaStreamLegacy));
     allocate(&b.results, b.worlds);
     allocate(&b.history, b.worlds);
-    allocate(&b.first, b.worlds * (48 + 123));
+    allocate(&b.first, b.worlds * cachedWords);
     allocate(&t->params, 1);
     b.params = t->params;
     check(cudaMemcpy(t->params, &p, sizeof(p), cudaMemcpyHostToDevice));
     if (t->valueSteps)
-        allocate(&t->capture, size_t(b.worlds) * (size_t(t->valueSteps) + 1) * 123);
+        allocate(&t->capture, size_t(b.worlds) * (size_t(t->valueSteps) + 1) * valueObservations);
     check(napi_create_external(env, t.get(), finalizeTask, nullptr, &out));
     t.release();
     return out;
@@ -198,7 +233,7 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
         cacheFirstObservation<<<blocks, 64, 0, cudaStreamLegacy>>>(b);
         break;
     case 4: {
-        const size_t count = b.worlds * 12;
+        const size_t count = b.worlds * targetCount;
         check(cudaMemcpy(t.actions, data(env, a[2], napi_float32_array, count), count * 4,
                          cudaMemcpyHostToDevice));
         break;
@@ -210,7 +245,7 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
         switch (kind) {
         case 0:
             src = b.bodies;
-            count = size_t(b.worlds) * 14 * t.bodyStride * 4;
+            count = size_t(b.worlds) * bodyCount * bodyStride;
             break;
         case 1:
             src = b.results;
@@ -222,7 +257,7 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
             break;
         case 3:
             src = t.capture;
-            count = size_t(b.worlds) * (size_t(t.valueSteps) + 1) * 123;
+            count = size_t(b.worlds) * (size_t(t.valueSteps) + 1) * valueObservations;
             break;
         default:
             throw std::runtime_error("Unknown Go1 task read");
@@ -249,7 +284,7 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
         const unsigned time = number(env, a[2]);
         if (!t.capture || time > t.valueSteps)
             throw std::runtime_error("Invalid Go1 value capture time");
-        valueCapture<<<(b.worlds * 123 + 127) / 128, 128, 0, cudaStreamLegacy>>>(
+        valueCapture<<<(b.worlds * valueObservations + 127) / 128, 128, 0, cudaStreamLegacy>>>(
             b, t.capture, t.valueSteps, time);
         break;
     }
