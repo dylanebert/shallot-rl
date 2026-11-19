@@ -1,5 +1,5 @@
 import type {
-    HostParameters,
+    HostLearnerParameters,
     Learner,
     LearnerFactory,
     Parameters,
@@ -34,16 +34,30 @@ export class CUDALearner implements Learner {
         return native.profile(this.live);
     }
     readonly parameters: Parameters = {
-        readHost: async (): Promise<HostParameters> => {
-            const { weights, mean, variance, deviation, counters, metrics } = this.read();
-            return { weights, mean, variance, deviation, counters, metrics };
+        readHost: async (): Promise<HostLearnerParameters> => {
+            const { weights, mean, variance, deviation, counters, metrics, valueNormalizer } =
+                this.read();
+            return {
+                weights,
+                mean,
+                variance,
+                deviation,
+                counters,
+                metrics,
+                ...(valueNormalizer && { valueNormalizer }),
+            };
         },
     };
     async update(batch: RolloutBatch) {
         const start = performance.now();
-        const { rollout, noiseKey, permutation } = await batch.readHost();
+        const [{ rollout, noiseKey, permutation }, value] = await Promise.all([
+            batch.readHost(),
+            this.shape.valueObservations === undefined
+                ? undefined
+                : batch.readValueObservations?.(),
+        ]);
         const read = performance.now();
-        native.update(this.live, rollout, noiseKey, permutation);
+        native.update(this.live, rollout, noiseKey, permutation, value);
         this.time.read = read - start;
         this.time.update = performance.now() - read;
         return this.parameters;

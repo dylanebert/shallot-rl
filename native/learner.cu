@@ -76,12 +76,12 @@ __device__ float jacobian(float x) { return 2.0f * (0.6931471805599453f - x - so
 
 // One block per channel; both passes center on the old mean, as Brax's running statistics.
 __global__ void normalize(const float* rollout, int rows, int stride, float* mean, float* variance,
-                          float* deviation, double count) {
+                          float* deviation, double count, int shardRows = 0, int gap = 0) {
     __shared__ double tree[1024];
     __shared__ double next;
     int channel = blockIdx.x, lane = threadIdx.x;
     double old = mean[channel], sum = 0;
-    for (int r = lane; r < rows; r += blockDim.x) sum += rollout[(size_t)r * stride + channel] - old;
+    for (int r = lane; r < rows; r += blockDim.x) sum += rollout[(size_t)r * stride + (shardRows ? r / shardRows * gap : 0) + channel] - old;
     tree[lane] = sum;
     __syncthreads();
     for (int s = blockDim.x / 2; s > 0; s /= 2) {
@@ -93,7 +93,7 @@ __global__ void normalize(const float* rollout, int rows, int stride, float* mea
     double updated = next;
     sum = 0;
     for (int r = lane; r < rows; r += blockDim.x) {
-        double x = rollout[(size_t)r * stride + channel];
+        double x = rollout[(size_t)r * stride + (shardRows ? r / shardRows * gap : 0) + channel];
         sum += (x - old) * (x - updated);
     }
     __syncthreads();
@@ -112,19 +112,27 @@ __global__ void normalize(const float* rollout, int rows, int stride, float* mea
 }
 
 struct Shape {
-    int o, a, t, trajectories, minibatches, epochs, n, b, row;
+    int o, a, t, trajectories, minibatches, epochs, n, b, row, v;
+    float learningRate, discounting, rewardScaling, maxGradNorm;
 };
 
 // Minibatch rows [0,n) are samples, [n,n+b) the bootstrap observations of its trajectories.
 __global__ void gather(Shape s, const float* rollout, const unsigned* perm, int epoch, int batch,
-                       const float* mean, const float* deviation, float* input) {
+                       const float* mean, const float* deviation, float* input, int worlds = 0) {
     size_t id = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (id >= (size_t)(s.n + s.b) * s.o) return;
     int j = id % s.o, sample = id / s.o, sequence = sample / s.t, time = sample % s.t;
     if (sample >= s.n) sequence = sample - s.n, time = s.t;
     size_t index = perm[(size_t)epoch * s.trajectories + (size_t)batch * s.b + sequence];
-    size_t offset = time == s.t ? (size_t)s.trajectories * s.t * s.row + index * s.o + j
-                                : (index * s.t + time) * s.row + j;
+    size_t offset;
+    if (worlds) {
+        size_t world = index % worlds;
+        offset = ((index / worlds) * worlds * (s.t + 1) +
+                  (time == s.t ? worlds * s.t + world : world * s.t + time)) * s.o + j;
+    } else {
+        offset = time == s.t ? (size_t)s.trajectories * s.t * s.row + index * s.o + j
+                             : (index * s.t + time) * s.row + j;
+    }
     input[id] = (rollout[offset] - mean[j]) / deviation[j];
 }
 
@@ -143,7 +151,8 @@ __global__ void activate(size_t count, int width, const float* bias, const float
 
 // The activation's backward pass, with the layer's bias gradient as a by-product: each
 // block sums its CHUNK rows per column into partial, and columnSum adds the partials.
-// 256 threads span 256 / width rows of a width dividing 256.
+// 256 threads span 256 / width rows for the narrow layers; a 512-wide layer
+// uses one lane per column.
 // Under a single linear output unit, outputDelta and outputWeight stand in for the output
 // layer's input gradient (their outer product), and weightPartial gathers its weight
 // gradient from the recomputed activations, so neither GEMV runs.
@@ -151,8 +160,8 @@ constexpr int CHUNK = 64;
 __global__ void swishBackward(int rows, int width, const float* bias, const float* pre, float* delta,
                               float* partial, const float* outputDelta, const float* outputWeight,
                               float* weightPartial) {
-    __shared__ float tree[2][256];
-    int lanes = 256 / width, j = threadIdx.x % width, lane = threadIdx.x / width;
+    __shared__ float tree[2][512];
+    int lanes = blockDim.x / width, j = threadIdx.x % width, lane = threadIdx.x / width;
     int start = blockIdx.x * CHUNK, end = min(start + CHUNK, rows);
     float b = bias[j], w = outputDelta ? outputWeight[j] : 0, sum = 0, weightSum = 0;
     for (int r = start + lane; r < end; r += lanes) {
@@ -196,13 +205,13 @@ __global__ void gae(Shape s, const float* rollout, const unsigned* perm, int epo
     for (int time = s.t - 1; time >= 0; time--) {
         int sample = sequence * s.t + time;
         const float* r = rollout + (index * s.t + time) * s.row + s.o + s.a;
-        float reward = 10.0f * r[1], mask = 1.0f - r[3];
+        float reward = s.rewardScaling * r[1], mask = 1.0f - r[3];
         float continuation = 1.0f - (1.0f - r[2]) * mask, v = value[sample];
-        float delta = (reward + 0.995f * continuation * nextValue - v) * mask;
-        carry = delta + 0.995f * continuation * mask * 0.95f * carry;
+        float delta = (reward + s.discounting * continuation * nextValue - v) * mask;
+        carry = delta + s.discounting * continuation * mask * 0.95f * carry;
         float result = carry + v;
         returns[sample] = result;
-        advantage[sample] = (reward + 0.995f * continuation * nextReturn - v) * mask;
+        advantage[sample] = (reward + s.discounting * continuation * nextReturn - v) * mask;
         nextValue = v;
         nextReturn = result;
     }
@@ -380,13 +389,31 @@ __global__ void finish(Shape s, int count, int global, const Summary* partials, 
     }
 }
 
-__global__ void adam(size_t count, const float* gradient, float* parameters, float* first, float* second,
-                     float firstCorrection, float secondCorrection) {
+__global__ void clipScale(size_t count, const float* gradient, float limit, double* scale) {
+    __shared__ double tree[1024];
+    int lane = threadIdx.x;
+    double sum = 0;
+    for (size_t i = lane; i < count; i += blockDim.x) {
+        double g = gradient[i];
+        sum += g * g;
+    }
+    tree[lane] = sum;
+    __syncthreads();
+    for (int step = blockDim.x / 2; step > 0; step /= 2) {
+        if (lane < step) tree[lane] += tree[lane + step];
+        __syncthreads();
+    }
+    if (!lane) *scale = limit / fmax((double)limit, sqrt(tree[0]));
+}
+
+__global__ void adam(size_t count, float* gradient, float* parameters, float* first, float* second,
+                     float firstCorrection, float secondCorrection, float learningRate, const double* scale) {
     size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     float g = gradient[i];
+    if (scale) gradient[i] = g *= (float)*scale;
     float m = 0.9f * first[i] + 0.1f * g, v = 0.999f * second[i] + 0.001f * g * g;
-    parameters[i] -= 0.001f * (m / firstCorrection) / (sqrtf(v / secondCorrection) + 1e-8f);
+    parameters[i] -= learningRate * (m / firstCorrection) / (sqrtf(v / secondCorrection) + 1e-8f);
     first[i] = m, second[i] = v;
 }
 
@@ -412,6 +439,8 @@ struct Learner {
     std::vector<Layer> policy, value;
     size_t parameters = 0;
     float *weights, *gradient, *first, *second, *mean, *variance, *deviation;
+    float *criticRows{}, *criticInput{}, *criticMean{}, *criticVariance{}, *criticDeviation{};
+    int worlds = 0;
     float *rollout, *input, *returns, *advantage, *terms, *lossTerms, *metrics, *ones;
     unsigned* perm;
     double* stats;
@@ -448,8 +477,8 @@ struct Learner {
         gemms.push_back(new Gemm(lt, ta, tb, m, n, k, beta));
         return gemms.back();
     }
-    std::vector<Layer> network(const char* name, const std::vector<int>& hidden, int output, int samples) {
-        std::vector<int> sizes{s.o};
+    std::vector<Layer> network(const char* name, const std::vector<int>& hidden, int output, int samples, int inputs) {
+        std::vector<int> sizes{inputs};
         sizes.insert(sizes.end(), hidden.begin(), hidden.end());
         sizes.push_back(output);
         std::vector<Layer> layers;
@@ -467,8 +496,8 @@ struct Learner {
             l.pre = device<float>(cells), l.act = device<float>(cells), l.delta = device<float>(cells);
             l.forward = gemm(false, false, samples, l.width, l.input);
             l.weightGradient = gemm(true, false, l.input, l.width, s.n);
-            if (i + 1 < layers.size() && 256 % l.width)
-                throw std::runtime_error("hidden layer widths must divide 256");
+            if (i + 1 < layers.size() && 256 % l.width && l.width != 512)
+                throw std::runtime_error("hidden layer widths must divide 256 or equal 512");
             l.biasGradient = gemm(false, false, 1, l.width, s.n);
             l.inputGradient = i ? gemm(false, true, s.n, l.input, l.width) : nullptr;
         }
@@ -478,8 +507,13 @@ struct Learner {
         LT(cublasLtCreate(&lt));
         CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
         CUDA(cudaMalloc(&workspace, WORKSPACE));
-        policy = network("policy", p, 2 * s.a, s.n);
-        value = network("value", v, 1, s.n + s.b);
+        policy = network("policy", p, 2 * s.a, s.n, s.o);
+        value = network("value", v, 1, s.n + s.b, s.v ? s.v : s.o);
+        if (s.v) {
+            criticRows = device<float>((size_t)s.trajectories * (s.t + 1) * s.v);
+            criticInput = device<float>((size_t)(s.n + s.b) * s.v);
+            criticMean = device<float>(s.v), criticVariance = device<float>(s.v), criticDeviation = device<float>(s.v);
+        }
         weights = device<float>(parameters), gradient = device<float>(parameters);
         first = device<float>(parameters), second = device<float>(parameters);
         mean = device<float>(s.o), variance = device<float>(s.o), deviation = device<float>(s.o);
@@ -491,13 +525,12 @@ struct Learner {
         returns = device<float>(s.n), advantage = device<float>(s.n), terms = device<float>((size_t)s.n * 3);
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
         partials = device<Summary>(blocks((size_t)s.n * s.a, SUMMARY));
-        columns = device<float>((size_t)(s.n + CHUNK - 1) / CHUNK * 256 * 2);
+        columns = device<float>((size_t)(s.n + CHUNK - 1) / CHUNK * 512 * 2);
         std::vector<float> one(s.n, 1.0f);
         ones = device<float>(s.n);
         CUDA(cudaMemcpy(ones, one.data(), s.n * sizeof(float), cudaMemcpyHostToDevice));
     }
-    void forward(std::vector<Layer>& net, int samples) {
-        const float* x = input;
+    void forward(std::vector<Layer>& net, int samples, const float* x) {
         for (size_t i = 0; i < net.size(); i++) {
             Layer& l = net[i];
             mark(l.name + " forward gemm");
@@ -509,10 +542,10 @@ struct Learner {
             x = l.act;
         }
     }
-    void backward(std::vector<Layer>& net) {
+    void backward(std::vector<Layer>& net, const float* x0) {
         for (size_t i = net.size(); i-- > 0;) {
             Layer& l = net[i];
-            const float* x = i ? net[i - 1].act : input;
+            const float* x = i ? net[i - 1].act : x0;
             bool unit = i && i + 1 == net.size() && l.width == 1;  // fused into the swish backward below
             if (!unit) {
                 mark(l.name + " weight gradient gemm");
@@ -530,16 +563,16 @@ struct Learner {
                 }
                 int chunks = (s.n + CHUNK - 1) / CHUNK;
                 mark("swish backward");
-                swishBackward<<<chunks, 256, 0, stream>>>(
+                swishBackward<<<chunks, std::max(256, previous.width), 0, stream>>>(
                     s.n, previous.width, weights + previous.bias, previous.pre, previous.delta, columns,
-                    unit ? l.delta : nullptr, weights + l.weight, columns + (size_t)chunks * 256);
+                    unit ? l.delta : nullptr, weights + l.weight, columns + (size_t)chunks * 512);
                 mark("bias gradient sum");
                 columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width, columns,
                                                               gradient + previous.bias);
                 if (unit) {
                     mark("unit weight gradient sum");
                     columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width,
-                                                                  columns + (size_t)chunks * 256,
+                                                                  columns + (size_t)chunks * 512,
                                                                   gradient + l.weight);
                 }
             }
@@ -552,14 +585,22 @@ struct Learner {
         auto start = std::chrono::steady_clock::now();
         mark("normalize");
         normalize<<<s.o, 1024, 0, stream>>>(rollout, (int)rows, s.row, mean, variance, deviation, (double)count);
+        if (s.v) normalize<<<s.v, 1024, 0, stream>>>(criticRows, (int)rows, s.v, criticMean, criticVariance,
+                                                          criticDeviation, (double)count, worlds * s.t, worlds * s.v);
         for (int epoch = 0; epoch < s.epochs; epoch++)
             for (int batch = 0; batch < s.minibatches; batch++) {
                 int global = epoch * s.minibatches + batch;
                 size_t cells = (size_t)(s.n + s.b) * s.o;
                 mark("gather");
                 gather<<<blocks(cells), 256, 0, stream>>>(s, rollout, perm, epoch, batch, mean, deviation, input);
-                forward(policy, s.n);
-                forward(value, s.n + s.b);
+                forward(policy, s.n, input);
+                if (s.v) {
+                    Shape critic = s;
+                    critic.o = s.v;
+                    gather<<<blocks((size_t)(s.n + s.b) * s.v), 256, 0, stream>>>(
+                        critic, criticRows, perm, epoch, batch, criticMean, criticDeviation, criticInput, worlds);
+                }
+                forward(value, s.n + s.b, s.v ? criticInput : input);
                 const float* baseline = value.back().act;
                 mark("gae");
                 gae<<<blocks(s.b), 256, 0, stream>>>(s, rollout, perm, epoch, batch, baseline, returns, advantage);
@@ -575,13 +616,18 @@ struct Learner {
                 mark("finish");
                 finish<<<1, SUMMARY, 0, stream>>>(s, (int)blocks((size_t)s.n * s.a, SUMMARY), global, partials, lossTerms,
                                                   metrics);
-                backward(policy);
-                backward(value);
+                backward(policy, input);
+                backward(value, s.v ? criticInput : input);
                 step = std::min<uint32_t>(step + 1, 2147483647u);
+                if (s.maxGradNorm) {
+                    mark("clip norm");
+                    clipScale<<<1, 1024, 0, stream>>>(parameters, gradient, s.maxGradNorm, stats);
+                }
                 mark("adam");
                 adam<<<blocks(parameters), 256, 0, stream>>>(parameters, gradient, weights, first, second,
                                                             (float)(1 - std::pow(0.9, step)),
-                                                            (float)(1 - std::pow(0.999, step)));
+                                                            (float)(1 - std::pow(0.999, step)), s.learningRate,
+                                                            s.maxGradNorm ? stats : nullptr);
             }
         mark("end");
         CUDA(cudaGetLastError());
@@ -605,7 +651,8 @@ struct Learner {
             for (Layer& l : *net) cudaFree(l.pre), cudaFree(l.act), cudaFree(l.delta);
         for (void* p : std::vector<void*>{weights, gradient, first, second, mean, variance, deviation, rollout,
                                           perm, input, returns, advantage, terms, lossTerms, metrics,
-                                          stats, partials, columns, ones, workspace})
+                                          stats, partials, columns, ones, workspace, criticRows, criticInput,
+                                          criticMean, criticVariance, criticDeviation})
             cudaFree(p);
         cudaStreamDestroy(stream);
         cublasLtDestroy(lt);
@@ -728,11 +775,27 @@ static napi_value Create(napi_env env, napi_callback_info info) {
         napi_value shape = argv[0], state = argv[1];
         Shape s{};
         s.o = integer(env, property(env, shape, "observations"));
+        bool hasValue;
+        NAPI(napi_has_named_property(env, shape, "valueObservations", &hasValue));
+        if (hasValue) s.v = integer(env, property(env, shape, "valueObservations"));
         s.a = integer(env, property(env, shape, "actions"));
         s.t = integer(env, property(env, shape, "steps"));
         s.trajectories = integer(env, property(env, shape, "trajectories"));
         s.minibatches = integer(env, property(env, shape, "minibatches"));
         s.epochs = integer(env, property(env, shape, "epochs"));
+        auto coefficient = [&](const char* name, float fallback) {
+            napi_valuetype type;
+            auto value = property(env, shape, name);
+            NAPI(napi_typeof(env, value, &type));
+            if (type == napi_undefined) return fallback;
+            double number;
+            NAPI(napi_get_value_double(env, value, &number));
+            return (float)number;
+        };
+        s.learningRate = coefficient("learningRate", 0.001f);
+        s.discounting = coefficient("discounting", 0.995f);
+        s.rewardScaling = coefficient("rewardScaling", 10.0f);
+        s.maxGradNorm = coefficient("maxGradNorm", 0.0f);
         if (s.o <= 0 || s.a <= 0 || s.t <= 0 || s.epochs <= 0 || s.minibatches <= 0 ||
             s.trajectories % s.minibatches)
             throw std::runtime_error("invalid PPO shape");
@@ -745,6 +808,12 @@ static napi_value Create(napi_env env, napi_callback_info info) {
             upload(env, property(env, state, "mean"), learner->mean, O);
             upload(env, property(env, state, "variance"), learner->variance, O);
             upload(env, property(env, state, "deviation"), learner->deviation, O);
+            if (s.v) {
+                auto critic = property(env, state, "valueNormalizer");
+                upload(env, property(env, critic, "mean"), learner->criticMean, s.v * 4);
+                upload(env, property(env, critic, "variance"), learner->criticVariance, s.v * 4);
+                upload(env, property(env, critic, "deviation"), learner->criticDeviation, s.v * 4);
+            }
             for (auto [name, target] : {std::pair{"first", learner->first}, {"second", learner->second}}) {
                 bool has;
                 NAPI(napi_has_named_property(env, state, name, &has));
@@ -769,7 +838,7 @@ static napi_value Create(napi_env env, napi_callback_info info) {
 // drawing its entropy noise from noiseKey.
 static napi_value Update(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
-        auto argv = arguments<4>(env, info);
+        auto argv = arguments<5>(env, info);
         Learner* l = unwrap(env, argv[0]);
         NAPI(napi_get_value_uint32(env, argv[2], &l->noiseKey));
         for (auto [name, index, target, bytes] :
@@ -778,6 +847,18 @@ static napi_value Update(napi_env env, napi_callback_info info) {
             auto start = std::chrono::steady_clock::now();
             upload(env, argv[index], target, bytes);
             if (l->profiling) l->profile[name] = Learner::since(start);
+        }
+        if (l->s.v) {
+            uint32_t shards;
+            NAPI(napi_get_array_length(env, argv[4], &shards));
+            if (!shards || l->s.trajectories % shards) throw std::runtime_error("invalid value rollout shards");
+            l->worlds = l->s.trajectories / shards;
+            size_t cells = (size_t)l->worlds * (l->s.t + 1) * l->s.v;
+            for (uint32_t i = 0; i < shards; i++) {
+                napi_value shard;
+                NAPI(napi_get_element(env, argv[4], i, &shard));
+                upload(env, shard, l->criticRows + i * cells, cells * 4);
+            }
         }
         l->update();
         napi_value undefined;
@@ -803,6 +884,14 @@ static napi_value Read(napi_env env, napi_callback_info info) {
         set("mean", download(env, l->mean, l->s.o, F));
         set("variance", download(env, l->variance, l->s.o, F));
         set("deviation", download(env, l->deviation, l->s.o, F));
+        if (l->s.v) {
+            napi_value critic;
+            NAPI(napi_create_object(env, &critic));
+            for (auto [name, target] : {std::pair{"mean", l->criticMean}, {"variance", l->criticVariance},
+                                        {"deviation", l->criticDeviation}})
+                NAPI(napi_set_named_property(env, critic, name, download(env, target, l->s.v, F)));
+            set("valueNormalizer", critic);
+        }
         uint32_t counters[3] = {(uint32_t)l->count, (uint32_t)(l->count >> 32), l->step};
         set("counters", hostArray(env, counters, 3, napi_uint32_array));
         set("metrics", download(env, l->metrics, METRICS, F));

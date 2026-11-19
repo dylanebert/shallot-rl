@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PPO_DEFAULTS, type PPOShape } from "@dylanebert/shallot-rl";
+import { GO1_PPO_SHAPE, PPO_DEFAULTS, type PPOShape } from "@dylanebert/shallot-rl";
 import {
     entropyNoise,
     flatten,
@@ -24,6 +24,42 @@ const minibatch = { trajectories: 1024, steps: 30, minibatches: 1, epochs: 1 };
 // asserts every side meets advantages of both signs in the minibatch it compares.
 const clipped = [0.6, 1.1, 1.4];
 for (const [name, shape, continued, observationShift = 0, ratios] of [
+    [
+        "separate critic small",
+        {
+            ...small,
+            observations: 5,
+            valueObservations: 5,
+            actions: 2,
+            policy: [8, 8],
+            value: [8, 8],
+        },
+        true,
+        0,
+        [0.73, 0.98, 1.1, 1.31],
+    ],
+    [
+        "separate critic Go1",
+        {
+            ...small,
+            observations: 48,
+            valueObservations: 123,
+            actions: 12,
+            policy: [512, 256, 128],
+            value: [512, 256, 128],
+        },
+        true,
+        0,
+        [0.73, 0.98, 1.1, 1.31],
+    ],
+    ["Go1 configured", { ...GO1_PPO_SHAPE, ...small }, true, 0, [0.73, 0.98, 1.1, 1.31]],
+    [
+        "Go1 configured with active clipping",
+        { ...GO1_PPO_SHAPE, ...small, maxGradNorm: 0.01 },
+        true,
+        0,
+        [0.73, 0.98, 1.1, 1.31],
+    ],
     ["cartpole fresh", { ...cartpole, ...small }, false],
     ["cartpole continued shuffled", { ...cartpole, ...shuffled }, true],
     ["cartpole training minibatch", { ...cartpole, ...minibatch }, true, 0.2],
@@ -49,11 +85,33 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             mean: new Float32Array(state.statistics.mean),
             variance: new Float32Array(state.statistics.variance),
             deviation: new Float32Array(state.statistics.deviation),
+            valueNormalizer: state.valueStatistics && {
+                mean: new Float32Array(state.valueStatistics.mean),
+                variance: new Float32Array(state.valueStatistics.variance),
+                deviation: new Float32Array(state.valueStatistics.deviation),
+            },
             counters: new Uint32Array([state.statistics.count, 0, state.step]),
         });
         try {
             const batch = referenceBatch(fixture, noiseKey);
-            await learner.update({ shape, readHost: async () => batch });
+            const worlds = shape.trajectories / 2;
+            const values =
+                shape.valueObservations === undefined
+                    ? undefined
+                    : [0, 1].map((shard) => {
+                          const rows = fixture.data.slice(shard * worlds, (shard + 1) * worlds);
+                          return new Float32Array([
+                              ...rows.flatMap((seq) =>
+                                  seq.transitions.flatMap((row) => row.valueObservation!),
+                              ),
+                              ...rows.flatMap((seq) => seq.valueTerminal!),
+                          ]);
+                      });
+            await learner.update({
+                shape,
+                readHost: async () => batch,
+                readValueObservations: async () => values,
+            });
             const actual = learner.read();
             const draws = native.noise(
                 noiseKey,
@@ -64,7 +122,7 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
                 Array.from(draws.subarray(i * shape.actions, (i + 1) * shape.actions)),
             );
             const { last, metrics } = referenceUpdate(shape, fixture);
-            if (ratios) {
+            if (ratios && !shape.valueObservations) {
                 const sides = new Set(
                     last.ratios.map(
                         (r, i) =>
@@ -133,6 +191,13 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             tensor("normalizer.mean", actual.mean, state.statistics.mean);
             tensor("normalizer.variance", actual.variance, state.statistics.variance);
             tensor("normalizer.deviation", actual.deviation, state.statistics.deviation);
+            if (state.valueStatistics)
+                for (const key of ["mean", "variance", "deviation"] as const)
+                    tensor(
+                        `critic.${key}`,
+                        actual.valueNormalizer![key],
+                        state.valueStatistics[key],
+                    );
             tensor("gae.targets", actual.returns, last.targets);
             tensor("gae.advantages", actual.advantages, last.advantages);
             tensor("forward.policy", actual.logits, last.logits.flat());
@@ -146,6 +211,12 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
             console.log(
                 `CUDA PPO ${name} worst relative errors ${JSON.stringify(worst.slice(0, 3))}`,
             );
+            if (state.valueStatistics) {
+                const largest = Math.max(...last.baselines.map(Math.abs));
+                console.log(
+                    `CUDA PPO ${name} critic forward absolute error ${errors["forward.value"] * largest}; limit ${1e-4 * largest}`,
+                );
+            }
             expect(failures).toEqual([]);
         } finally {
             learner.dispose();

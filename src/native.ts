@@ -5,6 +5,7 @@ const path = new URL("../build/learner.node", import.meta.url).pathname;
 
 export interface NativeState {
     weights: Float32Array;
+    valueNormalizer?: { mean: Float32Array; variance: Float32Array; deviation: Float32Array };
     gradient: Float32Array;
     first: Float32Array;
     second: Float32Array;
@@ -22,7 +23,7 @@ export interface NativeState {
 /** Adam moments are optional and start at zero, as a fresh optimizer does. */
 export type InitialState = Pick<
     NativeState,
-    "weights" | "mean" | "variance" | "deviation" | "counters"
+    "weights" | "mean" | "variance" | "deviation" | "counters" | "valueNormalizer"
 > &
     Partial<Pick<NativeState, "first" | "second">>;
 export type Handle = { readonly __learner: unique symbol };
@@ -42,6 +43,7 @@ export interface Native {
         rollout: Float32Array,
         noiseKey: number,
         permutation: Uint32Array,
+        value?: readonly Float32Array[],
     ): void;
     read(learner: Handle): NativeState;
     /** Entropy draws [first, first + count) of noiseKey, as update draws them; for tests. */
