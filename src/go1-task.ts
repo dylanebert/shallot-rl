@@ -1,0 +1,242 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { BODY_LAYOUT, GO1_HOME, GO1_KP, go1Model } from "@dylanebert/shallot-gpu-physics";
+import { CudaGo1Batch, type Go1DevicePointers } from "@dylanebert/shallot-gpu-physics/cuda";
+import {
+    GO1_HISTORY_LAYOUT as H,
+    GO1_RESULT_LAYOUT as R,
+    GO1_TASK as task,
+} from "@dylanebert/shallot-rl";
+
+// Offsets in float64 lanes. The native addon verifies the row at create.
+function parameters() {
+    const model = go1Model();
+    const { command, reset, observationNoise: noise, floor, reward } = task;
+    const lever = (body: number, site: readonly number[]) =>
+        site.map((x, i) => x - model[body - 1].center[i]);
+    const w = reward.weights;
+    const fields = {
+        commandRange: command.range,
+        nonzero: command.nonzeroProbability,
+        replace: [command.replaceProbability],
+        meanWait: [command.meanWaitSteps],
+        translation: [reset.translation],
+        halfYaw: [reset.halfYaw],
+        linear: [reset.linearVelocity],
+        angular: [reset.angularVelocity],
+        pivot: [reset.pivotHeight],
+        noise: Array.from({ length: 33 }, (_, k) =>
+            k < 3
+                ? noise.linear
+                : k < 6
+                  ? noise.gyro
+                  : k < 9
+                    ? noise.gravity
+                    : k < 21
+                      ? noise.jointAngle
+                      : noise.jointRate,
+        ),
+        actionScale: [task.actionScale],
+        driveGain: [GO1_KP],
+        imuLever: lever(1, task.imuSite),
+        floorExtent: [floor.halfExtent],
+        floorBottom: [floor.bottom],
+        floorTop: [floor.top],
+        radius: [task.footRadius],
+        gravity: [task.gravity],
+        hz: [task.controlHz],
+        dt: [task.controlDt],
+        episodeSteps: [task.episodeSteps],
+        rewardDt: [reward.dt],
+        rewardCap: [reward.cap],
+        moving: [reward.commandThreshold],
+        sigma: [reward.trackingSigma],
+        swingHeight: [reward.swingHeight],
+        airTime: [reward.airTime],
+        weights: [
+            w.linearTracking,
+            w.yawTracking,
+            w.verticalVelocity,
+            w.horizontalSpin,
+            w.tilt,
+            w.standStill,
+            w.fall,
+            w.pose,
+            w.force,
+            w.actionRate,
+            w.power,
+            w.slip,
+            w.clearance,
+            w.swing,
+            w.air,
+            w.limits,
+        ],
+        pose: model.flatMap((b) => [...b.position, ...b.rotation, ...b.center]),
+        joint: model.slice(1).flatMap((b, i) => {
+            const h = b.hinge!;
+            return [
+                b.parent + 1,
+                ...h.axis,
+                b.midpoint,
+                ...h.range,
+                h.maxForce,
+                GO1_HOME[i],
+                ...h.range.map((x) =>
+                    Math.fround(Math.fround(x) * Math.fround(reward.softLimitFactor)),
+                ),
+                i % 3 === 2 ? reward.kneePoseFactor : 1,
+            ];
+        }),
+        foot: task.footBodies.flatMap((b) => [b, ...lever(b, task.footSite)]),
+        bodyStride: [BODY_LAYOUT.stride / 4],
+    };
+    const values: number[] = [];
+    const layout: Record<string, number> = {};
+    for (const [name, lanes] of Object.entries(fields)) {
+        layout[name] = values.length;
+        values.push(...lanes);
+    }
+    layout.stride = values.length;
+    return { layout, row: new Float64Array(values) };
+}
+
+const Command = {
+    Initialize: 0,
+    Control: 1,
+    Transition: 2,
+    CacheFirst: 3,
+    WriteActions: 4,
+    Read: 5,
+    WriteHistory: 6,
+    ValueCapture: 7,
+    Dispose: 8,
+} as const;
+interface Addon {
+    createTask(
+        worlds: number,
+        physics: Go1DevicePointers,
+        data: Float64Array,
+        valueSteps: number,
+        result: typeof R,
+        history: typeof H,
+        params: Record<string, number>,
+    ): object;
+    taskCommand(
+        handle: object,
+        command: number,
+        arg?: number | Float32Array,
+        data?: Uint32Array | Float32Array,
+    ): void;
+}
+
+/** Flat Go1 joystick task and its physics batch, ordered on CUDA's legacy stream. */
+export class CudaGo1Task {
+    readonly physics: CudaGo1Batch;
+    private readonly addon: Addon;
+    private handle?: object;
+    private readonly bodyWords = (go1Model().length + 1) * BODY_LAYOUT.stride;
+
+    constructor(
+        readonly worlds: number,
+        readonly valueSteps = 0,
+    ) {
+        if (!Number.isSafeInteger(valueSteps) || valueSteps < 0 || valueSteps > 0xffffffff)
+            throw new Error("Invalid Go1 value rollout length");
+        const path = new URL("../build/go1.node", import.meta.url).pathname;
+        if (!existsSync(path)) throw new Error(`${path} is missing; run bun run build`);
+        this.addon = createRequire(import.meta.url)(path);
+        this.physics = new CudaGo1Batch(worlds);
+        try {
+            const { row, layout } = parameters();
+            this.handle = this.addon.createTask(
+                worlds,
+                this.physics.devicePointers(),
+                row,
+                valueSteps,
+                R,
+                H,
+                layout,
+            );
+            this.reset();
+        } catch (error) {
+            this.dispose();
+            throw error;
+        }
+    }
+
+    private command(op: number, arg?: number | Float32Array, data?: Uint32Array | Float32Array) {
+        if (!this.handle) throw new Error("Go1 task is disposed");
+        this.addon.taskCommand(this.handle, op, arg, data);
+    }
+
+    reset(seed = 0) {
+        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+            throw new Error("seed must be a u32");
+        this.command(Command.Initialize, seed);
+        this.physics.resetFromDevice();
+        this.command(Command.CacheFirst);
+    }
+
+    setActions(actions: Float32Array) {
+        this.command(Command.WriteActions, actions);
+    }
+
+    step(beforeReset?: () => void) {
+        this.command(Command.Control);
+        this.physics.step();
+        this.command(Command.Transition);
+        try {
+            beforeReset?.();
+        } finally {
+            this.physics.resetFromDevice();
+        }
+    }
+
+    readBodies() {
+        const bodies = new Float32Array(this.worlds * this.bodyWords);
+        this.command(Command.Read, 0, bodies);
+        return bodies;
+    }
+
+    readResult() {
+        const result = new Float32Array(this.worlds * R.stride);
+        this.command(Command.Read, 1, result);
+        return result;
+    }
+
+    readHistory() {
+        const history = new Uint32Array(this.worlds * H.stride);
+        this.command(Command.Read, 2, history);
+        return history;
+    }
+
+    writeHistory(wordOffset: number, words: Uint32Array) {
+        if (
+            !Number.isSafeInteger(wordOffset) ||
+            wordOffset < 0 ||
+            wordOffset > this.worlds * H.stride
+        )
+            throw new Error("Invalid Go1 history offset");
+        this.command(Command.WriteHistory, wordOffset, words);
+    }
+
+    captureValue(time: number) {
+        if (!this.valueSteps || !Number.isInteger(time) || time < 0 || time > this.valueSteps)
+            throw new Error("Invalid Go1 value capture time");
+        this.command(Command.ValueCapture, time);
+    }
+
+    readValues() {
+        const values = new Float32Array(this.worlds * (this.valueSteps + 1) * R.valueObservations);
+        this.command(Command.Read, 3, values);
+        return values;
+    }
+
+    dispose() {
+        if (this.handle) {
+            this.command(Command.Dispose);
+            this.handle = undefined;
+        }
+        this.physics.dispose();
+    }
+}

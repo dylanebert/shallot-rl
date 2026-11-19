@@ -8,6 +8,8 @@ import type {
 } from "@dylanebert/shallot-rl";
 import { type Handle, type InitialState, type NativeState, native } from "./native";
 
+export { CudaGo1Task } from "./go1-task";
+
 /** Brax's PPO update on cuBLASLt in float32. Its state stays on the CUDA device;
  * each update takes one host crossing of the rollout batch, as shallot-rl's seam settles.
  */

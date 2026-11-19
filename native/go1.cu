@@ -1,7 +1,9 @@
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <node_api.h>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 
 namespace {
@@ -100,6 +102,8 @@ napi_value writeTargets(napi_env env, napi_callback_info info) {
     check(cudaGetLastError());
     return args[1];
 }
+#include "go1-task.cuh"
+#include "go1-binding.cuh"
 } // namespace
 
 NAPI_MODULE_INIT() {
@@ -107,7 +111,9 @@ NAPI_MODULE_INIT() {
         {"contexts", nullptr, guarded<contexts>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"readBodies", nullptr, guarded<readBodies>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"writeTargets", nullptr, guarded<writeTargets>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"createTask", nullptr, guarded<createTask>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"taskCommand", nullptr, guarded<taskCommand>, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    napi_define_properties(env, exports, 3, methods);
+    napi_define_properties(env, exports, sizeof(methods)/sizeof(methods[0]), methods);
     return exports;
 }

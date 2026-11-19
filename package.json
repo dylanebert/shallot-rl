@@ -1,7 +1,7 @@
 {
     "name": "@dylanebert/shallot-rl-cuda",
     "version": "0.1.0",
-    "description": "Opt-in CUDA learner for shallot-rl: Brax's PPO update on cuBLASLt, loaded by Bun.",
+    "description": "CUDA Go1 joystick task and Brax PPO learner for shallot-rl, loaded by Bun.",
     "license": "MIT",
     "type": "module",
     "packageManager": "bun@1.4.3",
