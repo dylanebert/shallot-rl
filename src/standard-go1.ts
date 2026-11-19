@@ -110,6 +110,7 @@ export async function runStandardGo1(
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
+    stopOnFall = false,
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -154,7 +155,7 @@ export async function runStandardGo1(
         };
         const returns: number[] = [];
         for (let episode = 0; episode < episodes; episode++) {
-            let rng = hash((seed + episode) >>> 0);
+            let rng = hash(seed ^ hash(episode));
             const uniform = () => {
                 rng = (rng + 0x9e3779b9) >>> 0;
                 return (hash(rng) >>> 8) / 16777216;
@@ -327,6 +328,7 @@ export async function runStandardGo1(
                 frame.set(terms, base + 347);
                 record(new Uint8Array(frame.buffer));
                 total += reward;
+                if (done && stopOnFall) break;
                 last = action;
                 contact = now.feet.map((f) => Number(f.contact));
                 air = air.map((x, i) => (contact[i] ? 0 : x));
