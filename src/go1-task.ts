@@ -110,6 +110,12 @@ const Command = {
     WriteHistory: 6,
     ValueCapture: 7,
     Dispose: 8,
+    AllocateRollout: 9,
+    Retain: 10,
+    ReadRollout: 11,
+    CreateEvents: 12,
+    MarkEvent: 13,
+    ReadEvents: 14,
 } as const;
 interface Addon {
     createTask(
@@ -182,14 +188,58 @@ export class CudaGo1Task {
     }
 
     step(beforeReset?: () => void) {
+        this.runStep(beforeReset);
+    }
+
+    private runStep(beforeReset?: () => void, mark?: (index: number) => void) {
+        mark?.(0);
         this.command(Command.Control);
+        mark?.(1);
         this.physics.step();
+        mark?.(2);
         this.command(Command.Transition);
+        mark?.(3);
         try {
             beforeReset?.();
         } finally {
             this.physics.resetFromDevice();
         }
+        mark?.(4);
+    }
+
+    allocateRollout(steps: number) {
+        if (!Number.isInteger(steps) || steps < 1 || steps > 0xffffffff)
+            throw new Error("Invalid Go1 rollout length");
+        this.command(Command.AllocateRollout, steps);
+        this.rolloutSteps = steps;
+    }
+
+    private rolloutSteps = 0;
+
+    retain(step: number) {
+        if (!Number.isInteger(step) || step < 0 || step >= this.rolloutSteps)
+            throw new Error("Invalid Go1 rollout step");
+        this.command(Command.Retain, step);
+    }
+
+    readRollout() {
+        if (!this.rolloutSteps) throw new Error("Go1 rollout is not allocated");
+        const words = R.observations + R.valueObservations + 3;
+        const rollout = new Uint32Array(this.worlds * this.rolloutSteps * words);
+        this.command(Command.ReadRollout, 0, rollout);
+        return rollout;
+    }
+
+    profileRetainedStep() {
+        if (!this.rolloutSteps) throw new Error("Go1 rollout is not allocated");
+        this.command(Command.CreateEvents);
+        const mark = (index: number) => this.command(Command.MarkEvent, index);
+        this.runStep(undefined, mark);
+        this.retain(0);
+        mark(5);
+        const ms = new Float32Array(5);
+        this.command(Command.ReadEvents, 0, ms);
+        return { control: ms[0], physics: ms[1], transition: ms[2], reset: ms[3], retain: ms[4] };
     }
 
     readBodies() {

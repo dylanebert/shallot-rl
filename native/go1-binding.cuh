@@ -80,23 +80,43 @@ void layouts(napi_env env, napi_value result, napi_value history, napi_value par
 #undef PARAM
 }
 
+constexpr unsigned retainedWords = 48 + 123 + 3;
+__global__ void retain(TaskBuffers b, uint32_t *output) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= b.worlds * retainedWords) return;
+    const auto &row = b.results[i / retainedWords];
+    const unsigned j = i % retainedWords;
+    output[i] = j < 48 ? __float_as_uint(row.observation[j]) :
+        j < 171 ? __float_as_uint(row.valueObservation[j - 48]) :
+        j == 171 ? __float_as_uint(row.reward) : j == 172 ? row.terminated : row.truncated;
+}
+
 struct TaskAllocation {
     TaskBuffers b{};
     float *actions = nullptr, *capture = nullptr;
     Params *params = nullptr;
+    uint32_t *rollout = nullptr;
+    unsigned rolloutSteps = 0;
+    cudaEvent_t events[6]{};
     unsigned valueSteps = 0, bodyStride = 0;
     ~TaskAllocation() { release(); }
     void release() {
         for (const void *ptr :
              {static_cast<const void *>(actions), static_cast<const void *>(b.results),
               static_cast<const void *>(b.history), static_cast<const void *>(b.first),
-              static_cast<const void *>(params), static_cast<const void *>(capture)})
+              static_cast<const void *>(params), static_cast<const void *>(capture),
+              static_cast<const void *>(rollout)})
             if (ptr)
                 cudaFree(const_cast<void *>(ptr));
         b = {};
         actions = nullptr;
         params = nullptr;
         capture = nullptr;
+        rollout = nullptr;
+        for (auto &event : events) {
+            if (event) cudaEventDestroy(event);
+            event = nullptr;
+        }
     }
 };
 void finalizeTask(napi_env, void *data, void *) {
@@ -235,6 +255,43 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
     }
     case 8: {
         t.release();
+        break;
+    }
+    case 9: {
+        const unsigned steps = number(env, a[2]);
+        if (!steps || t.rollout) throw std::runtime_error("Invalid Go1 rollout allocation");
+        allocate(&t.rollout, size_t(b.worlds) * steps * retainedWords);
+        t.rolloutSteps = steps;
+        break;
+    }
+    case 10: {
+        const unsigned step = number(env, a[2]);
+        if (step >= t.rolloutSteps) throw std::runtime_error("Invalid Go1 rollout step");
+        const unsigned words = b.worlds * retainedWords;
+        retain<<<(words + 127) / 128, 128, 0, cudaStreamLegacy>>>(b, t.rollout + size_t(step) * words);
+        break;
+    }
+    case 11: {
+        const size_t count = size_t(b.worlds) * t.rolloutSteps * retainedWords;
+        check(cudaMemcpy(data(env, a[3], napi_uint32_array, count), t.rollout, count * 4,
+                         cudaMemcpyDeviceToHost));
+        break;
+    }
+    case 12:
+        for (auto &event : t.events)
+            if (!event) check(cudaEventCreate(&event));
+        break;
+    case 13: {
+        const unsigned i = number(env, a[2]);
+        if (i >= 6 || !t.events[i]) throw std::runtime_error("Invalid Go1 timing marker");
+        check(cudaEventRecord(t.events[i], cudaStreamLegacy));
+        break;
+    }
+    case 14: {
+        auto *ms = static_cast<float *>(data(env, a[3], napi_float32_array, 5));
+        check(cudaEventSynchronize(t.events[5]));
+        for (unsigned i = 0; i < 5; ++i)
+            check(cudaEventElapsedTime(ms + i, t.events[i], t.events[i + 1]));
         break;
     }
     default:
