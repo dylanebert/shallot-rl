@@ -71,7 +71,6 @@ test("train owns evaluation timing and file formats for a device backend", async
                         task: "cartpole",
                         schedule,
                         shape,
-                        iterations: 3,
                     });
                     return {
                         description: { adapter: "fake" },

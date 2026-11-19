@@ -31,7 +31,7 @@ export async function train(
     const updatesPerEval = schedule.updatesPerReset * schedule.resetsPerEval;
     const start = performance.now();
     mkdirSync(out, { recursive: true });
-    const options = { seed, schedule, shape, iterations };
+    const options = { seed, schedule, shape };
     const backend = customBackend
         ? await customBackend.create({ ...options, task: customBackend.taskName })
         : await (await import("./webgpu-training-backend")).createWebGPUTrainingBackend(

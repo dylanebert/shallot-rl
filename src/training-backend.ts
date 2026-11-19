@@ -7,7 +7,6 @@ export interface TrainingBackendOptions {
     task: string;
     schedule: TrainingSchedule;
     shape: PPOShape;
-    iterations: number;
 }
 
 export interface TrainingBackend {
