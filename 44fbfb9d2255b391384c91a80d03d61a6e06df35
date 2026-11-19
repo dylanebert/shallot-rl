@@ -1,0 +1,2 @@
+stage: 3
+finding: The public backend seam is wider than the CUDA consumer needs: TrainingBackendOptions exposes iterations and train forwards it, but neither the CUDA factory at 2e8e335 nor the WebGPU factory uses it. Only the fake test requires it; the update limit belongs to the shared driver. Also, the literal no-CUDA-specific-code claim has an inherited exception: the extracted WebGPU backend still unconditionally invokes NVIDIA's nvidia-smi on Linux. That is pre-existing startup behavior, not a new CUDA runtime dependency.
