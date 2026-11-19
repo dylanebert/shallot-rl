@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-for (const task of ["cartpole", "humanoid"])
+for (const task of ["cartpole", "humanoid", "go1"])
     test(`Node ${task} training-page curves and standard replay equality`, async () => {
         const dir = mkdtempSync(join(tmpdir(), "training-node-"));
         try {

@@ -404,6 +404,10 @@ export class Go1JoystickFlatTerrain {
         return this.results;
     }
 
+    encodeBeforeReset(e: GPUCommandEncoder, capture: (encoder: GPUCommandEncoder) => void) {
+        this.encode(e, capture);
+    }
+
     encode(e: GPUCommandEncoder, beforeReset?: (encoder: GPUCommandEncoder) => void) {
         this.dispatch(e, "control");
         this.physics.encode(e);

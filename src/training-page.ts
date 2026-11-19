@@ -48,13 +48,20 @@ export async function replayCheckpoint(
     const metadata = JSON.parse(
         readFileSync(join(directory, checkpoint.replace(/\.bin$/, ".json")), "utf8"),
     );
+    const { observations, actions } = metadata.shape;
+    const task =
+        observations === 48 && actions === 12
+            ? "go1"
+            : observations === 67
+              ? "humanoid"
+              : "cartpole";
     const child = Bun.spawn(
         [
             process.execPath,
             "run",
             "cli",
             "standard",
-            metadata.shape.observations === 67 ? "humanoid" : "cartpole",
+            task,
             "--checkpoint",
             join(directory, checkpoint),
             "--seed",

@@ -3,11 +3,18 @@ import * as d from "typegpu/data";
 import type { Environment } from "./task";
 
 export const HEADER_BYTES = 256;
+export const GO1_RECORD_SHAPE = [48, 12, 14] as const;
+export const GO1_RESULT_WORDS = 363;
+export function isGo1Record(header: Pick<RecordHeader, "shape">): boolean {
+    return GO1_RECORD_SHAPE.every((count, i) => header.shape?.[i] === count);
+}
 export interface RecordHeader {
     format: "shallot-cartpole-1" | "shallot-task-1";
     /** Observation, action and body counts for task records. */
     shape?: [number, number, number];
     complete?: boolean;
+    /** Environment steps per saved frame; legacy training records use 2048. */
+    stepsPerFrame?: number;
     worlds: number;
     hz: number;
     policy: string;
@@ -23,8 +30,9 @@ export function recordHeader(
     policy: string,
     seed: number,
 ): RecordHeader {
+    const resultBytes = d.sizeOf(env.resultSchema);
     const shape: [number, number, number] = [
-        (d.sizeOf(env.resultSchema) / 4 - 5) / 2,
+        resultBytes === GO1_RESULT_WORDS * 4 ? GO1_RECORD_SHAPE[0] : (resultBytes / 4 - 5) / 2,
         env.actions.size / (env.numEnvs * 4),
         env.physics.bodies.size / (env.numEnvs * BODY_LAYOUT.stride * 4),
     ];
@@ -32,6 +40,7 @@ export function recordHeader(
     return {
         format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
         ...(cartpole ? {} : { shape }),
+        ...(isGo1Record({ shape }) ? { stepsPerFrame: policy === "ppo" ? env.numEnvs : 1 } : {}),
         worlds,
         hz: 60,
         policy,
@@ -39,7 +48,7 @@ export function recordHeader(
         bodyStride: BODY_LAYOUT.stride,
         position: BODY_LAYOUT.position,
         rotation: BODY_LAYOUT.rotation,
-        resultBytes: d.sizeOf(env.resultSchema),
+        resultBytes,
     };
 }
 export function headerBytes(header: RecordHeader): Uint8Array {
@@ -60,15 +69,18 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
             (!Array.isArray(header.shape) ||
                 header.shape.length !== 3 ||
                 header.shape.some((n) => !Number.isSafeInteger(n) || n < 1))) ||
+        (header.stepsPerFrame !== undefined &&
+            (!Number.isSafeInteger(header.stepsPerFrame) || header.stepsPerFrame < 1)) ||
         !Number.isInteger(header.worlds) ||
         header.worlds < 1 ||
         header.hz !== 60 ||
         header.bodyStride !== BODY_LAYOUT.stride ||
         header.position !== BODY_LAYOUT.position ||
         header.rotation !== BODY_LAYOUT.rotation ||
-        header.resultBytes !== ((header.shape?.[0] ?? 5) * 2 + 5) * 4
+        header.resultBytes !==
+            (isGo1Record(header) ? GO1_RESULT_WORDS : (header.shape?.[0] ?? 5) * 2 + 5) * 4
     )
-        throw new Error("Unsupported cartpole record");
+        throw new Error("Unsupported rollout record");
     return header;
 }
 export function frameBytes(header: RecordHeader): number {
@@ -79,6 +91,8 @@ export interface RecordedWorld {
     poses: { position: number[]; rotation: number[] }[];
     action: number;
     actions?: number[];
+    /** Go1's body-local forward, left and yaw velocity targets for this transition. */
+    command?: number[];
     reward: number;
     episodeStep: number;
     ended: boolean;
@@ -102,6 +116,9 @@ export function readFrame(header: RecordHeader, bytes: Uint8Array): RecordedWorl
             }),
             action: view.getFloat32(bodyBytes + w * actions * 4, true),
             ...(header.shape ? { actions: floats(bodyBytes + w * actions * 4, actions) } : {}),
+            ...(isGo1Record(header)
+                ? { command: floats(result + (observations + 45) * 4, 3) }
+                : {}),
             reward: view.getFloat32(result + observations * 8, true),
             episodeStep: view.getUint32(result + observations * 8 + 12, true),
             ended:

@@ -24,8 +24,26 @@ export interface Environment {
     readonly physics: { readonly bodies: GPUBuffer };
     reset(seed?: number): GPUBuffer;
     encode(encoder: GPUCommandEncoder): void;
+    /** Capture a completed transition before autoreset replaces its poses. */
+    encodeBeforeReset?(
+        encoder: GPUCommandEncoder,
+        capture: (encoder: GPUCommandEncoder) => void,
+    ): void;
     dispose(): void;
 }
+
+export function encodeStep(
+    env: Environment,
+    encoder: GPUCommandEncoder,
+    capture?: (encoder: GPUCommandEncoder) => void,
+): void {
+    if (capture && env.encodeBeforeReset) env.encodeBeforeReset(encoder, capture);
+    else {
+        env.encode(encoder);
+        capture?.(encoder);
+    }
+}
+
 export const CARTPOLE: Task = {
     observations: 5,
     actions: 1,

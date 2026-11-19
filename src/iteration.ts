@@ -1,7 +1,7 @@
 import * as d from "typegpu/data";
 import type { Learner, Parameters } from "./learner";
 import { PPO, PPO_DEFAULTS } from "./ppo";
-import { CARTPOLE, type Environment, type Task } from "./task";
+import { CARTPOLE, type Environment, encodeStep, type Task } from "./task";
 import { ValueRollout } from "./value-rollout";
 import { BatchReadback, DeviceRolloutBatch, WebGPULearner } from "./webgpu-learner";
 
@@ -26,7 +26,10 @@ export class Iteration {
     readonly ppo: PPO;
     readonly env: Environment;
     private readonly buffers: GPUBuffer[] = [];
-    private readonly steps: ((e: GPUCommandEncoder) => void)[] = [];
+    private readonly steps: ((
+        e: GPUCommandEncoder,
+        record?: (e: GPUCommandEncoder) => void,
+    ) => void)[] = [];
     private readonly draws;
     private readonly initialize;
     private readonly state: GPUBuffer;
@@ -154,12 +157,12 @@ export class Iteration {
                 `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*${s}u;b1[row+${o + a + 1}u]=b0[i*${r}u+${2 * o}u];b1[row+${o + a + 2}u]=bitcast<u32>(1.0-f32(b0[i*${r}u+${2 * o + 1}u]));b1[row+${o + a + 3}u]=bitcast<u32>(f32(b0[i*${r}u+${2 * o + 2}u])); ${time === 29 ? `for(var j=0u;j<${o}u;j++){b1[${p.layout.terminal}u+(${outer}u*2048u+i)*${o}u+j]=b0[i*${r}u+j];}` : ""}`,
                 2048,
             );
-            this.steps.push((e) => {
+            this.steps.push((e, record) => {
                 this.valueRollout?.encode(e, outer, time);
                 prepare(e);
                 infer.encode(e);
                 before(e);
-                this.env.encode(e);
+                encodeStep(this.env, e, record);
                 after(e);
                 if (time === 29) this.valueRollout?.encode(e, outer, 30);
             });
@@ -184,10 +187,7 @@ export class Iteration {
         end = 480,
         record?: (e: GPUCommandEncoder) => void,
     ) {
-        for (const step of this.steps.slice(first, end)) {
-            step(e);
-            record?.(e);
-        }
+        for (const step of this.steps.slice(first, end)) step(e, record);
     }
     encodeUpdate(
         e: GPUCommandEncoder,

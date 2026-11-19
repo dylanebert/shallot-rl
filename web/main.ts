@@ -23,6 +23,8 @@ let run: any;
 let end = 1;
 let shownStep = 0;
 let following = !params.has("step");
+const commands: HTMLElement[] = [];
+const stepsPerFrame = () => record.header?.stepsPerFrame ?? environmentStep(0);
 let last = performance.now();
 function chrome(control: HTMLElement) {
     control.tabIndex = -1;
@@ -36,7 +38,7 @@ async function selectCheckpoint(name: string) {
         const response = await fetch("/replay", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ checkpoint: name, seed: 0 }),
+            body: JSON.stringify({ checkpoint: name, seed: record.header.seed }),
         });
         if (!response.ok) throw new Error(await response.text());
         const { id } = await response.json();
@@ -53,13 +55,14 @@ const rows = (text: string) =>
         .map((line) => JSON.parse(line));
 async function updateRun() {
     run = await (await fetch("/run", { cache: "no-store" })).json();
-    if (!run) return;
-    const points = trainingPoints(run.metrics, run.evaluations, series[0][0]);
+    if (!run && !scene.go1) return;
+    const points = run ? trainingPoints(run.metrics, run.evaluations, series[0][0]) : [];
+    const checkpoints: string[] = run?.checkpoints ?? [];
     end = Math.max(
         1,
         ...points.map((p) => p[0]),
-        ...run.checkpoints.map((name: string) => Number(name.slice(11, -4))),
-        replay ? 0 : environmentStep(Math.max(0, record.length - 1)),
+        ...checkpoints.map((name) => Number(name.slice(11, -4))),
+        replay ? 0 : Math.max(1, record.length) * stepsPerFrame(),
     );
     const values = points.map((p) => p[1]);
     const min = Math.min(...values),
@@ -110,7 +113,7 @@ async function updateRun() {
     }
     track.prepend(ruler);
     el("checkpoints").replaceChildren(
-        ...run.checkpoints.flatMap((name: string) => {
+        ...checkpoints.flatMap((name) => {
             const step = Number(name.slice(11, -4));
             const point = points.find(([x]) => x === step);
             if (!point) return [];
@@ -137,7 +140,10 @@ function markStep() {
     const marker = track.querySelector<HTMLElement>(".playhead")!;
     marker.style.left = `calc(24px + (100% - 48px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
-    if (!run) return;
+    if (!run) {
+        if (scene.go1) readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
+        return;
+    }
     const evaluation = rows(run.evaluations)
         .filter((row) => row.steps <= shownStep)
         .at(-1);
@@ -159,7 +165,7 @@ function markStep() {
     context.className = "readout-context";
     context.textContent =
         `reward / step · ${compact(shownStep)} steps` +
-        (run.complete
+        (run.complete || scene.go1
             ? ""
             : ` · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
     readout.replaceChildren(primary, context);
@@ -170,10 +176,18 @@ async function poll() {
     await record.refresh();
     document.title = taskTitle(record.header);
     if (!scene) {
-        const next = new ReplayScene(record.header.worlds, record.header.shape?.[0] === 67);
+        const next = ReplayScene.forRecord(record.header);
         app = await runApp({ plugins: [next.plugin] });
         scene = next;
         const canvas = el<HTMLCanvasElement>("canvas");
+        if (scene.go1) {
+            for (let w = 0; w < scene.worlds; w++) {
+                const label = document.createElement("span");
+                label.className = "go1-command";
+                el("scene").append(label);
+                commands.push(label);
+            }
+        }
         const resize = () => {
             scene.resize(app.world, canvas.clientWidth, canvas.clientHeight);
             canvas.dataset.tiles = JSON.stringify(scene.tiles);
@@ -182,7 +196,11 @@ async function poll() {
                 .forEach((node) => {
                     node.remove();
                 });
-            for (const tile of scene.tiles) {
+            for (const [w, tile] of scene.tiles.entries()) {
+                if (commands[w]) {
+                    commands[w].style.left = `${tile.x + 16}px`;
+                    commands[w].style.top = `${tile.y + tile.height - 32}px`;
+                }
                 for (const vertical of [true, false]) {
                     if (vertical ? tile.x === 0 || tile.y !== 0 : tile.y === 0 || tile.x !== 0)
                         continue;
@@ -209,7 +227,7 @@ play.onclick = () => {
 };
 function scrub(step: number) {
     following = false;
-    playback.scrub(frameAtStep(step, record.length));
+    playback.scrub(frameAtStep(step, record.length, stepsPerFrame()));
     show();
 }
 const at = (event: PointerEvent) => {
@@ -237,10 +255,18 @@ function show() {
         return;
     }
     if (playback.playing) void record.load(index + 60).catch(showError);
-    scene.pose(app.world, readFrame(record.header, bytes));
+    const frame = readFrame(record.header, bytes);
+    scene.pose(app.world, frame);
+    for (const [w, label] of commands.entries()) {
+        const yaw = frame[w].command![2];
+        const turn =
+            Math.abs(yaw) < 0.005 ? "0.00" : `${yaw > 0 ? "↶" : "↷"} ${Math.abs(yaw).toFixed(2)}`;
+        const text = `Target · turn ${turn} rad/s`;
+        if (label.textContent !== text) label.textContent = text;
+    }
     play.dataset.playing = String(playback.playing);
     play.setAttribute("aria-label", playback.playing ? "Pause" : "Play");
-    shownStep = replay ? Number(checkpoint.slice(11, -4)) : environmentStep(index);
+    shownStep = replay ? Number(checkpoint.slice(11, -4)) : (index + 1) * stepsPerFrame();
     document.body.dataset.environmentStep = String(shownStep);
     document.body.dataset.frame = String(index);
     markStep();
@@ -270,6 +296,6 @@ async function follow() {
     } catch (error) {
         showError(error);
     }
-    if (!record.complete || !run?.complete) setTimeout(follow, 250);
+    if (!record.complete || run?.complete === false) setTimeout(follow, 250);
 }
 void follow();

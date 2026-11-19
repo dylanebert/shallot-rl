@@ -8,10 +8,13 @@ import { ppoLayout } from "../src/ppo";
 import { curvePoints, series, trainingPoints } from "../web/curves";
 
 const dir = mkdtempSync(join(tmpdir(), "training-page-"));
-const humanoid = process.argv[3] === "humanoid";
+const task = process.argv[3];
+const humanoid = task === "humanoid",
+    go1 = task === "go1";
 const shape = {
-    observations: humanoid ? 67 : 5,
-    actions: humanoid ? 21 : 1,
+    observations: go1 ? 48 : humanoid ? 67 : 5,
+    actions: go1 ? 12 : humanoid ? 21 : 1,
+    ...(go1 ? { valueObservations: 123 } : {}),
     policy: [4],
     value: [4],
     trajectories: 1,
@@ -20,9 +23,13 @@ const shape = {
     steps: 1,
 };
 const layout = ppoLayout(shape);
-const values = new Float32Array(layout.deviation + shape.observations + 4);
+const values = new Float32Array(layout.checkpointEnd + 4);
 values.fill(1, layout.deviation, layout.deviation + shape.observations);
-if (humanoid) {
+if (layout.valueNormalizer) {
+    const { deviation, size } = layout.valueNormalizer;
+    values.fill(1, deviation, deviation + size);
+}
+if (humanoid || go1) {
     const output = layout.p.layers.at(-1)!;
     for (let i = 0; i < shape.actions; i++) values[output.bias + i] = (i - 10) * 0.05;
 }
@@ -99,7 +106,7 @@ try {
             "run",
             "cli",
             "standard",
-            humanoid ? "humanoid" : "cartpole",
+            task,
             "--checkpoint",
             join(dir, "checkpoint-0.bin"),
             "--seed",
@@ -110,12 +117,29 @@ try {
         { stdio: "ignore" },
     );
     assert.equal((await once(cli, "exit"))[0], 0);
+    const standard = readFileSync(join(dir, "standard.slrl"));
     assert.ok(
-        replay.equals(readFileSync(join(dir, "standard.slrl"))),
+        go1 ? replay.subarray(256).equals(standard.subarray(256)) : replay.equals(standard),
         "Replay frames must equal standard CLI on the same checkpoint and seed",
     );
+    const count = go1 ? 1200 : humanoid ? 1500 : 600;
+    if (go1) {
+        const start = 256;
+        const header = JSON.parse(replay.subarray(0, start).toString());
+        assert.deepEqual(header.shape, [48, 12, 14]);
+        assert.equal(header.seed, 17);
+        const bodyBytes = 14 * header.bodyStride * 4;
+        const stride = bodyBytes + 12 * 4 + header.resultBytes;
+        assert.equal(replay.length, start + count * stride);
+        assert.ok(
+            !replay
+                .subarray(start, start + bodyBytes)
+                .equals(replay.subarray(start + stride, start + stride + bodyBytes)),
+            "Go1 replay advances standard physics",
+        );
+    }
     console.log(
-        `Node: growing metrics points exact; ${humanoid ? "humanoid" : "cartpole"} checkpoint replay equals standard CLI (${humanoid ? 1500 : 600} frames, seed 17)`,
+        `Node: growing metrics points exact; ${task} checkpoint replay equals standard CLI (${count} frames, seed 17)`,
     );
 } finally {
     server.kill();

@@ -10,7 +10,7 @@ import {
 } from "@dylanebert/shallot";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
-import { frameBytes, HEADER_BYTES, parseHeader, readFrame } from "../src/record";
+import { frameBytes, HEADER_BYTES, isGo1Record, parseHeader, readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 
 await setupGlobals();
@@ -19,7 +19,8 @@ const bytes = readFileSync(process.argv[2]);
 const header = parseHeader(bytes);
 const size = frameBytes(header);
 const humanoid = header.shape?.[0] === 67;
-const scene = new ReplayScene(header.worlds, humanoid);
+const go1 = isGo1Record(header);
+const scene = ReplayScene.forRecord(header);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
 function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createApp>>): void {
     for (const [width, height] of [
@@ -40,8 +41,8 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
     }
 }
 try {
-    if (!humanoid) checkFraming(scene, app);
-    for (const worlds of [1, 8]) {
+    if (!humanoid && !go1) checkFraming(scene, app);
+    for (const worlds of go1 ? [] : [1, 8]) {
         const otherScene = new ReplayScene(worlds);
         const otherApp = await createApp({
             defaults: false,
@@ -53,7 +54,20 @@ try {
             otherApp.dispose();
         }
     }
-    console.log("Node: one camera per tile, full travel fills width with margin (1, 2, 8 worlds)");
+    if (go1) {
+        assert.equal(header.worlds, 4);
+        assert.equal(bytes.length, HEADER_BYTES + 125 * size);
+        scene.resize(app.world, 1280, 720);
+        assert.equal(scene.tiles.length, header.worlds);
+        assert.equal(
+            scene.geometry.length,
+            header.worlds * 14,
+            "trunk, nose and twelve links per dog",
+        );
+    } else
+        console.log(
+            "Node: one camera per tile, full travel fills width with margin (1, 2, 8 worlds)",
+        );
     let count = 0;
     for (let offset = HEADER_BYTES; offset + size <= bytes.length; offset += size) {
         const frame = readFrame(header, bytes.subarray(offset, offset + size));
@@ -61,9 +75,24 @@ try {
         app.world.step(1 / 60);
         const transform = app.world.storage(Transform);
         for (let w = 0; w < header.worlds; w++) {
+            if (go1) {
+                const result =
+                    offset +
+                    header.worlds * (14 * header.bodyStride + 12) * 4 +
+                    w * header.resultBytes;
+                const target = Array.from({ length: 3 }, (_, i) =>
+                    bytes.readFloatLE(result + (48 + 45 + i) * 4),
+                );
+                assert.deepEqual(frame[w].command, target, `frame ${count}, world ${w} command`);
+            }
             for (let b = 0; b < (header.shape?.[2] ?? 3); b++) {
                 const entity = scene.entities[w][b];
-                const expected = frame[w].poses[b];
+                const base = offset + (w * 14 + b) * header.bodyStride * 4;
+                const read = (field: number, n: number) =>
+                    Array.from({ length: n }, (_, i) => bytes.readFloatLE(base + (field + i) * 4));
+                const expected = go1
+                    ? { position: read(header.position, 3), rotation: read(header.rotation, 4) }
+                    : frame[w].poses[b];
                 assert.deepEqual(
                     [
                         transform.translation.x.get(entity),
