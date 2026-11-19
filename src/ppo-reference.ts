@@ -8,6 +8,7 @@ export interface Dense {
 }
 export interface Transition {
     observation: number[];
+    valueObservation?: number[];
     raw: number[];
     logProbability: number;
     reward: number;
@@ -17,6 +18,7 @@ export interface Transition {
 export interface Trajectory {
     transitions: Transition[];
     terminal: number[];
+    valueTerminal?: number[];
 }
 export interface Statistics {
     count: number;
@@ -33,6 +35,7 @@ export interface LearnerState {
     policy: NetworkState;
     value: NetworkState;
     statistics: Statistics;
+    valueStatistics?: Statistics;
     step: number;
 }
 const zeros = (network: Dense[]) =>
@@ -99,9 +102,13 @@ function adam(state: NetworkState, gradient: Dense[], step: number) {
                 }
         }
 }
-export function updateStatistics(statistics: Statistics, data: Trajectory[]) {
+export function updateStatistics(statistics: Statistics, data: Trajectory[], value = false) {
     const observations = data.flatMap((trajectory) =>
-        trajectory.transitions.map((transition) => transition.observation),
+        trajectory.transitions.map((transition) =>
+            value
+                ? (transition.valueObservation ?? transition.observation)
+                : transition.observation,
+        ),
     );
     const count = statistics.count + observations.length;
     for (let i = 0; i < statistics.mean.length; i++) {
@@ -122,20 +129,28 @@ export function updateStatistics(statistics: Statistics, data: Trajectory[]) {
 export function referenceMinibatch(state: LearnerState, data: Trajectory[], noise: number[][]) {
     const normalize = (obs: number[]) =>
         obs.map((x, i) => (x - state.statistics.mean[i]) / state.statistics.deviation[i]);
+    const valueStatistics = state.valueStatistics ?? state.statistics;
+    const normalizeValue = (obs: number[]) =>
+        obs.map((x, i) => (x - valueStatistics.mean[i]) / valueStatistics.deviation[i]);
     const pg = zeros(state.policy.parameters),
         vg = zeros(state.value.parameters);
     const policy = data.flatMap((seq) =>
         seq.transitions.map((x) => forward(state.policy.parameters, normalize(x.observation))),
     );
     const value = data.flatMap((seq) =>
-        seq.transitions.map((x) => forward(state.value.parameters, normalize(x.observation))),
+        seq.transitions.map((x) =>
+            forward(state.value.parameters, normalizeValue(x.valueObservation ?? x.observation)),
+        ),
     );
     const targets: number[] = [],
         advantages: number[] = [];
     let cursor = 0;
     for (const trajectory of data) {
         const steps = trajectory.transitions.length;
-        const bootstrap = forward(state.value.parameters, normalize(trajectory.terminal)).output[0];
+        const bootstrap = forward(
+            state.value.parameters,
+            normalizeValue(trajectory.valueTerminal ?? trajectory.terminal),
+        ).output[0];
         const baseline = value.slice(cursor, cursor + steps).map((x) => x.output[0]);
         const returns = new Array<number>(steps);
         let carry = 0;
@@ -458,6 +473,7 @@ export function referenceUpdate(
     { state, data, noise, permutations }: PPOFixture,
 ) {
     updateStatistics(state.statistics, data);
+    if (state.valueStatistics) updateStatistics(state.valueStatistics, data, true);
     let last!: ReturnType<typeof referenceMinibatch>;
     let noiseOffset = 0;
     const metrics = new Array<number>(11).fill(0);
