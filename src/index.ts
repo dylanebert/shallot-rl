@@ -14,6 +14,12 @@ export type {
     RolloutBatch,
 } from "./learner";
 export { GO1_PPO_SHAPE, PPO, PPO_DEFAULTS, type PPOShape, ppoLayout } from "./ppo";
-export { LOSS_METRICS } from "./ppo-metrics";
+export { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
+export { frameBytes, type RecordHeader, recordHeaderFromCounts } from "./record";
 export { createStandardCartpole, type InitialState, initialState, runStandard } from "./standard";
 export { CARTPOLE, type Environment, type Task } from "./task";
+export type {
+    TrainingBackend,
+    TrainingBackendFactory,
+    TrainingBackendOptions,
+} from "./training-backend";

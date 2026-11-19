@@ -31,17 +31,44 @@ export function recordHeader(
     policy: string,
     seed: number,
 ): RecordHeader {
-    const resultBytes = d.sizeOf(env.resultSchema);
+    return recordHeaderFromCounts({
+        resultBytes: d.sizeOf(env.resultSchema),
+        actions: env.actions.size / (env.numEnvs * 4),
+        bodies: env.physics.bodies.size / (env.numEnvs * BODY_LAYOUT.stride * 4),
+        numEnvs: env.numEnvs,
+        worlds,
+        policy,
+        seed,
+    });
+}
+
+export function recordHeaderFromCounts({
+    resultBytes,
+    actions,
+    bodies,
+    numEnvs,
+    worlds,
+    policy,
+    seed,
+}: {
+    resultBytes: number;
+    actions: number;
+    bodies: number;
+    numEnvs: number;
+    worlds: number;
+    policy: string;
+    seed: number;
+}): RecordHeader {
     const shape: [number, number, number] = [
         resultBytes === GO1_RESULT_WORDS * 4 ? GO1_RECORD_SHAPE[0] : (resultBytes / 4 - 5) / 2,
-        env.actions.size / (env.numEnvs * 4),
-        env.physics.bodies.size / (env.numEnvs * BODY_LAYOUT.stride * 4),
+        actions,
+        bodies,
     ];
     const cartpole = shape[0] === 5 && shape[1] === 1 && shape[2] === 3;
     return {
         format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
         ...(cartpole ? {} : { shape }),
-        ...(isGo1Record({ shape }) ? { stepsPerFrame: policy === "ppo" ? env.numEnvs : 1 } : {}),
+        ...(isGo1Record({ shape }) ? { stepsPerFrame: policy === "ppo" ? numEnvs : 1 } : {}),
         worlds,
         hz: 60,
         policy,
