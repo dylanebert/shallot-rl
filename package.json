@@ -33,7 +33,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#20ddbac88fd2ba45a2d2f088f666786b09694e2a",
+        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#cdbfe954429a5449b4ab499260da6d33b475eb44",
         "@types/bun": "^1.4.3",
         "node-api-headers": "1.9.0"
     },
