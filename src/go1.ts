@@ -86,8 +86,7 @@ fn sample24()->u32 {
 }
 fn random()->f32 {return f32(sample24())*0x1p-24;}
 fn signed()->f32 {return 2.0*random()-1.0;}
-fn wait()->u32 {
-    let draw=sample24();
+fn waitFor(draw:u32)->u32 {
     var lo=0u;
     var hi=arrayLength(&waitThresholds);
     while(lo<hi){
@@ -170,7 +169,7 @@ fn resetWorld(){
     clean.rng=h.rng;
     h=clean;
     h.fresh=1u;
-    h.wait=wait();
+    let waitDraw=sample24();
     h.command=vec3f(${commandRange})*vec3f(signed(),signed(),signed());
     let base=world*52u;
     ${model
@@ -187,6 +186,7 @@ fn resetWorld(){
     }`,
         )
         .join("\n")}
+    h.wait=waitFor(waitDraw);
     mask[world]=1u;
 }
 @compute @workgroup_size(64) fn initialize(@builtin(global_invocation_id) id:vec3u){
@@ -329,7 +329,7 @@ fn touching(site:Wide3)->bool {
         candidate=select(vec3f(0),candidate,vec3f(random(),random(),random())<vec3f(${tuple(task.command.nonzeroProbability)}));
         h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(${f(task.command.replaceProbability)}));
     }
-    if(done||due){h.wait=wait();}else{h.wait--;}
+    if(done||due){h.wait=waitFor(sample24());}else{h.wait--;}
     // Brax's default wrapper restores data and obs only, not task info.
     mask[world]=u32(done||truncated);
     if(mask[world]!=0u){
