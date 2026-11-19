@@ -1,0 +1,2 @@
+stage: 2
+finding: 20ddbac fixes the wait rounding, but does not change only the wait in execution: its own Metal comparison shows 14 reset body words moving by up to 5.96e-8 at seed 0 despite identical RNG/history/wait. This is arithmetic/codegen drift, not a wrong threshold or an intentional formula change. The test extraction also changes the wide test's runner timeout from the original 120000 ms default to 240000 ms. Numerical assertions, seeds and transition schedules are preserved; the wall-clock allowance is not.
