@@ -389,17 +389,32 @@ __global__ void finish(Shape s, int count, int global, const Summary* partials, 
     }
 }
 
-__global__ void clipScale(size_t count, const float* gradient, float limit, double* scale) {
-    __shared__ double tree[1024];
+// The global gradient norm in two passes: CLIP blocks each sum a grid-strided share of the
+// squares into partial, then one block sums the partials into the clip scale. One block
+// over every parameter left the device nearly idle (36 ms of Go1's 128 minibatches).
+constexpr int CLIP = 160;
+__global__ void clipPartial(size_t count, const float* gradient, double* partial) {
+    __shared__ double tree[256];
     int lane = threadIdx.x;
     double sum = 0;
-    for (size_t i = lane; i < count; i += blockDim.x) {
+    for (size_t i = (size_t)blockIdx.x * 256 + lane; i < count; i += (size_t)CLIP * 256) {
         double g = gradient[i];
         sum += g * g;
     }
     tree[lane] = sum;
     __syncthreads();
-    for (int step = blockDim.x / 2; step > 0; step /= 2) {
+    for (int step = 128; step > 0; step /= 2) {
+        if (lane < step) tree[lane] += tree[lane + step];
+        __syncthreads();
+    }
+    if (!lane) partial[blockIdx.x] = tree[0];
+}
+__global__ void clipScale(const double* partial, float limit, double* scale) {
+    __shared__ double tree[256];
+    int lane = threadIdx.x;
+    tree[lane] = lane < CLIP ? partial[lane] : 0;
+    __syncthreads();
+    for (int step = 128; step > 0; step /= 2) {
         if (lane < step) tree[lane] += tree[lane + step];
         __syncthreads();
     }
@@ -443,7 +458,7 @@ struct Learner {
     int worlds = 0;
     float *rollout, *input, *returns, *advantage, *terms, *lossTerms, *metrics, *ones;
     unsigned* perm;
-    double* stats;
+    double *stats, *clipPartials;
     Summary* partials;
     float* columns;
     size_t rolloutSize, permSize;
@@ -525,6 +540,7 @@ struct Learner {
         input = device<float>((size_t)(s.n + s.b) * s.o);
         returns = device<float>(s.n), advantage = device<float>(s.n), terms = device<float>((size_t)s.n * 3);
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
+        clipPartials = device<double>(CLIP);
         partials = device<Summary>(blocks((size_t)s.n * s.a, SUMMARY));
         columns = device<float>((size_t)(s.n + CHUNK - 1) / CHUNK * 512 * 2);
         std::vector<float> one(s.n, 1.0f);
@@ -624,7 +640,8 @@ struct Learner {
                 step = std::min<uint32_t>(step + 1, 2147483647u);
                 if (s.maxGradNorm) {
                     mark("clip norm");
-                    clipScale<<<1, 1024, 0, stream>>>(parameters, gradient, s.maxGradNorm, stats);
+                    clipPartial<<<CLIP, 256, 0, stream>>>(parameters, gradient, clipPartials);
+                    clipScale<<<1, 256, 0, stream>>>(clipPartials, s.maxGradNorm, stats);
                 }
                 mark("adam");
                 adam<<<blocks(parameters), 256, 0, stream>>>(parameters, gradient, weights, first, second,
@@ -656,7 +673,7 @@ struct Learner {
             for (Layer& l : *net) cudaFree(l.pre), cudaFree(l.act), cudaFree(l.delta);
         for (void* p : std::vector<void*>{weights, gradient, first, second, mean, variance, deviation, rollout,
                                           perm, input, returns, advantage, terms, lossTerms, metrics,
-                                          stats, partials, columns, ones, workspace, criticRows, criticInput,
+                                          stats, clipPartials, partials, columns, ones, workspace, criticRows, criticInput,
                                           criticMean, criticVariance, criticDeviation})
             cudaFree(p);
         cudaStreamDestroy(stream);
