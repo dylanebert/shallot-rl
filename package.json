@@ -10,11 +10,14 @@
     "exports": {
         ".": "./src/index.ts",
         "./reference": "./src/ppo-reference.ts",
+        "./testing/cartpole": "./tests/cartpole-backend.ts",
         "./testing/go1": "./tests/go1-backend.ts"
     },
     "files": [
         "src",
         "!src/**/*.test.ts",
+        "tests/cartpole-backend.ts",
+        "tests/reference.ts",
         "tests/go1-backend.ts",
         "tests/go1-distribution.ts",
         "tests/go1-reference.ts"

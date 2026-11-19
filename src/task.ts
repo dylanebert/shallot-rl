@@ -1,5 +1,6 @@
 import type { AnyWgslData } from "typegpu/data";
 import { CartpoleBalance as Cartpole } from "./cartpole";
+import { CARTPOLE_TASK } from "./cartpole-task";
 
 /** Packed results: observation, final observation, reward, terminated, truncated,
  * episode steps, task state, then optional task-specific channels. */
@@ -45,8 +46,8 @@ export function encodeStep(
 }
 
 export const CARTPOLE: Task = {
-    observations: 5,
-    actions: 1,
-    episodeLength: 600,
+    observations: CARTPOLE_TASK.observation.size,
+    actions: CARTPOLE_TASK.action.size,
+    episodeLength: CARTPOLE_TASK.episodeLength,
     create: (device, worlds) => new Cartpole(device, worlds),
 };

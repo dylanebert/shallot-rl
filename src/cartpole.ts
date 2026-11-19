@@ -2,6 +2,7 @@ import { BODY_LAYOUT, CartpoleBatch } from "@dylanebert/shallot-gpu-physics";
 import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import * as std from "typegpu/std";
+import { CARTPOLE_RANDOM, CARTPOLE_TASK } from "./cartpole-task";
 import { gaussianTolerance } from "./math";
 
 export interface BoxSpace {
@@ -11,11 +12,24 @@ export interface BoxSpace {
     readonly dtype: "float32";
 }
 
+const {
+    reset,
+    action: actionSpec,
+    episodeLength,
+    observation,
+    reward,
+    termination,
+} = CARTPOLE_TASK;
+const positionWidth = 2 * reset.positionRange;
+const angleWidth = 2 * reset.angleRange;
+const phaseWidth = 2 * Math.PI;
+const controlNormalization = reward.controlBaseline + 1;
+
 // Packed, world-major result rows. finalObservation is the pre-reset observation;
 // observation is the next policy input (same-step autoreset).
 const Result = d.struct({
-    observation: d.arrayOf(d.f32, 5),
-    finalObservation: d.arrayOf(d.f32, 5),
+    observation: d.arrayOf(d.f32, observation.size),
+    finalObservation: d.arrayOf(d.f32, observation.size),
     reward: d.f32,
     terminated: d.u32,
     truncated: d.u32,
@@ -37,8 +51,8 @@ const hash = tgpu.fn(
 )((input) => {
     "use gpu";
     let x = input;
-    x = (x ^ (x >>> 16)) * d.u32(0x7feb352d);
-    x = (x ^ (x >>> 15)) * d.u32(0x846ca68b);
+    x = (x ^ (x >>> 16)) * d.u32(CARTPOLE_RANDOM.hashA);
+    x = (x ^ (x >>> 15)) * d.u32(CARTPOLE_RANDOM.hashB);
     return x ^ (x >>> 16);
 });
 const uniform = tgpu.fn(
@@ -47,19 +61,21 @@ const uniform = tgpu.fn(
 )((state) => {
     "use gpu";
     // Strictly inside (0,1), including after f32 rounding, for Box-Muller.
-    return (d.f32(hash(state) >>> 9) + 0.5) / 8388608;
+    return (
+        (d.f32(hash(state) >>> CARTPOLE_RANDOM.uniformShift) + 0.5) / CARTPOLE_RANDOM.uniformScale
+    );
 });
 const randomize = tgpu.fn([d.u32])((w) => {
     "use gpu";
     let state = layout.$.results[w].random;
-    state += d.u32(0x9e3779b9);
-    const x = 0.2 * uniform(state) - 0.1;
-    state += d.u32(0x9e3779b9);
-    const angle = 0.068 * uniform(state) - 0.034;
-    state += d.u32(0x9e3779b9);
-    const radius = 0.01 * std.sqrt(-2 * std.log(uniform(state)));
-    state += d.u32(0x9e3779b9);
-    const phase = 6.283185307179586 * uniform(state);
+    state += d.u32(CARTPOLE_RANDOM.increment);
+    const x = positionWidth * uniform(state) - reset.positionRange;
+    state += d.u32(CARTPOLE_RANDOM.increment);
+    const angle = angleWidth * uniform(state) - reset.angleRange;
+    state += d.u32(CARTPOLE_RANDOM.increment);
+    const radius = reset.velocityStddev * std.sqrt(-2 * std.log(uniform(state)));
+    state += d.u32(CARTPOLE_RANDOM.increment);
+    const phase = phaseWidth * uniform(state);
     layout.$.states[w] = d.vec4f(x, angle, radius * std.cos(phase), radius * std.sin(phase));
     layout.$.results[w].random = state;
     layout.$.results[w].steps = 0;
@@ -78,12 +94,12 @@ const observe = tgpu.fn([d.u32])((w) => {
     const qy = layout.$.bodies[pole + rotation + 1];
     const qz = layout.$.bodies[pole + rotation + 2];
     const qw = layout.$.bodies[pole + rotation + 3];
-    layout.$.results[w].observation[0] = layout.$.bodies[cart + position];
-    layout.$.results[w].observation[1] = 1 - 2 * (qx * qx + qz * qz);
+    layout.$.results[w].observation[observation.position] = layout.$.bodies[cart + position];
+    layout.$.results[w].observation[observation.cosine] = 1 - 2 * (qx * qx + qz * qz);
     // MuJoCo's xz matrix entry after mapping z-up into the port's y-up frame.
-    layout.$.results[w].observation[2] = 2 * (qx * qy - qz * qw);
-    layout.$.results[w].observation[3] = layout.$.bodies[cart + linear];
-    layout.$.results[w].observation[4] =
+    layout.$.results[w].observation[observation.sine] = 2 * (qx * qy - qz * qw);
+    layout.$.results[w].observation[observation.velocity] = layout.$.bodies[cart + linear];
+    layout.$.results[w].observation[observation.hingeVelocity] =
         layout.$.bodies[pole + angular + 2] - layout.$.bodies[cart + angular + 2];
 });
 const start = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalInvocationId } })(
@@ -95,7 +111,8 @@ const start = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalIn
         layout.$.results[w].reward = 0;
         layout.$.results[w].terminated = 0;
         layout.$.results[w].truncated = 0;
-        for (let i = d.u32(0); i < 5; i++) layout.$.results[w].finalObservation[i] = 0;
+        for (let i = d.u32(0); i < observation.size; i++)
+            layout.$.results[w].finalObservation[i] = 0;
         randomize(w);
     },
 );
@@ -103,7 +120,9 @@ const force = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalIn
     ({ id }) => {
         "use gpu";
         if (id.x >= layout.$.params.y) return;
-        layout.$.forces[id.x] = 10 * std.clamp(layout.$.actions[id.x], -1, 1);
+        layout.$.forces[id.x] =
+            actionSpec.forceScale *
+            std.clamp(layout.$.actions[id.x], actionSpec.low, actionSpec.high);
     },
 );
 const evaluate = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globalInvocationId } })(
@@ -118,34 +137,39 @@ const evaluate = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globa
             for (let i = d.u32(0); i < 4; i++) {
                 finite =
                     finite &&
-                    (std.bitcastF32toU32(layout.$.bodies[base + rotation + i]) & 0x7f800000) !==
-                        0x7f800000;
+                    (std.bitcastF32toU32(layout.$.bodies[base + rotation + i]) &
+                        termination.nonfiniteExponent) !==
+                        termination.nonfiniteExponent;
                 if (i < 3) {
                     finite =
                         finite &&
-                        (std.bitcastF32toU32(layout.$.bodies[base + position + i]) & 0x7f800000) !==
-                            0x7f800000;
+                        (std.bitcastF32toU32(layout.$.bodies[base + position + i]) &
+                            termination.nonfiniteExponent) !==
+                            termination.nonfiniteExponent;
                     finite =
                         finite &&
-                        (std.bitcastF32toU32(layout.$.bodies[base + linear + i]) & 0x7f800000) !==
-                            0x7f800000;
+                        (std.bitcastF32toU32(layout.$.bodies[base + linear + i]) &
+                            termination.nonfiniteExponent) !==
+                            termination.nonfiniteExponent;
                     finite =
                         finite &&
-                        (std.bitcastF32toU32(layout.$.bodies[base + angular + i]) & 0x7f800000) !==
-                            0x7f800000;
+                        (std.bitcastF32toU32(layout.$.bodies[base + angular + i]) &
+                            termination.nonfiniteExponent) !==
+                            termination.nonfiniteExponent;
                 }
             }
         }
-        for (let i = d.u32(0); i < 5; i++)
+        for (let i = d.u32(0); i < observation.size; i++)
             layout.$.results[w].finalObservation[i] = layout.$.results[w].observation[i];
-        const x = layout.$.results[w].observation[0];
-        const cosine = layout.$.results[w].observation[1];
-        const omega = layout.$.results[w].observation[4];
+        const x = layout.$.results[w].observation[observation.position];
+        const cosine = layout.$.results[w].observation[observation.cosine];
+        const omega = layout.$.results[w].observation[observation.hingeVelocity];
         const action = layout.$.actions[w];
         // Playground tolerance: Gaussian with value_at_margin=0.1; quadratic control.
-        const centered = (1 + gaussianTolerance(x / 2)) / 2;
-        const smallControl = (4 + std.max(0, 1 - action * action)) / 5;
-        const smallVelocity = (1 + gaussianTolerance(omega / 5)) / 2;
+        const centered = (1 + gaussianTolerance(x / reward.positionMargin)) / 2;
+        const smallControl =
+            (reward.controlBaseline + std.max(0, 1 - action * action)) / controlNormalization;
+        const smallVelocity = (1 + gaussianTolerance(omega / reward.velocityMargin)) / 2;
         layout.$.results[w].reward = std.select(
             0,
             ((cosine + 1) / 2) * centered * smallControl * smallVelocity,
@@ -153,9 +177,9 @@ const evaluate = tgpu.computeFn({ workgroupSize: [64], in: { id: d.builtin.globa
         );
         layout.$.results[w].steps += 1;
         layout.$.results[w].terminated = d.u32(!finite);
-        layout.$.results[w].truncated = d.u32(layout.$.results[w].steps >= 600);
+        layout.$.results[w].truncated = d.u32(layout.$.results[w].steps >= episodeLength);
         layout.$.mask[w] = 0;
-        if (!finite || layout.$.results[w].steps >= 600) randomize(w);
+        if (!finite || layout.$.results[w].steps >= episodeLength) randomize(w);
     },
 );
 const afterReset = tgpu.computeFn({
@@ -170,9 +194,14 @@ const afterReset = tgpu.computeFn({
 /** Device-resident vector environment, same-step autoreset. No method reads back. */
 export class CartpoleBalance {
     readonly physics: CartpoleBatch;
-    readonly singleActionSpace: BoxSpace = { shape: [1], low: -1, high: 1, dtype: "float32" };
+    readonly singleActionSpace: BoxSpace = {
+        shape: [actionSpec.size],
+        low: actionSpec.low,
+        high: actionSpec.high,
+        dtype: "float32",
+    };
     readonly singleObservationSpace: BoxSpace = {
-        shape: [5],
+        shape: [observation.size],
         low: -Infinity,
         high: Infinity,
         dtype: "float32",
@@ -194,8 +223,11 @@ export class CartpoleBalance {
     ) {
         this.physics = new CartpoleBatch(device, numEnvs);
         this.root = tgpu.initFromDevice({ device });
-        this.actionSpace = { ...this.singleActionSpace, shape: [numEnvs, 1] };
-        this.observationSpace = { ...this.singleObservationSpace, shape: [numEnvs, 5] };
+        this.actionSpace = { ...this.singleActionSpace, shape: [numEnvs, actionSpec.size] };
+        this.observationSpace = {
+            ...this.singleObservationSpace,
+            shape: [numEnvs, observation.size],
+        };
         const storage = (size: number) =>
             device.createBuffer({
                 size,
