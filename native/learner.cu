@@ -778,6 +778,13 @@ static std::vector<napi_value> arguments(napi_env env, napi_callback_info info) 
     if (argc < Minimum) throw std::runtime_error("wrong argument count");
     return argv;
 }
+static bool isUndefined(napi_env env, napi_value value) {
+    if (!value) return true;
+    napi_valuetype type;
+    NAPI(napi_typeof(env, value, &type));
+    return type == napi_undefined;
+}
+
 static Learner* unwrap(napi_env env, napi_value value) {
     void* learner;
     NAPI(napi_get_value_external(env, value, &learner));
@@ -925,14 +932,16 @@ static napi_value Update(napi_env env, napi_callback_info info) {
 
 static napi_value Read(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
-        auto argv = arguments<1>(env, info);
+        auto argv = arguments<2, 1>(env, info);
         Learner* l = unwrap(env, argv[0]);
+        int mode = isUndefined(env, argv[1]) ? 0 : integer(env, argv[1]);
+        const auto F = napi_float32_array;
+        if (mode == 2) return download(env, l->metrics, METRICS, F);
         napi_value result;
         NAPI(napi_create_object(env, &result));
         auto set = [&](const char* name, napi_value value) {
             NAPI(napi_set_named_property(env, result, name, value));
         };
-        const auto F = napi_float32_array;
         set("weights", download(env, l->weights, l->parameters, F));
         set("gradient", download(env, l->gradient, l->parameters, F));
         set("first", download(env, l->first, l->parameters, F));
@@ -950,6 +959,7 @@ static napi_value Read(napi_env env, napi_callback_info info) {
         }
         uint32_t counters[3] = {(uint32_t)l->count, (uint32_t)(l->count >> 32), l->step};
         set("counters", hostArray(env, counters, 3, napi_uint32_array));
+        if (mode == 1) return result;
         set("metrics", download(env, l->metrics, METRICS, F));
         set("terms", download(env, l->lossTerms, 4, F));
         set("returns", download(env, l->returns, l->s.n, F));
@@ -958,13 +968,6 @@ static napi_value Read(napi_env env, napi_callback_info info) {
         set("baselines", download(env, l->value.back().act, l->s.n, F));
         return result;
     });
-}
-
-static bool isUndefined(napi_env env, napi_value value) {
-    if (!value) return true;
-    napi_valuetype type;
-    NAPI(napi_typeof(env, value, &type));
-    return type == napi_undefined;
 }
 
 static float* pointer(napi_env env, napi_value value) {
@@ -999,6 +1002,10 @@ static napi_value Act(napi_env env, napi_callback_info info) {
         bool deterministic;
         NAPI(napi_get_value_bool(env, get("deterministic"), &deterministic));
         ActorNoise noise{deterministic, hash(key("seed") ^ key("counter")) ^ key("step"), nullptr};
+        if (!isUndefined(env, get("evaluation"))) {
+            noise.evaluator = true;
+            noise.key = key("seed") ^ key("step");
+        }
         if (!isUndefined(env, argv[2])) noise.draws = pointer(env, argv[2]);
         l->act(worlds, pointer(env, get("observations")) + offset, stride, pointer(env, get("actions")),
                pointer(env, get("output")), layout, noise);
@@ -1218,6 +1225,68 @@ static napi_value Profile(napi_env env, napi_callback_info info) {
     });
 }
 
+// Caller supplies the buffer layout; these bindings only move its bytes.
+static napi_value CopyDevice(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<4>(env, info);
+        CUDA(cudaMemcpyAsync(pointer(env, a[0]) + integer(env, a[1]), pointer(env, a[2]),
+                            size_t(integer(env, a[3])) * 4, cudaMemcpyDeviceToDevice, cudaStreamLegacy));
+        return (napi_value)nullptr;
+    });
+}
+
+__global__ void evaluationSum(int worlds, const uint32_t* results, int stride,
+                              int reward, int terminated, int truncated, int step, uint32_t* state) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= worlds || (step && !state[2 * worlds + i])) return;
+    const uint32_t* row = results + size_t(i) * stride;
+    float sum = step ? __uint_as_float(state[i]) : 0.0f;
+    state[i] = __float_as_uint(sum + __uint_as_float(row[reward]));
+    state[worlds + i] = step ? state[worlds + i] + 1 : 1;
+    state[2 * worlds + i] = !row[terminated] && !row[truncated];
+}
+
+static napi_value EvaluationSum(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<8>(env, info);
+        int worlds = integer(env, a[0]);
+        evaluationSum<<<blocks(worlds), 256, 0, cudaStreamLegacy>>>(worlds,
+            reinterpret_cast<uint32_t*>(pointer(env, a[1])), integer(env, a[2]),
+            integer(env, a[3]), integer(env, a[4]), integer(env, a[5]), integer(env, a[6]),
+            reinterpret_cast<uint32_t*>(pointer(env, a[7])));
+        CUDA(cudaGetLastError());
+        return (napi_value)nullptr;
+    });
+}
+
+static napi_value DeviceDescription(napi_env env, napi_callback_info) {
+    return guard(env, [&] {
+        int device, driver, runtime;
+        cudaDeviceProp props;
+        CUDA(cudaGetDevice(&device));
+        CUDA(cudaGetDeviceProperties(&props, device));
+        CUDA(cudaDriverGetVersion(&driver));
+        CUDA(cudaRuntimeGetVersion(&runtime));
+        napi_value result, value;
+        NAPI(napi_create_object(env, &result));
+        NAPI(napi_create_string_utf8(env, props.name, NAPI_AUTO_LENGTH, &value));
+        NAPI(napi_set_named_property(env, result, "device", value));
+        for (auto [name, version] : {std::pair{"driver", driver}, {"cudaRuntime", runtime},
+                                    {"cublasLt", int(cublasLtGetVersion())}}) {
+            NAPI(napi_create_int32(env, version, &value));
+            NAPI(napi_set_named_property(env, result, name, value));
+        }
+        return result;
+    });
+}
+
+static napi_value Synchronize(napi_env env, napi_callback_info) {
+    return guard(env, [&] {
+        CUDA(cudaDeviceSynchronize());
+        return (napi_value)nullptr;
+    });
+}
+
 static napi_value Destroy(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<1>(env, info);
@@ -1242,6 +1311,11 @@ NAPI_MODULE_INIT() {
         {"noise", nullptr, Noise, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"act", nullptr, Act, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"actorTestBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"deviceBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"copyDevice", nullptr, CopyDevice, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"evaluationSum", nullptr, EvaluationSum, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"deviceDescription", nullptr, DeviceDescription, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"synchronize", nullptr, Synchronize, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"profile", nullptr, Profile, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},

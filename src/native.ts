@@ -3,6 +3,11 @@ import { createRequire } from "node:module";
 
 const path = new URL("../build/learner.node", import.meta.url).pathname;
 
+export type CheckpointState = Omit<
+    NativeState,
+    "metrics" | "terms" | "returns" | "advantages" | "logits" | "baselines"
+>;
+
 export interface NativeState {
     weights: Float32Array;
     valueNormalizer?: { mean: Float32Array; variance: Float32Array; deviation: Float32Array };
@@ -40,6 +45,7 @@ export interface ActorArguments {
     meanOffset: number;
     logitOffset: number;
     deterministic: boolean;
+    evaluation?: true;
     seed: number;
     counter: number;
     step: number;
@@ -96,6 +102,24 @@ export interface Native {
         value?: readonly Float32Array[],
     ): void;
     read(learner: Handle): NativeState;
+    read(learner: Handle, mode: 1): CheckpointState;
+    read(learner: Handle, mode: 2): Float32Array;
+    deviceBuffer(count: number): bigint;
+    deviceBuffer(count: number, pointer: bigint): Float32Array;
+    deviceBuffer(count: 0, pointer: bigint): void;
+    copyDevice(destination: bigint, offset: number, source: bigint, words: number): void;
+    evaluationSum(
+        worlds: number,
+        results: bigint,
+        stride: number,
+        reward: number,
+        terminated: number,
+        truncated: number,
+        step: number,
+        state: bigint,
+    ): void;
+    deviceDescription(): { device: string; driver: number; cudaRuntime: number; cublasLt: number };
+    synchronize(): void;
     /** Entropy draws [first, first + count) of noiseKey, as update draws them; for tests. */
     noise(noiseKey: number, first: number, count: number): Float32Array;
     /** The last update's milliseconds and launches by part, when SHALLOT_RL_CUDA_PROFILE is set. */

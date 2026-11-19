@@ -1,6 +1,6 @@
 import { type PPOShape, ppoLayout } from "@dylanebert/shallot-rl";
 import { hash } from "@dylanebert/shallot-rl/reference";
-import type { InitialState, NativeState } from "./native";
+import type { CheckpointState, InitialState } from "./native";
 
 export function initialTrainingState(shape: PPOShape, seed: number): InitialState {
     const layout = ppoLayout(shape);
@@ -28,7 +28,7 @@ export function initialTrainingState(shape: PPOShape, seed: number): InitialStat
     };
 }
 
-export function encodeCheckpoint(shape: PPOShape, state: NativeState): ArrayBuffer {
+export function encodeCheckpoint(shape: PPOShape, state: CheckpointState): ArrayBuffer {
     const layout = ppoLayout(shape);
     const bytes = new ArrayBuffer(layout.checkpointEnd * 4 + 16);
     const floats = new Float32Array(bytes);

@@ -9,10 +9,16 @@ struct ActorNoise {
     bool deterministic;
     uint32_t key;
     float* draws;
+    bool evaluator{};
 };
 
 __device__ float actorDraw(ActorNoise noise, uint32_t index) {
-    return noise.deterministic ? 0.0f : gaussian(noise.key ^ hash(index));
+    if (noise.deterministic) return 0.0f;
+    if (!noise.evaluator) return gaussian(noise.key ^ hash(index));
+    uint32_t x = hash((index + 1u) * 0x9e3779b9u ^ noise.key);
+    float u = (float(x >> 8u) + 0.5f) / 16777216.0f;
+    float v = (float(hash(x) >> 8u) + 0.5f) / 16777216.0f;
+    return sqrtf(-2.0f * logf(u)) * cosf(6.28318530718f * v);
 }
 
 __global__ void actorInput(int rows, int width, int stride, const float* observations,

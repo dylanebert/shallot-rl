@@ -5,7 +5,9 @@ CUDA kernels for [shallot-rl](https://github.com/dylanebert/shallot-rl): the Go1
 ```sh
 bun install
 bun run build    # fetches the pinned CUDA redistributables (cuda.json), then builds the physics, task and learner addons
-bun run cli train humanoid --learner /path/to/shallot-rl-cuda/src/index.ts   # from shallot-rl
+# From the pinned shallot-rl checkout:
+bun run cli train go1 --backend /path/to/shallot-rl-cuda/src/training-backend.ts
+bun run cli train humanoid --learner /path/to/shallot-rl-cuda/src/index.ts
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
