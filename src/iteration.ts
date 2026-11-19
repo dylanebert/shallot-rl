@@ -1,6 +1,6 @@
 import * as d from "typegpu/data";
 import type { Learner, Parameters } from "./learner";
-import { PPO, PPO_DEFAULTS } from "./ppo";
+import { PPO, PPO_DEFAULTS, type PPOShape } from "./ppo";
 import { CARTPOLE, type Environment, encodeStep, type Task } from "./task";
 import { ValueRollout } from "./value-rollout";
 import { BatchReadback, DeviceRolloutBatch, WebGPULearner } from "./webgpu-learner";
@@ -39,25 +39,30 @@ export class Iteration {
         readonly seed = 42,
         metrics = true,
         readonly task: Task = CARTPOLE,
+        worlds = 2048,
+        shape: PPOShape = iterationShape(task),
     ) {
+        const unroll = shape.steps;
+        const chunks = shape.trajectories / worlds;
+        if (!Number.isInteger(chunks)) throw new Error("Rollout requires whole world batches");
         const o = task.observations,
             a = task.actions,
             s = o + a + 4,
             f = 4 * a + 1;
-        this.env = task.create(device, 2048);
+        this.env = task.create(device, worlds);
         const r = d.sizeOf(this.env.resultSchema) / 4;
         if (task.valueObservation) {
             this.valueRollout = new ValueRollout(
                 device,
                 this.env.results,
-                2048,
-                30,
-                16,
+                worlds,
+                unroll,
+                chunks,
                 task.valueObservation,
                 2 * o + 1,
             );
         }
-        const p = (this.ppo = new PPO(device, iterationShape(task), metrics, this.valueRollout));
+        const p = (this.ppo = new PPO(device, shape, metrics, this.valueRollout));
         this.webgpu = new WebGPULearner(p);
         const buffer = (size: number) => {
             const b = device.createBuffer({
@@ -67,9 +72,9 @@ export class Iteration {
             this.buffers.push(b);
             return b;
         };
-        const observations = buffer(2048 * o * 4);
-        const actionNoise = buffer(2048 * a * 4);
-        const results = buffer(2048 * f * 4);
+        const observations = buffer(worlds * o * 4);
+        const actionNoise = buffer(worlds * a * 4);
+        const results = buffer(worlds * f * 4);
         const state = (this.state = device.createBuffer({
             size: 16,
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
@@ -113,7 +118,7 @@ export class Iteration {
             `if(i>=${p.layout.parameters}u){return;} var value=0.0; ${layers.map((l) => `if(i>=${l.weight}u && i<${l.weight + l.input * l.width}u){value=(2.0*uniform(i^${seed}u)-1.0)*${Math.sqrt(3 / l.input)};}`).join("\n")} b0[i]=bitcast<u32>(value);`,
             p.layout.parameters,
         );
-        const noiseCount = PPO_DEFAULTS.epochs * PPO_DEFAULTS.trajectories * PPO_DEFAULTS.steps * a;
+        const noiseCount = shape.epochs * shape.trajectories * unroll * a;
         const noise = kernel(
             [p.noise, state],
             `if(i>=${noiseCount}u){return;} b0[i]=bitcast<u32>(gaussian(i^hash(b1[0]+b1[1]*0x9e3779b9u)));`,
@@ -121,8 +126,8 @@ export class Iteration {
         );
         const permutation = kernel(
             [p.permutation, state],
-            `if(i>=16u){return;} let base=i*32768u; for(var j=0u;j<32768u;j++){b0[base+j]=j;} for(var j=32767u;j>0u;j--){let k=min(u32(uniform(hash(b1[0]^b1[1])^hash(i)^j)*f32(j+1u)),j);let x=b0[base+j];b0[base+j]=b0[base+k];b0[base+k]=x;}`,
-            16,
+            `if(i>=${shape.epochs}u){return;} let base=i*${shape.trajectories}u; for(var j=0u;j<${shape.trajectories}u;j++){b0[base+j]=j;} for(var j=${shape.trajectories - 1}u;j>0u;j--){let k=min(u32(uniform(hash(b1[0]^b1[1])^hash(i)^j)*f32(j+1u)),j);let x=b0[base+j];b0[base+j]=b0[base+k];b0[base+k]=x;}`,
+            shape.epochs,
         );
         const advance = kernel([state], "if(i==0u){b0[1]++;}", 1);
         this.draws = (
@@ -138,24 +143,24 @@ export class Iteration {
             e.copyBufferToBuffer(state, 0, key, 0, 8);
             advance(e, timestamps?.("random/advance", 0));
         };
-        const infer = p.createInference(2048, observations, actionNoise, results);
-        for (let step = 0; step < 480; step++) {
-            const outer = Math.floor(step / 30),
-                time = step % 30;
+        const infer = p.createInference(worlds, observations, actionNoise, results);
+        for (let step = 0; step < chunks * unroll; step++) {
+            const outer = Math.floor(step / unroll),
+                time = step % unroll;
             const prepare = kernel(
                 [this.env.results, observations, actionNoise, state],
-                `if(i>=2048u){return;} for(var j=0u;j<${o}u;j++){b1[i*${o}u+j]=b0[i*${r}u+j];} for(var j=0u;j<${a}u;j++){b2[i*${a}u+j]=bitcast<u32>(gaussian(hash(b3[0]^b3[1])^hash(i*${a}u+j)^${step}u));}`,
-                2048,
+                `if(i>=${worlds}u){return;} for(var j=0u;j<${o}u;j++){b1[i*${o}u+j]=b0[i*${r}u+j];} for(var j=0u;j<${a}u;j++){b2[i*${a}u+j]=bitcast<u32>(gaussian(hash(b3[0]^b3[1])^hash(i*${a}u+j)^${step}u));}`,
+                worlds,
             );
             const before = kernel(
                 [observations, results, this.env.actions, p.rollout, state],
-                `if(i>=2048u){return;} let sample=((${outer}u*2048u+i)*30u+${time}u); let row=sample*${s}u;for(var j=0u;j<${o}u;j++){b3[row+j]=b0[i*${o}u+j];} for(var j=0u;j<${a}u;j++){b3[row+${o}u+j]=b1[i*${f}u+${a}u+j]; b2[i*${a}u+j]=b1[i*${f}u+j]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+sample*${2 * a}u+j]=b1[i*${f}u+${2 * a + 1}u+j];b3[${p.layout.oldDistribution}u+sample*${2 * a}u+${a}u+j]=b1[i*${f}u+${3 * a + 1}u+j];}} b3[row+${o + a}u]=b1[i*${f}u+${2 * a}u];`,
-                2048,
+                `if(i>=${worlds}u){return;} let sample=((${outer}u*${worlds}u+i)*${unroll}u+${time}u); let row=sample*${s}u;for(var j=0u;j<${o}u;j++){b3[row+j]=b0[i*${o}u+j];} for(var j=0u;j<${a}u;j++){b3[row+${o}u+j]=b1[i*${f}u+${a}u+j]; b2[i*${a}u+j]=b1[i*${f}u+j]; if(b4[2]!=0u){b3[${p.layout.oldDistribution}u+sample*${2 * a}u+j]=b1[i*${f}u+${2 * a + 1}u+j];b3[${p.layout.oldDistribution}u+sample*${2 * a}u+${a}u+j]=b1[i*${f}u+${3 * a + 1}u+j];}} b3[row+${o + a}u]=b1[i*${f}u+${2 * a}u];`,
+                worlds,
             );
             const after = kernel(
                 [this.env.results, p.rollout],
-                `if(i>=2048u){return;} let row=((${outer}u*2048u+i)*30u+${time}u)*${s}u;b1[row+${o + a + 1}u]=b0[i*${r}u+${2 * o}u];b1[row+${o + a + 2}u]=bitcast<u32>(1.0-f32(b0[i*${r}u+${2 * o + 1}u]));b1[row+${o + a + 3}u]=bitcast<u32>(f32(b0[i*${r}u+${2 * o + 2}u])); ${time === 29 ? `for(var j=0u;j<${o}u;j++){b1[${p.layout.terminal}u+(${outer}u*2048u+i)*${o}u+j]=b0[i*${r}u+j];}` : ""}`,
-                2048,
+                `if(i>=${worlds}u){return;} let row=((${outer}u*${worlds}u+i)*${unroll}u+${time}u)*${s}u;b1[row+${o + a + 1}u]=b0[i*${r}u+${2 * o}u];b1[row+${o + a + 2}u]=bitcast<u32>(1.0-f32(b0[i*${r}u+${2 * o + 1}u]));b1[row+${o + a + 3}u]=bitcast<u32>(f32(b0[i*${r}u+${2 * o + 2}u])); ${time === unroll - 1 ? `for(var j=0u;j<${o}u;j++){b1[${p.layout.terminal}u+(${outer}u*${worlds}u+i)*${o}u+j]=b0[i*${r}u+j];}` : ""}`,
+                worlds,
             );
             this.steps.push((e, record) => {
                 this.valueRollout?.encode(e, outer, time);
@@ -164,7 +169,7 @@ export class Iteration {
                 before(e);
                 encodeStep(this.env, e, record);
                 after(e);
-                if (time === 29) this.valueRollout?.encode(e, outer, 30);
+                if (time === unroll - 1) this.valueRollout?.encode(e, outer, unroll);
             });
         }
     }
@@ -184,7 +189,7 @@ export class Iteration {
     encodeRollout(
         e: GPUCommandEncoder,
         first = 0,
-        end = 480,
+        end = this.steps.length,
         record?: (e: GPUCommandEncoder) => void,
     ) {
         for (const step of this.steps.slice(first, end)) step(e, record);

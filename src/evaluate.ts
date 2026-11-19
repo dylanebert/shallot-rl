@@ -46,6 +46,7 @@ export class Evaluator {
         private readonly ppo: PPO,
         readonly seed: number,
         readonly task: Task = CARTPOLE,
+        readonly rewardHorizon?: number,
     ) {
         const device = ppo.device;
         const o = task.observations,
@@ -132,10 +133,11 @@ export class Evaluator {
         const values = new Float32Array(this.read.getMappedRange());
         const reward = values.subarray(0, 128).reduce((a, b) => a + b, 0) / 128;
         const lengths = new Uint32Array(values.buffer, 512, 128);
-        const rewardPerStep =
-            values
-                .subarray(0, 128)
-                .reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) / 128;
+        const rewardPerStep = this.rewardHorizon
+            ? reward / this.rewardHorizon
+            : values
+                  .subarray(0, 128)
+                  .reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) / 128;
         const losses = trainingLosses(values.subarray(256));
         this.read.unmap();
         return { episodeReward: reward, rewardPerStep, losses };

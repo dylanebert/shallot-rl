@@ -10,6 +10,7 @@ import { ppoLayout } from "./ppo";
 import { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 import { headerBytes, RolloutRecorder } from "./record";
 import { CARTPOLE, type Task } from "./task";
+import { LEGACY_SCHEDULE, type TrainingSchedule } from "./training-schedule";
 
 export async function train(
     seed: number,
@@ -18,12 +19,16 @@ export async function train(
     task: Task = CARTPOLE,
     iterations = 90,
     learnerModule = "webgpu",
+    schedule: TrainingSchedule = LEGACY_SCHEDULE,
 ) {
     const createLearner: LearnerFactory | undefined =
         learnerModule === "webgpu" ? undefined : (await import(learnerModule)).createLearner;
     if (learnerModule !== "webgpu" && typeof createLearner !== "function")
         throw new Error("Learner package must export createLearner");
-    const shape = iterationShape(task);
+    const shape = schedule.shape ?? iterationShape(task);
+    const samples = shape.trajectories * shape.steps;
+    const rolloutSteps = samples / schedule.worlds;
+    const updatesPerEval = schedule.updatesPerReset * schedule.resetsPerEval;
     const start = performance.now();
     mkdirSync(out, { recursive: true });
     await setupGlobals();
@@ -34,9 +39,10 @@ export async function train(
         4 *
         Math.max(
             layout.size,
-            layout.terminal + 32768 * task.observations,
-            16 * 983040 * task.actions,
-            16 * 32768,
+            layout.terminal + shape.trajectories * task.observations,
+            shape.epochs * samples * task.actions,
+            shape.epochs * shape.trajectories,
+            shape.trajectories * (shape.steps + 1) * (shape.valueObservations ?? 0),
         );
     const hostBatchBytes =
         learnerModule === "webgpu"
@@ -98,20 +104,31 @@ export async function train(
             learner: learnerModule,
             configuration: {
                 ...shape,
-                numEnvs: 2048,
-                numEvals: 1 + Math.ceil(iterations / 10),
-                numResetsPerEval: 10,
-                requestedSteps: 60000000,
-                actualSteps: iterations * 983040,
+                numEnvs: schedule.worlds,
+                numEvals: 1 + Math.ceil(iterations / updatesPerEval),
+                numResetsPerEval: schedule.resetsPerEval,
+                requestedSteps: schedule.requestedSteps,
+                actualSteps: iterations * samples,
                 iterationLimit: iterations,
                 evalEnvs: 128,
                 stochasticEvaluation: true,
             },
         }),
     );
-    const iteration = new Iteration(device, seed, true, task);
-    const evaluator = new Evaluator(iteration.ppo, (seed ^ 0xa511e9b3) >>> 0, task);
-    const recorder = new RolloutRecorder(iteration.env, 4, 480, "ppo", seed);
+    const iteration = new Iteration(device, seed, true, task, schedule.worlds, shape);
+    const evaluator = new Evaluator(
+        iteration.ppo,
+        (seed ^ 0xa511e9b3) >>> 0,
+        task,
+        schedule.rewardHorizon,
+    );
+    const recorder = new RolloutRecorder(
+        iteration.env,
+        Math.min(schedule.worlds, 4),
+        rolloutSteps,
+        "ppo",
+        seed,
+    );
     const fd = openSync(`${out}/train.slrl`, "wx");
     writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
     const metrics = openSync(`${out}/evaluations.jsonl`, "wx");
@@ -185,59 +202,58 @@ export async function train(
         iteration.reset();
         if (createLearner) learner = await createLearner(shape, iteration.webgpu.parameters);
         await evaluate(0);
-        for (let index = 1; index <= Math.ceil(iterations / 10); index++) {
-            for (let reset = 0; reset < 10 && (index - 1) * 10 + reset < iterations; reset++) {
-                const iterationStart = performance.now();
-                for (let first = 0; first < 480; first += 30) {
-                    const e = device.createCommandEncoder();
-                    iteration.encodeRollout(e, first, first + 30, (e) => recorder.encode(e));
-                    device.queue.submit([e.finish()]);
-                }
-                await iteration.learn(learner);
-                const seconds = (performance.now() - iterationStart) / 1000;
-                trainingWalltime += seconds;
-                steps += 983040;
-                let losses: Record<string, number>;
-                let evaluation: Record<string, number> = {};
-                if (reset === 9 || (index - 1) * 10 + reset + 1 === iterations) {
-                    const reward = await evaluate(index);
-                    losses = reward.losses;
-                    evaluation = {
-                        "eval/episode_reward": reward.episodeReward,
-                        "eval/episode_reward_per_step": reward.rewardPerStep,
-                    };
-                } else {
-                    const e = device.createCommandEncoder();
-                    e.copyBufferToBuffer(
-                        iteration.ppo.memory,
-                        layout.metrics * 4,
-                        lossRead,
-                        0,
-                        LOSS_METRICS.length * 4,
-                    );
-                    device.queue.submit([e.finish()]);
-                    await lossRead.mapAsync(GPUMapMode.READ);
-                    losses = trainingLosses(new Float32Array(lossRead.getMappedRange()));
-                    lossRead.unmap();
-                }
-                const record = {
-                    iteration: (index - 1) * 10 + reset + 1,
-                    steps,
-                    ...losses,
-                    "training/sps": 983040 / seconds,
-                    "training/walltime": trainingWalltime,
-                    ...evaluation,
-                };
-                const line = JSON.stringify(record);
-                console.log(line);
-                writeSync(trainingMetrics, `${line}\n`);
-                writeSync(fd, await recorder.drain());
-                // Brax num_resets_per_eval=10 resets the training worlds after
-                // each training_epoch, without reinitializing policy/optimizer.
-                iteration.env.reset(
-                    (seed + Math.imul((index - 1) * 10 + reset + 1, 0x9e3779b9)) >>> 0,
-                );
+        for (let update = 1; update <= iterations; update++) {
+            const iterationStart = performance.now();
+            for (let first = 0; first < rolloutSteps; first += shape.steps) {
+                const e = device.createCommandEncoder();
+                iteration.encodeRollout(e, first, first + shape.steps, (e) => recorder.encode(e));
+                device.queue.submit([e.finish()]);
             }
+            await iteration.learn(learner);
+            const seconds = (performance.now() - iterationStart) / 1000;
+            trainingWalltime += seconds;
+            steps += samples;
+            let losses: Record<string, number>;
+            let evaluation: Record<string, number> = {};
+            if (update % updatesPerEval === 0 || update === iterations) {
+                const reward = await evaluate(Math.ceil(update / updatesPerEval));
+                losses = reward.losses;
+                evaluation = {
+                    "eval/episode_reward": reward.episodeReward,
+                    "eval/episode_reward_per_step": reward.rewardPerStep,
+                };
+            } else {
+                const e = device.createCommandEncoder();
+                e.copyBufferToBuffer(
+                    iteration.ppo.memory,
+                    layout.metrics * 4,
+                    lossRead,
+                    0,
+                    LOSS_METRICS.length * 4,
+                );
+                device.queue.submit([e.finish()]);
+                await lossRead.mapAsync(GPUMapMode.READ);
+                losses = trainingLosses(new Float32Array(lossRead.getMappedRange()));
+                lossRead.unmap();
+            }
+            const record = {
+                iteration: update,
+                steps,
+                ...losses,
+                "training/sps": samples / seconds,
+                "training/walltime": trainingWalltime,
+                ...evaluation,
+            };
+            const line = JSON.stringify(record);
+            console.log(line);
+            writeSync(trainingMetrics, `${line}\n`);
+            writeSync(fd, await recorder.drain());
+            // Brax num_resets_per_eval=10 resets the training worlds after
+            // each training_epoch, without reinitializing policy/optimizer.
+            if (update % schedule.updatesPerReset === 0)
+                iteration.env.reset(
+                    (seed + Math.imul(update / schedule.updatesPerReset, 0x9e3779b9)) >>> 0,
+                );
         }
         writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
         console.log(

@@ -73,7 +73,8 @@ const packedBindings = tgpu.bindGroupLayout({
     memory: { storage: d.arrayOf(d.vec4f), access: "mutable" },
 });
 const inferenceBindings = tgpu.bindGroupLayout({
-    memory: { storage: d.arrayOf(d.f32), access: "mutable" },
+    memory: { storage: d.arrayOf(d.f32), access: "readonly" },
+    scratch: { storage: d.arrayOf(d.f32), access: "mutable" },
     observations: { storage: d.arrayOf(d.f32), access: "readonly" },
     noise: { storage: d.arrayOf(d.f32), access: "readonly" },
     results: { storage: d.arrayOf(d.f32), access: "mutable" },
@@ -199,6 +200,7 @@ export class PPO {
     private readonly root;
     private readonly groups;
     private readonly uniforms: GPUBuffer[] = [];
+    private readonly inferenceScratch: GPUBuffer[] = [];
     private readonly dispatches: {
         pipeline: ReturnType<ReturnType<typeof tgpu.initFromDevice>["createComputePipeline"]>;
         count: number;
@@ -727,12 +729,23 @@ export class PPO {
      */
     createInference(count: number, observations: GPUBuffer, noise: GPUBuffer, results: GPUBuffer) {
         const l = this.layout;
-        if (!Number.isSafeInteger(count) || count <= 0 || count > l.n)
-            throw new Error("Inference count must fit the minibatch scratch");
+        if (!Number.isSafeInteger(count) || count <= 0) throw new Error("Invalid inference count");
         const o = this.shape.observations,
             a = this.shape.actions;
+        let scratchWords = count * o;
+        const activations = l.p.layers.map(({ width }) => {
+            const offset = scratchWords;
+            scratchWords += count * width;
+            return offset;
+        });
+        const scratch = this.device.createBuffer({
+            size: scratchWords * 4,
+            usage: GPUBufferUsage.STORAGE,
+        });
+        this.inferenceScratch.push(scratch);
         const group = this.root.createBindGroup(inferenceBindings, {
             memory: this.memory,
+            scratch,
             observations,
             noise,
             results,
@@ -751,7 +764,7 @@ export class PPO {
                 "use gpu";
                 if (id.x >= count * o) return;
                 const j = id.x % d.u32(o);
-                inferenceBindings.$.memory[d.u32(l.p.input) + id.x] =
+                inferenceBindings.$.scratch[id.x] =
                     (inferenceBindings.$.observations[id.x] -
                         inferenceBindings.$.memory[d.u32(l.mean) + j]) /
                     inferenceBindings.$.memory[d.u32(l.deviation) + j];
@@ -759,7 +772,8 @@ export class PPO {
             count * o,
         );
         l.p.layers.forEach((layer, i) => {
-            const input = i === 0 ? l.p.input : l.p.layers[i - 1].activation;
+            const input = i === 0 ? 0 : activations[i - 1];
+            const output = activations[i];
             const last = i === l.p.layers.length - 1;
             add(
                 compute(({ id }) => {
@@ -770,20 +784,18 @@ export class PPO {
                     let z = inferenceBindings.$.memory[d.u32(layer.bias) + neuron];
                     for (let k = d.u32(0); k < layer.input; k++)
                         z +=
-                            inferenceBindings.$.memory[
+                            inferenceBindings.$.scratch[
                                 d.u32(input) + sample * d.u32(layer.input) + k
                             ] *
                             inferenceBindings.$.memory[
                                 d.u32(layer.weight) + k * d.u32(layer.width) + neuron
                             ];
-                    inferenceBindings.$.memory[d.u32(layer.activation) + id.x] = last
-                        ? z
-                        : swishProduct(z);
+                    inferenceBindings.$.scratch[d.u32(output) + id.x] = last ? z : swishProduct(z);
                 }),
                 count * layer.width,
             );
         });
-        const out = l.p.layers[l.p.layers.length - 1].activation;
+        const out = activations[activations.length - 1];
         add(
             compute(({ id }) => {
                 "use gpu";
@@ -792,9 +804,9 @@ export class PPO {
                 const row = sample * d.u32(4 * a + 1);
                 let probability = d.f32(0);
                 for (let j = d.u32(0); j < a; j++) {
-                    const mu = inferenceBindings.$.memory[d.u32(out) + sample * d.u32(2 * a) + j];
+                    const mu = inferenceBindings.$.scratch[d.u32(out) + sample * d.u32(2 * a) + j];
                     const logit =
-                        inferenceBindings.$.memory[
+                        inferenceBindings.$.scratch[
                             d.u32(out) + sample * d.u32(2 * a) + d.u32(a) + j
                         ];
                     const scale = softplus(logit) + 0.001;
@@ -874,6 +886,7 @@ export class PPO {
             }
     }
     dispose(): void {
+        for (const scratch of this.inferenceScratch) scratch.destroy();
         for (const buffer of [
             this.memory,
             this.rollout,
