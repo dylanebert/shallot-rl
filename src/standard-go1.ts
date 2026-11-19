@@ -21,9 +21,12 @@ import {
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
 import type { CPUPolicy } from "./cpu-policy";
+import { GO1_TASK as task } from "./go1-task";
 import { GO1_RESULT_WORDS } from "./record";
 
 const model = go1Model();
+const { reward: scoring } = task;
+const weight = scoring.weights;
 type Vec = ArrayLike<number>;
 const add = (a: Vec, b: Vec) => Array.from(a, (x, i) => x + b[i]);
 const sub = (a: Vec, b: Vec) => Array.from(a, (x, i) => x - b[i]);
@@ -51,10 +54,11 @@ function sensors(rows: Float32Array) {
         rows.subarray(b * BODY_LAYOUT.stride + field, b * BODY_LAYOUT.stride + field + n);
     const q = (b: number) => read(b, BODY_LAYOUT.rotation, 4);
     const spin = (b: number) => read(b, BODY_LAYOUT.angularVelocity);
-    const lever = (b: number, site: number[]) => rotate(q(b), sub(site, model[b - 1].center));
+    const lever = (b: number, site: readonly number[]) =>
+        rotate(q(b), sub(site, model[b - 1].center));
     const velocity = (b: number, arm: number[]) =>
         add(read(b, BODY_LAYOUT.linearVelocity), cross(spin(b), arm));
-    const imu = velocity(1, lever(1, [-0.01592, -0.06659, -0.00617]));
+    const imu = velocity(1, lever(1, task.imuSite));
     const local = conjugate(q(1));
     const joints = model.slice(1).map((body, i) => {
         const parent = body.parent + 1,
@@ -73,18 +77,18 @@ function sensors(rows: Float32Array) {
             rate: dot(rotate(a, axis), sub(spin(child), spin(parent))),
         };
     });
-    const feet = [4, 7, 10, 13].map((b) => {
-        const arm = lever(b, [0, 0, -0.213]);
+    const feet = task.footBodies.map((b) => {
+        const arm = lever(b, task.footSite);
         const [x, y, z] = add(read(b, BODY_LAYOUT.position), arm);
         return {
             height: y,
             velocity: zUp(velocity(b, arm)),
             contact:
                 Math.hypot(
-                    Math.max(0, Math.abs(x) - 50),
-                    Math.max(0, y, -2 - y),
-                    Math.max(0, Math.abs(z) - 50),
-                ) <= 0.023,
+                    Math.max(0, Math.abs(x) - task.floor.halfExtent),
+                    Math.max(0, y - task.floor.top, task.floor.bottom - y),
+                    Math.max(0, Math.abs(z) - task.floor.halfExtent),
+                ) <= task.footRadius,
         };
     });
     return {
@@ -161,19 +165,23 @@ export async function runStandardGo1(
                 return (hash(rng) >>> 8) / 16777216;
             };
             const signed = () => 2 * uniform() - 1;
-            const timer = () => Math.round(-300 * Math.log1p(-uniform()));
-            const sampleCommand = () => [1.5, 0.8, 1.2].map((scale) => scale * signed());
-            const translation = [0.5 * signed(), 0, 0.5 * signed()];
-            const half = 1.57 * signed(),
+            const timer = () => Math.round(-task.command.meanWaitSteps * Math.log1p(-uniform()));
+            const sampleCommand = () => task.command.range.map((scale) => scale * signed());
+            const translation = [
+                task.reset.translation * signed(),
+                0,
+                task.reset.translation * signed(),
+            ];
+            const half = task.reset.halfYaw * signed(),
                 s = Math.sin(half),
                 c = Math.cos(half);
             const yaw = [0, s, 0, c];
-            const linear = [signed(), signed(), signed()].map((x) => 0.5 * x);
+            const linear = [signed(), signed(), signed()].map((x) => task.reset.linearVelocity * x);
             const spin = rotate(
                 yaw,
                 rotate(
                     model[0].rotation,
-                    [signed(), signed(), signed()].map((x) => 0.5 * x),
+                    [signed(), signed(), signed()].map((x) => task.reset.angularVelocity * x),
                 ),
             );
             const reset = () => {
@@ -194,7 +202,7 @@ export async function runStandardGo1(
                     ];
                     const arm = sub(add(p, rotate(q, body.center)), [
                         translation[0],
-                        0.278,
+                        task.reset.pivotHeight,
                         translation[2],
                     ]);
                     setTransform(world, entity, p, q);
@@ -214,7 +222,15 @@ export async function runStandardGo1(
                     ...clean.map(
                         (x, i) =>
                             x +
-                            (i < 3 ? 0.1 : i < 6 ? 0.2 : i < 9 ? 0.05 : i < 21 ? 0.03 : 1.5) *
+                            (i < 3
+                                ? task.observationNoise.linear
+                                : i < 6
+                                  ? task.observationNoise.gyro
+                                  : i < 9
+                                    ? task.observationNoise.gravity
+                                    : i < 21
+                                      ? task.observationNoise.jointAngle
+                                      : task.observationNoise.jointRate) *
                                 signed(),
                     ),
                     ...last,
@@ -242,19 +258,23 @@ export async function runStandardGo1(
             };
             reset();
             let before = sensors(rows());
-            const first = observe(before, Array(12).fill(0), rotate(before.local, [0, 9.81, 0]));
+            const first = observe(
+                before,
+                Array(12).fill(0),
+                rotate(before.local, [0, task.gravity, 0]),
+            );
             let observation = first,
                 total = 0,
                 steps = 0;
-            for (let step = 0; step < 1200; step++) {
+            for (let step = 0; step < task.episodeSteps; step++) {
                 const action = policy.actions(observation.actor);
                 const target = GO1_HOME.map((x, i) =>
-                    Math.fround(Math.fround(x) + 0.5 * action[i]),
+                    Math.fround(Math.fround(x) + task.actionScale * action[i]),
                 );
                 const force = before.joints.map(({ angle }, i) => {
                     const { range, maxForce } = model[i + 1].hinge!;
                     return clamp(
-                        35 * (clamp(target[i], range[0], range[1]) - angle),
+                        task.driveGain * (clamp(target[i], range[0], range[1]) - angle),
                         -maxForce,
                         maxForce,
                     );
@@ -266,51 +286,85 @@ export async function runStandardGo1(
                 const landing = now.feet.map(
                     (foot, i) => air[i] > 0 && (foot.contact || contact[i]),
                 );
-                air = air.map((x) => x + 1 / 60);
+                air = air.map((x) => x + task.controlDt);
                 peak = peak.map((x, i) => Math.max(x, now.feet[i].height));
                 const acceleration = rotate(
                     now.local,
-                    add([0, 9.81, 0], steps ? times(sub(now.imu, before.imu), 60) : [0, 0, 0]),
+                    add(
+                        [0, task.gravity, 0],
+                        steps ? times(sub(now.imu, before.imu), task.controlHz) : [0, 0, 0],
+                    ),
                 );
                 const final = observe(now, force, acceleration);
                 const done = now.up[2] < 0;
                 steps++;
-                const truncated = steps === 1200 && !done;
+                const truncated = steps === task.episodeSteps && !done;
                 const norm = Math.hypot(...command);
-                const moving = norm > 0.01;
+                const moving = norm > scoring.commandThreshold;
                 const speed = now.feet.map(({ velocity }) => Math.hypot(velocity[0], velocity[1]));
                 const terms = [
-                    Math.exp(
-                        -4 *
-                            ((command[0] - now.linear[0]) ** 2 + (command[1] - now.linear[1]) ** 2),
-                    ),
-                    0.5 * Math.exp(-4 * (command[2] - now.gyro[2]) ** 2),
-                    -0.5 * now.imu[1] ** 2,
-                    -0.05 * (now.spin[0] ** 2 + now.spin[1] ** 2),
-                    -5 * (now.up[0] ** 2 + now.up[1] ** 2),
-                    norm < 0.01 ? -sum(now.error.map(Math.abs)) : 0,
-                    -Number(done),
-                    0.5 * Math.exp(-sum(now.error.map((x, i) => x ** 2 * (i % 3 === 2 ? 0.1 : 1)))),
-                    -0.0002 * (Math.hypot(...force) + sum(force.map(Math.abs))),
-                    -0.01 * sum(Array.from(action, (x, i) => (x - last[i]) ** 2)),
-                    -0.001 * sum(force.map((x, i) => Math.abs(x * now.rates[i]))),
-                    moving
-                        ? -0.1 * sum(speed.map((x, i) => (now.feet[i].contact ? x ** 2 : 0)))
+                    weight.linearTracking *
+                        Math.exp(
+                            (-1 / scoring.trackingSigma) *
+                                ((command[0] - now.linear[0]) ** 2 +
+                                    (command[1] - now.linear[1]) ** 2),
+                        ),
+                    weight.yawTracking *
+                        Math.exp((-1 / scoring.trackingSigma) * (command[2] - now.gyro[2]) ** 2),
+                    weight.verticalVelocity * now.imu[1] ** 2,
+                    weight.horizontalSpin * (now.spin[0] ** 2 + now.spin[1] ** 2),
+                    weight.tilt * (now.up[0] ** 2 + now.up[1] ** 2),
+                    norm < scoring.commandThreshold
+                        ? weight.standStill * sum(now.error.map(Math.abs))
                         : 0,
-                    -2 *
-                        sum(speed.map((x, i) => Math.sqrt(x) * Math.abs(now.feet[i].height - 0.1))),
+                    weight.fall * Number(done),
+                    weight.pose *
+                        Math.exp(
+                            -sum(
+                                now.error.map(
+                                    (x, i) => x ** 2 * (i % 3 === 2 ? scoring.kneePoseFactor : 1),
+                                ),
+                            ),
+                        ),
+                    weight.force * (Math.hypot(...force) + sum(force.map(Math.abs))),
+                    weight.actionRate * sum(Array.from(action, (x, i) => (x - last[i]) ** 2)),
+                    weight.power * sum(force.map((x, i) => Math.abs(x * now.rates[i]))),
                     moving
-                        ? -0.2 * sum(peak.map((x, i) => (landing[i] ? (x / 0.1 - 1) ** 2 : 0)))
+                        ? weight.slip * sum(speed.map((x, i) => (now.feet[i].contact ? x ** 2 : 0)))
                         : 0,
-                    moving ? 0.1 * sum(air.map((x, i) => (landing[i] ? x - 0.1 : 0))) : 0,
-                    -sum(
-                        now.joints.map(({ angle }, i) => {
-                            const [lo, hi] = model[i + 1].hinge!.range;
-                            return Math.max(0, 0.95 * lo - angle, angle - 0.95 * hi);
-                        }),
-                    ),
-                ].map((x) => 0.02 * x);
-                const reward = clamp(sum(terms), 0, 10000);
+                    weight.clearance *
+                        sum(
+                            speed.map(
+                                (x, i) =>
+                                    Math.sqrt(x) *
+                                    Math.abs(now.feet[i].height - scoring.swingHeight),
+                            ),
+                        ),
+                    moving
+                        ? weight.swing *
+                          sum(
+                              peak.map((x, i) =>
+                                  landing[i] ? (x / scoring.swingHeight - 1) ** 2 : 0,
+                              ),
+                          )
+                        : 0,
+                    moving
+                        ? weight.air *
+                          sum(air.map((x, i) => (landing[i] ? x - scoring.airTime : 0)))
+                        : 0,
+                    weight.limits *
+                        sum(
+                            now.joints.map(({ angle }, i) => {
+                                const [lo, hi] = model[i + 1].hinge!.range;
+                                return Math.max(
+                                    0,
+                                    scoring.softLimitFactor * lo - angle,
+                                    angle - scoring.softLimitFactor * hi,
+                                );
+                            }),
+                        ),
+                ].map((x) => scoring.dt * x);
+                const reward = clamp(sum(terms), 0, scoring.cap);
                 observation = done || truncated ? first : final;
                 const base = body.length + action.length;
                 const frame = new Float32Array(base + GO1_RESULT_WORDS);
@@ -336,9 +390,11 @@ export async function runStandardGo1(
                 const due = --wait <= 0;
                 if (due) {
                     const candidate = sampleCommand().map((x, i) =>
-                        uniform() < [0.9, 0.25, 0.5][i] ? x : 0,
+                        uniform() < task.command.nonzeroProbability[i] ? x : 0,
                     );
-                    command = command.map((x, i) => (uniform() < 0.5 ? candidate[i] : x));
+                    command = command.map((x, i) =>
+                        uniform() < task.command.replaceProbability ? candidate[i] : x,
+                    );
                 }
                 if (due || done) wait = timer();
                 if (done || truncated) {
@@ -347,7 +403,7 @@ export async function runStandardGo1(
                     before = sensors(rows());
                 } else before = now;
             }
-            returns.push(total / 1200);
+            returns.push(total / task.episodeSteps);
         }
         return returns;
     } finally {

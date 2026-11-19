@@ -1,5 +1,6 @@
 import { BODY_LAYOUT, GO1_HOME, Go1Batch, go1Model } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
+import { GO1_TASK as task } from "./go1-task";
 import { humanoidRates } from "./humanoid-rates";
 import type { Task } from "./task";
 
@@ -22,7 +23,17 @@ const home = `array<f32,12>(${GO1_HOME.map(scalar).join(",")})`;
 const offset = (b: number) => vector(model[b - 1].center);
 const lever = (b: number, site: readonly number[]) =>
     site.map((x, i) => x - model[b - 1].center[i]);
-const imuLever = lever(1, [-0.01592, -0.06659, -0.00617]);
+const imuLever = lever(1, task.imuSite);
+const { reward } = task;
+const f = (x: number) => (Number.isInteger(x) ? `${x}.0` : `${x}`);
+const tuple = (xs: readonly number[]) => xs.join(",");
+const commandRange = tuple(task.command.range);
+const jointLimits = (side: 0 | 1) => tuple(model.slice(1, 4).map((b) => b.hinge!.range[side]));
+const weight = (w: number, expr: string, grouped = false) => {
+    if (w === 1) return expr;
+    const operand = grouped ? `(${expr})` : expr;
+    return w === -1 ? `-${operand}` : `${f(w)}*${operand}`;
+};
 const wideConstant = (x: number) => `Wide(${scalar(Math.fround(x))},${scalar(x - Math.fround(x))})`;
 const wideLiteral = (xs: readonly number[]) => `Wide3(${xs.map(wideConstant).join(",")})`;
 const atanPolynomial = Array.from({ length: 8 }, (_, i) => 2 * i + 3).reduceRight(
@@ -56,7 +67,7 @@ fn random()->f32 {
     return f32(hash(h.rng)>>8u)*0x1p-24;
 }
 fn signed()->f32 {return 2.0*random()-1.0;}
-fn wait()->u32 {return u32(round(-300.0*log(1.0-random())));}
+fn wait()->u32 {return u32(round(-${f(task.command.meanWaitSteps)}*log(1.0-random())));}
 fn qi(q:vec4f)->vec4f{return vec4f(-q.xyz,q.w);}
 fn qm(a:vec4f,b:vec4f)->vec4f{return vec4f(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));}
 fn rot(q:vec4f,v:vec3f)->vec3f{return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
@@ -65,7 +76,7 @@ fn body(b:u32,l:u32)->vec4f{return bodies[(world*14u+b)*${BODY_LAYOUT.stride / 4
 fn q(b:u32)->vec4f{return body(b,1u);}
 fn omega(b:u32)->vec3f{return body(b,3u).xyz;}
 fn pointVelocity(b:u32, lever:vec3f)->vec3f{return body(b,2u).xyz+cross(omega(b),rot(q(b),lever));}
-const imu=vec3f(-0.01592,-0.06659,-0.00617)-${offset(1)};
+const imu=vec3f(${tuple(task.imuSite)})-${offset(1)};
 fn add3(a:Wide3,b:Wide3)->Wide3{return Wide3(wideAdd(a.x,b.x),wideAdd(a.y,b.y),wideAdd(a.z,b.z));}
 fn scale3(a:Wide3,s:f32)->Wide3{return Wide3(wideMul(a.x,wide(s)),wideMul(a.y,wide(s)),wideMul(a.z,wide(s)));}
 fn hi3(a:Wide3)->vec3f{return vec3f(a.x.hi,a.y.hi,a.z.hi);}
@@ -123,16 +134,16 @@ fn joints()->array<vec2f,12>{return array<vec2f,12>(${model
     )
     .join(",")});}
 fn resetWorld(){
-    let translation=vec3f(0.5*signed(),0.0,0.5*signed());
-    let half=1.57*signed(); let yaw=vec4f(0,sin(half),0,cos(half));
-    let linear=0.5*vec3f(signed(),signed(),signed());
-    let spin=rot(qm(yaw,${vector(model[0].rotation)}),0.5*vec3f(signed(),signed(),signed()));
+    let translation=vec3f(${f(task.reset.translation)}*signed(),0.0,${f(task.reset.translation)}*signed());
+    let half=${f(task.reset.halfYaw)}*signed(); let yaw=vec4f(0,sin(half),0,cos(half));
+    let linear=${f(task.reset.linearVelocity)}*vec3f(signed(),signed(),signed());
+    let spin=rot(qm(yaw,${vector(model[0].rotation)}),${f(task.reset.angularVelocity)}*vec3f(signed(),signed(),signed()));
     var clean:History;
     clean.rng=h.rng;
     h=clean;
     h.fresh=1u;
     h.wait=wait();
-    h.command=vec3f(1.5,0.8,1.2)*vec3f(signed(),signed(),signed());
+    h.command=vec3f(${commandRange})*vec3f(signed(),signed(),signed());
     let base=world*52u;
     ${model
         .map(
@@ -140,7 +151,7 @@ fn resetWorld(){
         let position=translation+rot(yaw,${vector(b.position)});
         let rotation=qm(yaw,${vector(b.rotation)});
         let center=position+rot(rotation,${vector(b.center)});
-        let velocity=linear+cross(spin,center-vec3f(translation.x,0.278,translation.z));
+        let velocity=linear+cross(spin,center-vec3f(translation.x,${f(task.reset.pivotHeight)},translation.z));
         resetStates[base+${i * 4}u]=vec4f(position,0);
         resetStates[base+${i * 4 + 1}u]=rotation;
         resetStates[base+${i * 4 + 2}u]=vec4f(velocity,0);
@@ -164,12 +175,12 @@ fn resetWorld(){
         .map((b, i) => {
             const { range, maxForce } = b.hinge!;
             return `{
-        let goal=home[${i}]+0.5*actions[world*12u+${i}u]; targets[world*12u+${i}u]=goal;
+        let goal=home[${i}]+${f(task.actionScale)}*actions[world*12u+${i}u]; targets[world*12u+${i}u]=goal;
         // Record the position drive held by Go1Batch, not the total couple
         // (which also includes damping and friction).
         let command=clamp(goal,${scalar(range[0])},${scalar(range[1])});
         let angle=hingeAngle(${i + 2}u,${b.parent + 1}u,${vector(b.hinge!.axis)},${scalar(b.midpoint)});
-        let force=wideMul(wide(35.0),wideSub(wide(command),angle));
+        let force=wideMul(wide(${f(task.driveGain)}),wideSub(wide(command),angle));
         h.force[${i}]=clamp(force.hi+force.lo,-${scalar(maxForce)},${scalar(maxForce)});
     }`;
         })
@@ -184,8 +195,8 @@ fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
     let local=rot(qi(torso),hi3(velocity));
     let pv=h.previousVelocity;let r=h.previousResidual;
     let previous=Wide3(Wide(pv.x,r.x),Wide(pv.y,r.y),Wide(pv.z,r.z));
-    var specific=Wide3(wide(0.0),${wideConstant(9.81)},wide(0.0));
-    if(h.fresh==0u){specific=add3(specific,scale3(wide3Sub(velocity,previous),60.0));}
+    var specific=Wide3(wide(0.0),${wideConstant(task.gravity)},wide(0.0));
+    if(h.fresh==0u){specific=add3(specific,scale3(wide3Sub(velocity,previous),${f(task.controlHz)}));}
     let acceleration=hi3(wideRotate(qi(torso),specific));
     h.previousVelocity=hi3(velocity);h.previousResidual=lo3(velocity);
     let spin=zup(omega(1u)); let home=${home};
@@ -204,20 +215,17 @@ fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
     }
     for(var k=0u;k<4u;k++){value[99u+k]=h.contact[k];value[115u+k]=h.air[k];}
     for(var k=0u;k<33u;k++){
-        let scale=select(select(select(select(1.5,0.03,k<21u),0.05,k<9u),0.2,k<6u),0.1,k<3u);
+        let scale=select(select(select(select(${f(task.observationNoise.jointRate)},${f(task.observationNoise.jointAngle)},k<21u),${f(task.observationNoise.gravity)},k<9u),${f(task.observationNoise.gyro)},k<6u),${f(task.observationNoise.linear)},k<3u);
         policy[k]=clean[k]+scale*signed();
     }
     let p=select(0u,48u,terminal);let v=select(101u,224u,terminal);
     for(var k=0u;k<48u;k++){put(p+k,policy[k]);value[k]=policy[k];}
     for(var k=0u;k<123u;k++){put(v+k,value[k]);}
 }
-${[0, 1, 2, 3]
-    .map((i) => {
-        const b = 4 + 3 * i;
-        return `const foot${i}=vec3f(0,0,-0.213)-${offset(b)};`;
-    })
+${task.footBodies
+    .map((b, i) => `const foot${i}=vec3f(${tuple(task.footSite)})-${offset(b)};`)
     .join("\n")}
-fn footVelocities()->array<vec3f,4>{ return array<vec3f,4>(${[0, 1, 2, 3].map((i) => `zup(pointVelocity(${4 + 3 * i}u,foot${i}))`).join(",")}); }
+fn footVelocities()->array<vec3f,4>{ return array<vec3f,4>(${task.footBodies.map((b, i) => `zup(pointVelocity(${b}u,foot${i}))`).join(",")}); }
 fn footPosition(b:u32,lever:Wide3)->Wide3{return add3(wide3(body(b,0u).xyz),wideRotate(q(b),lever));}
 fn outside(x:Wide,lo:f32,hi:f32)->Wide {
     if(x.hi<lo || (x.hi==lo && x.lo<0.0)){return wideSub(wide(lo),x);}
@@ -227,8 +235,8 @@ fn outside(x:Wide,lo:f32,hi:f32)->Wide {
 fn touching(site:Wide3)->bool {
     // Use overlap rather than a Box3D speculative manifold. Keep the pose
     // residual through this discrete test: a rounded height can flip contact.
-    let excess=Wide3(outside(site.x,-50.0,50.0),outside(site.y,-2.0,0.0),outside(site.z,-50.0,50.0));
-    let radius=${wideConstant(0.023)};
+    let excess=Wide3(outside(site.x,-${f(task.floor.halfExtent)},${f(task.floor.halfExtent)}),outside(site.y,${f(task.floor.bottom)},${f(task.floor.top)}),outside(site.z,-${f(task.floor.halfExtent)},${f(task.floor.halfExtent)}));
+    let radius=${wideConstant(task.footRadius)};
     let delta=wideSub(wideDot(excess,excess),wideMul(radius,radius));
     return delta.hi+delta.lo<=0.0;
 }
@@ -236,11 +244,11 @@ fn touching(site:Wide3)->bool {
     world=id.x; if(world>=arrayLength(&mask)){return;} h=history[world];
     rateZero=results[world*363u+100u];
     let j=joints(); let feet=footVelocities();
-    ${[0, 1, 2, 3].map((i) => `let site${i}=footPosition(${4 + 3 * i}u,${wideLiteral(lever(4 + 3 * i, [0, 0, -0.213]))});`).join("\n")}
+    ${task.footBodies.map((b, i) => `let site${i}=footPosition(${b}u,${wideLiteral(lever(b, task.footSite))});`).join("\n")}
     let heights=vec4f(site0.y.hi,site1.y.hi,site2.y.hi,site3.y.hi);
     let contacts=vec4<bool>(touching(site0),touching(site1),touching(site2),touching(site3));
     let first=(h.air>vec4f(0)) & (contacts | (h.contact>vec4f(0)));
-    h.air+=vec4f(1.0/60.0); h.peak=max(h.peak,heights);
+    h.air+=vec4f(1.0/${f(task.controlHz)}); h.peak=max(h.peak,heights);
     // Playground observes the old command, action and contact before updating them.
     observe(true,j,feet);
     h.fresh=0u;
@@ -249,49 +257,49 @@ fn touching(site:Wide3)->bool {
     let torso=q(1u); let up=zup(rot(torso,vec3f(0,0,1)));
     let vel=zup(pointVelocity(1u,imu)); let local=rot(qi(torso),pointVelocity(1u,imu));
     let spin=zup(omega(1u)); let gyro=rot(qi(torso),omega(1u));
-    let done=up.z<0.0; let moving=length(h.command)>0.01;
+    let done=up.z<0.0; let moving=length(h.command)>${f(reward.commandThreshold)};
     let delta=h.command.xy-local.xy;
     var r:array<f32,16>;
-    r[0]=exp(-dot(delta,delta)/0.25);
-    r[1]=0.5*exp(-pow(abs(h.command.z-gyro.z),2.0)/0.25);
-    r[2]=-0.5*vel.z*vel.z; r[3]=-0.05*dot(spin.xy,spin.xy); r[4]=-5.0*dot(up.xy,up.xy);
-    r[6]=-f32(done);
+    r[0]=${weight(reward.weights.linearTracking, `exp(-dot(delta,delta)/${f(reward.trackingSigma)})`)};
+    r[1]=${weight(reward.weights.yawTracking, `exp(-pow(abs(h.command.z-gyro.z),2.0)/${f(reward.trackingSigma)})`)};
+    r[2]=${weight(reward.weights.verticalVelocity, "vel.z*vel.z")}; r[3]=${weight(reward.weights.horizontalSpin, "dot(spin.xy,spin.xy)")}; r[4]=${weight(reward.weights.tilt, "dot(up.xy,up.xy)")};
+    r[6]=${weight(reward.weights.fall, "f32(done)")};
     let home=${home}; var forceSq=0.0; var forceAbs=0.0; var pose=0.0;
-    let lower=vec3f(-0.863,-0.686,-2.818)*0.95;
-    let upper=vec3f(0.863,4.501,-0.888)*0.95;
+    let lower=vec3f(${jointLimits(0)})*${f(reward.softLimitFactor)};
+    let upper=vec3f(${jointLimits(1)})*${f(reward.softLimitFactor)};
     for(var i=0u;i<12u;i++){
         let error=j[i].x-home[i]; let a=actions[world*12u+i];
-        r[5]-=select(0.0,abs(error),length(h.command)<0.01);
-        pose+=error*error*select(1.0,0.1,i%3u==2u);
+        r[5]-=${weight(-reward.weights.standStill, `select(0.0,abs(error),length(h.command)<${f(reward.commandThreshold)})`)};
+        pose+=error*error*select(1.0,${f(reward.kneePoseFactor)},i%3u==2u);
         forceSq+=h.force[i]*h.force[i]; forceAbs+=abs(h.force[i]);
-        let change=a-h.action[i]; r[9]-=0.01*change*change;
-        r[10]-=0.001*abs(j[i].y*h.force[i]);
-        r[15]-=max(0.0,lower[i%3u]-j[i].x)+max(0.0,j[i].x-upper[i%3u]);
+        let change=a-h.action[i]; r[9]-=${f(-reward.weights.actionRate)}*change*change;
+        r[10]-=${f(-reward.weights.power)}*abs(j[i].y*h.force[i]);
+        r[15]-=${weight(-reward.weights.limits, "max(0.0,lower[i%3u]-j[i].x)+max(0.0,j[i].x-upper[i%3u])", true)};
         h.action[i]=a;
     }
-    r[7]=0.5*exp(-pose); r[8]=-0.0002*(sqrt(forceSq)+forceAbs);
+    r[7]=${weight(reward.weights.pose, "exp(-pose)")}; r[8]=${weight(reward.weights.force, "(sqrt(forceSq)+forceAbs)")};
     for(var k=0u;k<4u;k++){
         let speedSq=dot(feet[k].xy,feet[k].xy);
-        if(moving&&contacts[k]){r[11]-=0.1*speedSq;}
-        r[12]-=2.0*abs(heights[k]-0.1)*sqrt(sqrt(speedSq));
+        if(moving&&contacts[k]){r[11]-=${f(-reward.weights.slip)}*speedSq;}
+        r[12]-=${f(-reward.weights.clearance)}*abs(heights[k]-${f(reward.swingHeight)})*sqrt(sqrt(speedSq));
         if(moving&&first[k]){
-            let error=h.peak[k]/0.1-1.0; r[13]-=0.2*error*error;
-            r[14]+=0.1*(h.air[k]-0.1);
+            let error=h.peak[k]/${f(reward.swingHeight)}-1.0; r[13]-=${f(-reward.weights.swing)}*error*error;
+            r[14]+=${f(reward.weights.air)}*(h.air[k]-${f(reward.airTime)});
         }
         h.contact[k]=f32(contacts[k]);
         if(contacts[k]){h.air[k]=0.0;h.peak[k]=0.0;}
     }
     var reward=0.0;
-    for(var i=0u;i<16u;i++){let term=r[i]*0.02;put(347u+i,term);reward+=term;}
-    put(96u,clamp(reward,0.0,10000.0));
-    h.steps++; let truncated=h.steps>=1200u&&!done;
+    for(var i=0u;i<16u;i++){let term=r[i]*${f(reward.dt)};put(347u+i,term);reward+=term;}
+    put(96u,clamp(reward,0.0,${f(reward.cap)}));
+    h.steps++; let truncated=h.steps>=${task.episodeSteps}u&&!done;
     results[world*363u+97u]=u32(done); results[world*363u+98u]=u32(truncated);
     results[world*363u+99u]=h.steps;
     let due=h.wait<=1u;
     if(due){
-        var candidate=vec3f(1.5,0.8,1.2)*vec3f(signed(),signed(),signed());
-        candidate=select(vec3f(0),candidate,vec3f(random(),random(),random())<vec3f(0.9,0.25,0.5));
-        h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(0.5));
+        var candidate=vec3f(${commandRange})*vec3f(signed(),signed(),signed());
+        candidate=select(vec3f(0),candidate,vec3f(random(),random(),random())<vec3f(${tuple(task.command.nonzeroProbability)}));
+        h.command=select(h.command,candidate,vec3f(random(),random(),random())<vec3f(${f(task.command.replaceProbability)}));
     }
     if(done||due){h.wait=wait();}else{h.wait--;}
     // Brax's default wrapper restores data and obs only, not task info.
@@ -433,6 +441,6 @@ export const GO1: Task = {
     observations: 48,
     valueObservation: { size: 123, offset: 101, final: 224 },
     actions: 12,
-    episodeLength: 1200,
+    episodeLength: task.episodeSteps,
     create: (device, worlds) => new Go1JoystickFlatTerrain(device, worlds),
 };
