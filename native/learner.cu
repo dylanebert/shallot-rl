@@ -459,6 +459,7 @@ struct Learner {
     std::vector<cudaEvent_t> events;
     std::vector<std::string> labels;
     std::map<std::string, double> profile;
+    std::map<std::string, int> launches;
     void mark(const std::string& label) {
         if (!profiling) return;
         if (labels.size() == events.size()) {
@@ -536,7 +537,7 @@ struct Learner {
             mark(l.name + " forward gemm");
             l.forward->run(lt, stream, workspace, x, weights + l.weight, l.pre);
             size_t cells = (size_t)samples * l.width;
-            mark("activate");
+            mark(l.name + " activate");
             activate<<<blocks(cells), 256, 0, stream>>>(cells, l.width, weights + l.bias, l.pre, l.act,
                                                         i + 1 == net.size());
             x = l.act;
@@ -562,15 +563,15 @@ struct Learner {
                     l.inputGradient->run(lt, stream, workspace, l.delta, weights + l.weight, previous.delta);
                 }
                 int chunks = (s.n + CHUNK - 1) / CHUNK;
-                mark("swish backward");
+                mark(previous.name + " swish backward");
                 swishBackward<<<chunks, std::max(256, previous.width), 0, stream>>>(
                     s.n, previous.width, weights + previous.bias, previous.pre, previous.delta, columns,
                     unit ? l.delta : nullptr, weights + l.weight, columns + (size_t)chunks * 512);
-                mark("bias gradient sum");
+                mark(previous.name + " bias gradient sum");
                 columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width, columns,
                                                               gradient + previous.bias);
                 if (unit) {
-                    mark("unit weight gradient sum");
+                    mark(l.name + " unit weight gradient sum");
                     columnSum<<<previous.width, 128, 0, stream>>>(chunks, previous.width,
                                                                   columns + (size_t)chunks * 512,
                                                                   gradient + l.weight);
@@ -585,6 +586,7 @@ struct Learner {
         auto start = std::chrono::steady_clock::now();
         mark("normalize");
         normalize<<<s.o, 1024, 0, stream>>>(rollout, (int)rows, s.row, mean, variance, deviation, (double)count);
+        if (s.v) mark("critic normalize");
         if (s.v) normalize<<<s.v, 1024, 0, stream>>>(criticRows, (int)rows, s.v, criticMean, criticVariance,
                                                           criticDeviation, (double)count, worlds * s.t, worlds * s.v);
         for (int epoch = 0; epoch < s.epochs; epoch++)
@@ -597,6 +599,7 @@ struct Learner {
                 if (s.v) {
                     Shape critic = s;
                     critic.o = s.v;
+                    mark("critic gather");
                     gather<<<blocks((size_t)(s.n + s.b) * s.v), 256, 0, stream>>>(
                         critic, criticRows, perm, epoch, batch, criticMean, criticDeviation, criticInput, worlds);
                 }
@@ -636,10 +639,12 @@ struct Learner {
         if (!profiling) return;
         for (auto it = profile.begin(); it != profile.end();)
             it = it->first.rfind("host ", 0) == 0 ? std::next(it) : profile.erase(it);
+        launches.clear();
         for (size_t i = 0; i + 1 < labels.size(); i++) {
             float ms;
             CUDA(cudaEventElapsedTime(&ms, events[i], events[i + 1]));
             profile[labels[i]] += ms;
+            launches[labels[i]]++;
         }
         profile["host enqueue"] = enqueue;
         profile["host update"] = since(start);
@@ -849,6 +854,7 @@ static napi_value Update(napi_env env, napi_callback_info info) {
             if (l->profiling) l->profile[name] = Learner::since(start);
         }
         if (l->s.v) {
+            auto start = std::chrono::steady_clock::now();
             uint32_t shards;
             NAPI(napi_get_array_length(env, argv[4], &shards));
             if (!shards || l->s.trajectories % shards) throw std::runtime_error("invalid value rollout shards");
@@ -859,6 +865,7 @@ static napi_value Update(napi_env env, napi_callback_info info) {
                 NAPI(napi_get_element(env, argv[4], i, &shard));
                 upload(env, shard, l->criticRows + i * cells, cells * 4);
             }
+            if (l->profiling) l->profile["host upload value"] = Learner::since(start);
         }
         l->update();
         napi_value undefined;
@@ -921,7 +928,8 @@ static napi_value Noise(napi_env env, napi_callback_info info) {
     });
 }
 
-// profile(learner): the last update's milliseconds by label, when SHALLOT_RL_CUDA_PROFILE is set.
+// profile(learner): the last update's milliseconds and launches by label, when
+// SHALLOT_RL_CUDA_PROFILE is set; host entries count once.
 static napi_value Profile(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<1>(env, info);
@@ -929,9 +937,13 @@ static napi_value Profile(napi_env env, napi_callback_info info) {
         napi_value result;
         NAPI(napi_create_object(env, &result));
         for (auto& [label, ms] : l->profile) {
-            napi_value value;
+            napi_value entry, value, count;
+            NAPI(napi_create_object(env, &entry));
             NAPI(napi_create_double(env, ms, &value));
-            NAPI(napi_set_named_property(env, result, label.c_str(), value));
+            NAPI(napi_create_int32(env, l->launches.count(label) ? l->launches[label] : 1, &count));
+            NAPI(napi_set_named_property(env, entry, "ms", value));
+            NAPI(napi_set_named_property(env, entry, "count", count));
+            NAPI(napi_set_named_property(env, result, label.c_str(), entry));
         }
         return result;
     });

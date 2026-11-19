@@ -13,8 +13,9 @@ import { type Handle, type InitialState, type NativeState, native } from "./nati
  */
 export class CUDALearner implements Learner {
     private handle?: Handle;
-    /** Host milliseconds of the last update: the batch's readback, then upload and update. */
-    readonly time = { read: 0, update: 0 };
+    /** Host milliseconds of the last update: the batch's readback (both reads overlap; each
+     * part ends when its read resolves), then upload and update. */
+    readonly time = { read: 0, readRollout: 0, readValue: 0, update: 0 };
     constructor(
         readonly shape: PPOShape,
         state: InitialState,
@@ -29,8 +30,8 @@ export class CUDALearner implements Learner {
     read(): NativeState {
         return native.read(this.live);
     }
-    /** The last update's milliseconds by part, when SHALLOT_RL_CUDA_PROFILE is set. */
-    profile(): Record<string, number> {
+    /** The last update's milliseconds and launches by part, when SHALLOT_RL_CUDA_PROFILE is set. */
+    profile(): Record<string, { ms: number; count: number }> {
         return native.profile(this.live);
     }
     readonly parameters: Parameters = {
@@ -50,11 +51,21 @@ export class CUDALearner implements Learner {
     };
     async update(batch: RolloutBatch) {
         const start = performance.now();
+        const ended = <T>(part: "readRollout" | "readValue", read: Promise<T>) =>
+            read.then((value) => {
+                this.time[part] = performance.now() - start;
+                return value;
+            });
         const [{ rollout, noiseKey, permutation }, value] = await Promise.all([
-            batch.readHost(),
-            this.shape.valueObservations === undefined
-                ? undefined
-                : batch.readValueObservations?.(),
+            ended("readRollout", batch.readHost()),
+            ended(
+                "readValue",
+                Promise.resolve(
+                    this.shape.valueObservations === undefined
+                        ? undefined
+                        : batch.readValueObservations?.(),
+                ),
+            ),
         ]);
         const read = performance.now();
         native.update(this.live, rollout, noiseKey, permutation, value);

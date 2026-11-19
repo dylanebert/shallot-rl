@@ -48,8 +48,8 @@ export interface Native {
     read(learner: Handle): NativeState;
     /** Entropy draws [first, first + count) of noiseKey, as update draws them; for tests. */
     noise(noiseKey: number, first: number, count: number): Float32Array;
-    /** The last update's milliseconds by part, when SHALLOT_RL_CUDA_PROFILE is set. */
-    profile(learner: Handle): Record<string, number>;
+    /** The last update's milliseconds and launches by part, when SHALLOT_RL_CUDA_PROFILE is set. */
+    profile(learner: Handle): Record<string, { ms: number; count: number }>;
     destroy(learner: Handle): void;
 }
 
