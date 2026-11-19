@@ -452,7 +452,7 @@ export class ReplayScene {
             }
             if (this.go1) {
                 const {
-                    position: [x, , z],
+                    position: [x, y, z],
                     rotation: [qx, qy, qz, qw],
                 } = frame[w].poses[1];
                 const origin = this.offset(w);
@@ -476,8 +476,9 @@ export class ReplayScene {
                 const heading = Math.atan2(2 * (qx * qz - qy * qw), 1 - 2 * (qy * qy + qz * qz));
                 const angle = heading - Math.atan2(left, forward);
                 const length = 0.25 * Math.hypot(forward, left);
-                const ax = this.offset(w) + x + 0.55,
-                    az = z + 0.12;
+                const ax = origin + x,
+                    ay = y + 0.2,
+                    az = z;
                 const bar = (
                     entity: number,
                     px: number,
@@ -485,7 +486,7 @@ export class ReplayScene {
                     along: number,
                     size: number,
                 ) => {
-                    transforms.translation.set(entity, px, 0.055, pz);
+                    transforms.translation.set(entity, px, ay, pz);
                     transforms.rotation.set(
                         entity,
                         0,
