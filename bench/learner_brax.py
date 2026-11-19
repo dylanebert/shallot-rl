@@ -104,9 +104,23 @@ def benchmark_hook(training_state, env_state, key, epoch, rollout_fn, update_fn)
         # Use the update's own output sharding for the measured call, not the initializer's.
         for _ in range(3):
             training_state = jax.block_until_ready(update(training_state, data, key_sgd, new_key, env_state))[0][0]
-        start = time.perf_counter()
-        jax.block_until_ready(update(training_state, data, key_sgd, new_key, env_state))
-        print(json.dumps(dict(updateOnly=True, ms=(time.perf_counter()-start)*1000)), flush=True)
+        profile = os.environ.get("BENCH_PROFILE_DIR")
+        if profile:
+            Path(profile).mkdir(parents=True, exist_ok=True)
+            Path(profile, "update.hlo.txt").write_text(update.lower(training_state, data, key_sgd, new_key, env_state).compile().as_text())
+            with jax.profiler.trace(profile, create_perfetto_trace=True):
+                for _ in range(2):
+                    training_state = jax.block_until_ready(update(training_state, data, key_sgd, new_key, env_state))[0][0]
+            print(json.dumps(dict(profile=profile)), flush=True)
+            raise Finished()
+        # BENCH_UPDATES timed updates, each its own synchronized interval, as learner-go1.ts times the port.
+        samples = []
+        for _ in range(int(os.environ.get("BENCH_UPDATES", "5"))):
+            start = time.perf_counter()
+            training_state = jax.block_until_ready(update(training_state, data, key_sgd, new_key, env_state))[0][0]
+            samples.append((time.perf_counter()-start)*1000)
+            print(json.dumps(dict(updateOnly=True, ms=samples[-1])), flush=True)
+        print(json.dumps(dict(updateOnly=True, medianMs=sorted(samples)[len(samples)//2], samples=samples)), flush=True)
         load("end")
         clocks()
         print("Run INVALID" if invalid else "Run valid", flush=True)

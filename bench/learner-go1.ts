@@ -133,13 +133,17 @@ async function update() {
     pass.end();
     device.queue.submit([encoder.finish()]);
     const output = await learner.update(batch);
+    const learned = performance.now();
     if (create) {
         await webgpu.apply(output);
         await device.queue.onSubmittedWorkDone();
     }
     await batch.release();
-    return performance.now() - start;
+    const end = performance.now();
+    return { ms: end - start, learnMs: learned - start, applyMs: end - learned };
 }
+// BENCH_UPDATES timed updates after one warmup, each its own synchronized interval.
+const timed = Number(process.env.BENCH_UPDATES ?? 5);
 try {
     console.log(
         JSON.stringify({
@@ -156,12 +160,25 @@ try {
     );
     console.log(JSON.stringify({ warmup: await update() }));
     load("before timing");
+    const parts = learner as { time?: unknown; profile?: () => unknown };
+    const samples: number[] = [];
+    for (let i = 0; i < timed; i++) {
+        const time = await update();
+        samples.push(time.ms);
+        console.log(
+            JSON.stringify({
+                updateOnly: true,
+                ...time,
+                crossing: parts.time,
+                ...(process.env.SHALLOT_RL_CUDA_PROFILE && parts.profile
+                    ? { profile: parts.profile() }
+                    : {}),
+            }),
+        );
+    }
+    const sorted = samples.toSorted((x, y) => x - y);
     console.log(
-        JSON.stringify({
-            updateOnly: true,
-            ms: await update(),
-            crossing: (learner as { time?: unknown }).time,
-        }),
+        JSON.stringify({ updateOnly: true, medianMs: sorted[sorted.length >> 1], samples }),
     );
     load("end");
 } finally {
