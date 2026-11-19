@@ -41,6 +41,22 @@ const atanPolynomial = Array.from({ length: 8 }, (_, i) => 2 * i + 3).reduceRigh
     (p, n) => `wideAdd(${wideConstant((n % 4 === 1 ? 1 : -1) / n)},wideMul(t,${p}))`,
     "wide(0.0)",
 );
+// random() draws from a finite 24-bit lattice. For each positive wait,
+// find the first draw that rounds to at least that many steps in float64.
+// Integer comparisons then make the same decision on every shader backend.
+const drawRange = 2 ** 24;
+const roundedWait = (draw: number) =>
+    Math.round(-task.command.meanWaitSteps * Math.log1p(-draw / drawRange));
+const waitThresholds = Uint32Array.from({ length: roundedWait(drawRange - 1) }, (_, i) => {
+    let lo = 0;
+    let hi = drawRange;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (roundedWait(mid) <= i) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+});
 const shader = /* wgsl */ `
 struct History {
     rng: u32, wait: u32, steps: u32, fresh: u32,
@@ -57,18 +73,29 @@ struct History {
 @group(0) @binding(6) var<storage,read_write> history: array<History>;
 @group(0) @binding(7) var<uniform> seed: u32;
 @group(0) @binding(8) var<storage,read_write> firstObservation: array<u32>;
+@group(0) @binding(9) var<storage,read> waitThresholds: array<u32>;
 var<private> world: u32;
 var<private> h: History;
 ${humanoidRates}
 fn hash(input:u32)->u32 {
     var x=input; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu; return x^(x>>16u);
 }
-fn random()->f32 {
+fn sample24()->u32 {
     h.rng+=0x9e3779b9u;
-    return f32(hash(h.rng)>>8u)*0x1p-24;
+    return hash(h.rng)>>8u;
 }
+fn random()->f32 {return f32(sample24())*0x1p-24;}
 fn signed()->f32 {return 2.0*random()-1.0;}
-fn wait()->u32 {return u32(round(-${f(task.command.meanWaitSteps)}*log(1.0-random())));}
+fn wait()->u32 {
+    let draw=sample24();
+    var lo=0u;
+    var hi=arrayLength(&waitThresholds);
+    while(lo<hi){
+        let mid=(lo+hi)>>1u;
+        if(waitThresholds[mid]<=draw){lo=mid+1u;}else{hi=mid;}
+    }
+    return lo;
+}
 fn qi(q:vec4f)->vec4f{return vec4f(-q.xyz,q.w);}
 fn qm(a:vec4f,b:vec4f)->vec4f{return vec4f(a.w*b.xyz+b.w*a.xyz+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz));}
 fn rot(q:vec4f,v:vec3f)->vec3f{return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
@@ -331,6 +358,7 @@ export class Go1JoystickFlatTerrain {
     readonly history: GPUBuffer;
     private readonly seed: GPUBuffer;
     private readonly firstObservation: GPUBuffer;
+    private readonly waitThresholds: GPUBuffer;
     private readonly passes: Record<string, [GPUComputePipeline, GPUBindGroup]>;
 
     constructor(
@@ -351,6 +379,11 @@ export class Go1JoystickFlatTerrain {
             size: 4,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
+        this.waitThresholds = device.createBuffer({
+            size: waitThresholds.byteLength,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        device.queue.writeBuffer(this.waitThresholds, 0, waitThresholds);
         const module = device.createShaderModule({ label: "Go1 joystick", code: shader });
         const buffers = [
             this.physics.bodies,
@@ -362,12 +395,13 @@ export class Go1JoystickFlatTerrain {
             this.history,
             this.seed,
             this.firstObservation,
+            this.waitThresholds,
         ];
         this.passes = Object.fromEntries(
             Object.entries({
-                initialize: [2, 3, 4, 6, 7],
+                initialize: [2, 3, 4, 6, 7, 9],
                 control: [0, 1, 2, 3, 5, 6],
-                transition: [0, 1, 2, 3, 6, 8],
+                transition: [0, 1, 2, 3, 6, 8, 9],
                 cacheFirstObservation: [0, 2, 3, 6, 8],
             }).map(([entryPoint, indices]) => {
                 const pipeline = device.createComputePipeline({
@@ -433,6 +467,7 @@ export class Go1JoystickFlatTerrain {
             this.history,
             this.seed,
             this.firstObservation,
+            this.waitThresholds,
         ])
             b.destroy();
     }
