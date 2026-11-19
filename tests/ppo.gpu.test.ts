@@ -29,6 +29,36 @@ async function snapshot(device: GPUDevice, buffer: GPUBuffer) {
 }
 for (const [name, shape, continued, observationShift = 0] of [
     [
+        "separate critic small",
+        {
+            observations: 5,
+            valueObservations: 5,
+            actions: 2,
+            trajectories: 4,
+            steps: 3,
+            minibatches: 1,
+            epochs: 1,
+            policy: [8, 8],
+            value: [8, 8],
+        },
+        true,
+    ],
+    [
+        "separate critic Go1",
+        {
+            observations: 48,
+            valueObservations: 123,
+            actions: 12,
+            trajectories: 4,
+            steps: 3,
+            minibatches: 1,
+            epochs: 1,
+            policy: [512, 256, 128],
+            value: [512, 256, 128],
+        },
+        true,
+    ],
+    [
         "humanoid fresh",
         {
             observations: 67,
@@ -134,6 +164,11 @@ for (const [name, shape, continued, observationShift = 0] of [
 ] as const)
     test(`PPO float64 parity: ${name}`, async () => {
         let learner!: PPO;
+        let criticBuffer: GPUBuffer | undefined;
+        const v = (shape as PPOShape).valueObservations;
+        const worlds = shape.trajectories / 2;
+        const shardFloats = worlds * (shape.steps + 1) * (v ?? 0);
+        const strideFloats = shardFloats + 12; // exercise the padding between shards
         const app = await openGpuApp({
             defaults: false,
             plugins: [
@@ -141,7 +176,22 @@ for (const [name, shape, continued, observationShift = 0] of [
                     name: "PPO",
                     gpu: {},
                     initialize(world) {
-                        learner = new PPO(world.gpu.device, shape);
+                        const device = world.gpu.device;
+                        if (v !== undefined)
+                            criticBuffer = device.createBuffer({
+                                size: (strideFloats + shardFloats) * 4,
+                                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+                            });
+                        learner = new PPO(
+                            device,
+                            shape,
+                            true,
+                            criticBuffer && {
+                                buffer: criticBuffer,
+                                worlds,
+                                strideFloats,
+                            },
+                        );
                     },
                 },
             ],
@@ -150,7 +200,12 @@ for (const [name, shape, continued, observationShift = 0] of [
         device.pushErrorScope("validation");
         const inferenceBuffers: GPUBuffer[] = [];
         try {
-            const fixture = ppoFixture(shape, continued, observationShift);
+            const fixture = ppoFixture(
+                shape,
+                continued,
+                observationShift,
+                v === undefined ? undefined : [0.73, 0.98, 1.1, 1.31],
+            );
             const { state, data, noise } = fixture;
             const l = learner.layout;
             const initial = new Float32Array(l.size);
@@ -171,6 +226,23 @@ for (const [name, shape, continued, observationShift = 0] of [
             initial.set(state.statistics.mean, l.mean);
             initial.set(state.statistics.variance, l.variance);
             initial.set(state.statistics.deviation, l.deviation);
+            if (l.valueNormalizer && state.valueStatistics && criticBuffer) {
+                for (const key of ["mean", "variance", "deviation"] as const)
+                    initial.set(state.valueStatistics[key], l.valueNormalizer[key]);
+                for (let shard = 0; shard < 2; shard++) {
+                    const rows = data.slice(shard * worlds, (shard + 1) * worlds);
+                    device.queue.writeBuffer(
+                        criticBuffer,
+                        shard * strideFloats * 4,
+                        new Float32Array([
+                            ...rows.flatMap((seq) =>
+                                seq.transitions.flatMap((row) => row.valueObservation!),
+                            ),
+                            ...rows.flatMap((seq) => seq.valueTerminal!),
+                        ]),
+                    );
+                }
+            }
             device.queue.writeBuffer(learner.memory, 0, initial);
             device.queue.writeBuffer(
                 learner.counters,
@@ -218,7 +290,7 @@ for (const [name, shape, continued, observationShift = 0] of [
             const failures: string[] = [];
             const errors: Record<string, { error: number; largest: number; relative: number }> = {};
             const tensor = (label: string, start: number, reference: number[], values = actual) => {
-                const largest = Math.max(...reference.map(Math.abs));
+                const largest = reference.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
                 let error = 0;
                 for (let i = 0; i < reference.length; i++)
                     error = Math.max(error, Math.abs(values[start + i] - reference[i]));
@@ -278,6 +350,13 @@ for (const [name, shape, continued, observationShift = 0] of [
             tensor("normalizer.mean", l.mean, state.statistics.mean);
             tensor("normalizer.variance", l.variance, state.statistics.variance);
             tensor("normalizer.deviation", l.deviation, state.statistics.deviation);
+            if (l.valueNormalizer && state.valueStatistics)
+                for (const key of ["mean", "variance", "deviation"] as const)
+                    tensor(
+                        `value-normalizer.${key}`,
+                        l.valueNormalizer[key],
+                        state.valueStatistics[key],
+                    );
             tensor("gae.targets", l.returns, expected.targets);
             tensor("gae.advantages", l.advantage, expected.advantages);
             tensor("forward.policy", l.p.layers.at(-1)!.activation, expected.logits.flat());
@@ -289,6 +368,7 @@ for (const [name, shape, continued, observationShift = 0] of [
             expect(failures).toEqual([]);
             expect(await device.popErrorScope()).toBeNull();
         } finally {
+            criticBuffer?.destroy();
             for (const buffer of inferenceBuffers) buffer.destroy();
             learner.dispose();
             await app.dispose();

@@ -307,6 +307,7 @@ export function networkState(parameters: Dense[]): NetworkState {
 /** The learner shape the fixture fills; structurally shallot-rl's PPOShape. */
 export interface ReferenceShape {
     observations: number;
+    valueObservations?: number;
     actions: number;
     trajectories: number;
     minibatches: number;
@@ -328,8 +329,8 @@ export function ppoFixture(
 ) {
     const f = Math.fround;
     let k = 1;
-    const network = (hidden: readonly number[], out: number) => {
-        const sizes = [shape.observations, ...hidden, out];
+    const network = (inputs: number, hidden: readonly number[], out: number) => {
+        const sizes = [inputs, ...hidden, out];
         return sizes.slice(1).map(
             (width, layer): Dense => ({
                 weights: Array.from({ length: width }, () =>
@@ -342,8 +343,8 @@ export function ppoFixture(
         );
     };
     const state: LearnerState = {
-        policy: networkState(network(shape.policy, 2 * shape.actions)),
-        value: networkState(network(shape.value, 1)),
+        policy: networkState(network(shape.observations, shape.policy, 2 * shape.actions)),
+        value: networkState(network(shape.valueObservations ?? shape.observations, shape.value, 1)),
         statistics: {
             count: continued ? 19 : 0,
             mean: Array.from({ length: shape.observations }, (_, i) =>
@@ -389,6 +390,26 @@ export function ppoFixture(
             f(0.8 * Math.cos(s + j * 0.4)),
         ),
     }));
+    const v = shape.valueObservations;
+    if (v !== undefined) {
+        state.valueStatistics = {
+            count: state.statistics.count,
+            mean: Array.from({ length: v }, (_, i) => f(continued ? 0.4 + 0.1 * Math.cos(i) : 0)),
+            variance: Array.from({ length: v }, (_, i) => f(continued ? 4 + i : 0)),
+            deviation: Array.from({ length: v }, (_, i) =>
+                f(continued ? Math.sqrt((4 + i) / 19) : 1),
+            ),
+        };
+        for (const [s, trajectory] of data.entries()) {
+            for (const [t, row] of trajectory.transitions.entries())
+                row.valueObservation = Array.from({ length: v }, (_, j) =>
+                    f(1.2 + 0.9 * Math.cos((s * shape.steps + t + 1) * (j + 1) * 0.49)),
+                );
+            trajectory.valueTerminal = Array.from({ length: v }, (_, j) =>
+                f(-0.8 + Math.sin(s + j * 0.6)),
+            );
+        }
+    }
     const permutations = Array.from({ length: shape.epochs }, (_, epoch) =>
         Array.from(
             { length: shape.trajectories },

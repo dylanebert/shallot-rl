@@ -9,7 +9,7 @@ import {
     swishProduct,
 } from "./math";
 import { gaeMean } from "./ppo-advantage";
-import { matmul, type rawCompute, reduction } from "./ppo-kernels";
+import { matmul, rawCompute, reduction } from "./ppo-kernels";
 import { lossFinish } from "./ppo-loss";
 import { LOSS_METRICS, lossMetrics } from "./ppo-metrics";
 import { finishAdam } from "./ppo-optimizer";
@@ -41,6 +41,7 @@ export interface PPOShape {
 const bindings = tgpu.bindGroupLayout({
     memory: { storage: d.arrayOf(d.f32), access: "mutable" },
     rollout: { storage: d.arrayOf(d.f32), access: "readonly" },
+    valueRollout: { storage: d.arrayOf(d.f32), access: "readonly" },
     noise: { storage: d.arrayOf(d.f32), access: "readonly" },
     permutation: { storage: d.arrayOf(d.u32), access: "readonly" },
     counters: { storage: d.arrayOf(d.u32), access: "mutable" },
@@ -130,7 +131,7 @@ export function ppoLayout(shape: PPOShape) {
     const metrics = reserve(LOSS_METRICS.length);
     const sampleTerms = reserve(n * 3);
     const scratch = reserve(
-        Math.max(n * 3, Math.ceil((shape.trajectories * shape.steps) / 1024) * o),
+        Math.max(n * 3, Math.ceil((shape.trajectories * shape.steps) / 1024) * Math.max(o, v)),
     );
     // Rollout: sequence-major [observation..., raw_action..., old_log_prob, reward, discount, truncation].
     const row = o + a + 4;
@@ -187,6 +188,7 @@ export class PPO {
         readonly device: GPUDevice,
         readonly shape: PPOShape,
         public metrics = true,
+        readonly valueRollout?: { buffer: GPUBuffer; worlds: number; strideFloats: number },
     ) {
         for (const size of [
             shape.observations,
@@ -243,6 +245,7 @@ export class PPO {
             return this.root.createBindGroup(bindings, {
                 memory: this.memory,
                 rollout: this.rollout,
+                valueRollout: valueRollout?.buffer ?? this.rollout,
                 noise: this.noise,
                 permutation: this.permutation,
                 counters: this.counters,
@@ -279,14 +282,15 @@ export class PPO {
             length: number,
             load: string,
             store: string,
+            chunkSize = 1024,
         ) => {
-            const chunks = Math.ceil(length / 1024);
+            const chunks = Math.ceil(length / chunkSize);
             addTo(
                 list,
                 reduction(
                     channels,
                     chunks,
-                    1024,
+                    chunkSize,
                     `if(index < ${length}u) { ${load} }`,
                     `bound.memory[${l.scratch}u + chunk*${channels}u+channel] = value;`,
                     bindings.$,
@@ -310,22 +314,46 @@ export class PPO {
         };
         // Center both passes on the old mean; retain the old mean until M2 is merged.
         const countCode = `let oldCount=f32(bound.counters[0])+f32(bound.counters[1])*4294967296.0; let count=oldCount+${trajectories * t}.0;`;
-        reduce(
-            this.normalizers,
-            "normalizer/mean",
-            o,
-            trajectories * t,
-            `sum += bound.rollout[index*${row}u+channel]-bound.memory[${l.mean}u+channel];`,
-            `${countCode} bound.memory[${l.deviation}u+channel]=bound.memory[${l.mean}u+channel]+value/count;`,
-        );
-        reduce(
-            this.normalizers,
-            "normalizer/variance",
-            o,
-            trajectories * t,
-            `let x=bound.rollout[index*${row}u+channel]; sum += (x-bound.memory[${l.mean}u+channel])*(x-bound.memory[${l.deviation}u+channel]);`,
-            `${countCode} let variance=bound.memory[${l.variance}u+channel]+value; bound.memory[${l.variance}u+channel]=variance; bound.memory[${l.mean}u+channel]=bound.memory[${l.deviation}u+channel]; bound.memory[${l.deviation}u+channel]=clamp(sqrt(max(variance,0.0)/count),1e-6,1e6);`,
-        );
+        const normalize = (
+            name: string,
+            { size, mean, variance, deviation }: NonNullable<typeof l.valueNormalizer>,
+            input: string,
+            chunkSize = 1024,
+        ) => {
+            reduce(
+                this.normalizers,
+                `${name}/mean`,
+                size,
+                trajectories * t,
+                `sum += ${input}-bound.memory[${mean}u+channel];`,
+                `${countCode} bound.memory[${deviation}u+channel]=bound.memory[${mean}u+channel]+value/count;`,
+                chunkSize,
+            );
+            reduce(
+                this.normalizers,
+                `${name}/variance`,
+                size,
+                trajectories * t,
+                `let x=${input}; sum += (x-bound.memory[${mean}u+channel])*(x-bound.memory[${deviation}u+channel]);`,
+                `${countCode} let variance=bound.memory[${variance}u+channel]+value; bound.memory[${variance}u+channel]=variance; bound.memory[${mean}u+channel]=bound.memory[${deviation}u+channel]; bound.memory[${deviation}u+channel]=clamp(sqrt(max(variance,0.0)/count),1e-6,1e6);`,
+                chunkSize,
+            );
+        };
+        normalize("normalizer", { ...l, size: o }, `bound.rollout[index*${row}u+channel]`);
+        const critic = l.valueNormalizer;
+        const worlds = valueRollout?.worlds ?? trajectories;
+        const shardRows = worlds * t;
+        const shardStride = valueRollout?.strideFloats ?? worlds * (t + 1) * (critic?.size ?? o);
+        if (critic) {
+            // 123 channels over a full rollout would exceed the x dispatch limit at 1024 rows per chunk.
+            const chunks = Math.floor(device.limits.maxComputeWorkgroupsPerDimension / critic.size);
+            normalize(
+                "value-normalizer",
+                critic,
+                `bound.valueRollout[index/${shardRows}u*${shardStride}u+(index%${shardRows}u)*${critic.size}u+channel]`,
+                1024 * Math.max(1, Math.ceil((trajectories * t) / (1024 * chunks))),
+            );
+        }
         add(
             compute(({ id }) => {
                 "use gpu";
@@ -337,12 +365,14 @@ export class PPO {
             }),
             1,
         );
+        const sharedObservation = !critic;
+        const policyRows = sharedObservation ? n + b : n;
         add(
             compute(({ id }) => {
                 "use gpu";
                 const j = id.x % d.u32(o);
                 const sample = std.intdiv(id.x, d.u32(o));
-                if (sample >= n + b) return;
+                if (sample >= policyRows) return;
                 let sequence = std.intdiv(sample, d.u32(t));
                 let time = sample % d.u32(t);
                 if (sample >= n) {
@@ -360,11 +390,30 @@ export class PPO {
                 const x =
                     (bindings.$.rollout[offset] - bindings.$.memory[d.u32(l.mean) + j]) /
                     bindings.$.memory[d.u32(l.deviation) + j];
-                bindings.$.memory[d.u32(l.v.input) + id.x] = x;
+                if (sharedObservation) bindings.$.memory[d.u32(l.v.input) + id.x] = x;
                 if (sample < n) bindings.$.memory[d.u32(l.p.input) + id.x] = x;
             }),
-            (n + b) * o,
+            policyRows * o,
         );
+        if (critic) {
+            const v = critic.size;
+            add(
+                rawCompute(`{
+                let sample=id.x/${v}u;
+                if(sample>=${n + b}u){return;}
+                let channel=id.x%${v}u;
+                let sequence=select(sample/${t}u,sample-${n}u,sample>=${n}u);
+                let trajectory=bound.permutation[bound.batch.y*${trajectories}u+bound.batch.z*${b}u+sequence];
+                let world=trajectory%${worlds}u;
+                let shard=trajectory/${worlds}u;
+                let row=select(world*${t}u+sample%${t}u,${shardRows}u+world,sample>=${n}u);
+                let x=bound.valueRollout[shard*${shardStride}u+row*${v}u+channel];
+                bound.memory[${l.v.input}u+id.x]=(x-bound.memory[${critic.mean}u+channel])/bound.memory[${critic.deviation}u+channel];
+            }`).$uses({ bound: bindings.$ }),
+                (n + b) * v,
+                "value/gather",
+            );
+        }
         for (const network of [l.p, l.v]) {
             network.layers.forEach((layer, i) => {
                 const inputOffset = i === 0 ? network.input : network.layers[i - 1].activation;
@@ -746,8 +795,8 @@ export class PPO {
         timestamps?: (stage: string, batch: number) => GPUComputePassTimestampWrites | undefined,
         observe?: (stage: string, batch: number) => void,
     ): void {
-        if (this.layout.valueNormalizer)
-            throw new Error("PPO update does not yet consume a separate value observation");
+        if (this.layout.valueNormalizer && !this.valueRollout)
+            throw new Error("PPO update requires a separate value rollout");
         if (
             !Number.isInteger(first) ||
             !Number.isInteger(end) ||

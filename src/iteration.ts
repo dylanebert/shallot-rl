@@ -41,8 +41,6 @@ export class Iteration {
             a = task.actions,
             s = o + a + 4,
             f = 4 * a + 1;
-        this.ppo = new PPO(device, iterationShape(task), metrics);
-        this.webgpu = new WebGPULearner(this.ppo);
         this.env = task.create(device, 2048);
         const r = d.sizeOf(this.env.resultSchema) / 4;
         if (task.valueObservation) {
@@ -56,7 +54,8 @@ export class Iteration {
                 2 * o + 1,
             );
         }
-        const p = this.ppo;
+        const p = (this.ppo = new PPO(device, iterationShape(task), metrics, this.valueRollout));
+        this.webgpu = new WebGPULearner(p);
         const buffer = (size: number) => {
             const b = device.createBuffer({
                 size,
@@ -201,8 +200,6 @@ export class Iteration {
     }
     readonly webgpu: WebGPULearner;
     async learn(learner: Learner = this.webgpu) {
-        if (this.valueRollout && learner === this.webgpu)
-            throw new Error("WebGPU PPO does not yet consume a distinct value observation");
         const e = this.device.createCommandEncoder();
         this.draws(e);
         this.device.queue.submit([e.finish()]);

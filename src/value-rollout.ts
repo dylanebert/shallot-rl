@@ -3,7 +3,9 @@ import type { Task } from "./task";
 /** One shard contains one unroll's [world, time, value observation], followed by
  * each world's bootstrap observation. Sharding keeps the binding size bounded. */
 export class ValueRollout {
-    readonly shards: GPUBuffer[];
+    readonly buffer: GPUBuffer;
+    private readonly shardBytes: number;
+    private readonly shardStride: number;
     private readonly step: GPUBuffer;
     private readonly pipeline: GPUComputePipeline;
     private readonly groups: GPUBindGroup[];
@@ -13,7 +15,7 @@ export class ValueRollout {
         results: GPUBuffer,
         readonly worlds: number,
         readonly steps: number,
-        unrolls: number,
+        readonly unrolls: number,
         readonly space: NonNullable<Task["valueObservation"]>,
         terminatedOffset: number,
     ) {
@@ -48,20 +50,28 @@ export class ValueRollout {
         const times = new Uint32Array((alignment / 4) * (steps + 1));
         for (let t = 0; t <= steps; t++) times[(t * alignment) / 4] = t;
         device.queue.writeBuffer(this.step, 0, times);
-        const bytes = worlds * (steps + 1) * size * 4;
-        this.shards = Array.from({ length: unrolls }, () =>
-            device.createBuffer({
-                size: bytes,
-                usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-            }),
-        );
-        this.groups = this.shards.flatMap((buffer) =>
+        const bytes = (this.shardBytes = worlds * (steps + 1) * size * 4);
+        const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
+        const strideBytes = (this.shardStride =
+            Math.ceil(bytes / storageAlignment) * storageAlignment);
+        this.buffer = device.createBuffer({
+            size: (unrolls - 1) * strideBytes + bytes,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        });
+        this.groups = Array.from({ length: unrolls }, (_, i) => i).flatMap((unroll) =>
             Array.from({ length: steps + 1 }, (_, t) =>
                 device.createBindGroup({
                     layout: this.pipeline.getBindGroupLayout(0),
                     entries: [
                         { binding: 0, resource: { buffer: results } },
-                        { binding: 1, resource: { buffer } },
+                        {
+                            binding: 1,
+                            resource: {
+                                buffer: this.buffer,
+                                offset: unroll * strideBytes,
+                                size: bytes,
+                            },
+                        },
                         {
                             binding: 2,
                             resource: { buffer: this.step, offset: t * alignment, size: 4 },
@@ -70,6 +80,10 @@ export class ValueRollout {
                 }),
             ),
         );
+    }
+
+    get strideFloats() {
+        return this.shardStride / 4;
     }
 
     encode(e: GPUCommandEncoder, unroll: number, time: number) {
@@ -82,14 +96,20 @@ export class ValueRollout {
 
     async read(): Promise<Float32Array[]> {
         const staging = this.device.createBuffer({
-            size: this.shards[0].size,
+            size: this.shardBytes,
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         try {
             const values: Float32Array[] = [];
-            for (const shard of this.shards) {
+            for (let unroll = 0; unroll < this.unrolls; unroll++) {
                 const e = this.device.createCommandEncoder();
-                e.copyBufferToBuffer(shard, 0, staging, 0, shard.size);
+                e.copyBufferToBuffer(
+                    this.buffer,
+                    unroll * this.shardStride,
+                    staging,
+                    0,
+                    this.shardBytes,
+                );
                 this.device.queue.submit([e.finish()]);
                 await staging.mapAsync(GPUMapMode.READ);
                 values.push(new Float32Array(staging.getMappedRange().slice(0)));
@@ -103,6 +123,6 @@ export class ValueRollout {
 
     dispose() {
         this.step.destroy();
-        for (const b of this.shards) b.destroy();
+        this.buffer.destroy();
     }
 }
