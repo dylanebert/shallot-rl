@@ -1,6 +1,7 @@
 export { type BoxSpace, CartpoleBalance } from "./cartpole";
 export { CPUPolicy, loadPolicy } from "./cpu-policy";
 export { GO1, Go1JoystickFlatTerrain } from "./go1";
+export { GO1_HISTORY_LAYOUT, GO1_RESULT_LAYOUT } from "./go1-layout";
 export { GO1_TASK } from "./go1-task";
 export { HUMANOID, HumanoidWalk } from "./humanoid";
 export type {

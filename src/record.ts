@@ -1,10 +1,11 @@
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
+import { GO1_RESULT_LAYOUT } from "./go1-layout";
 import type { Environment } from "./task";
 
 export const HEADER_BYTES = 256;
-export const GO1_RECORD_SHAPE = [48, 12, 14] as const;
-export const GO1_RESULT_WORDS = 363;
+export const GO1_RECORD_SHAPE = [GO1_RESULT_LAYOUT.observations, 12, 14] as const;
+export const GO1_RESULT_WORDS = GO1_RESULT_LAYOUT.stride;
 export function isGo1Record(header: Pick<RecordHeader, "shape">): boolean {
     return GO1_RECORD_SHAPE.every((count, i) => header.shape?.[i] === count);
 }

@@ -1,20 +1,21 @@
 import { BODY_LAYOUT, GO1_HOME, Go1Batch, go1Model } from "@dylanebert/shallot-gpu-physics";
 import * as d from "typegpu/data";
+import { GO1_HISTORY_LAYOUT as H, GO1_RESULT_LAYOUT as R } from "./go1-layout";
 import { GO1_TASK as task } from "./go1-task";
 import { humanoidRates } from "./humanoid-rates";
 import type { Task } from "./task";
 
 const Result = d.struct({
-    observation: d.arrayOf(d.f32, 48),
-    finalObservation: d.arrayOf(d.f32, 48),
+    observation: d.arrayOf(d.f32, R.observations),
+    finalObservation: d.arrayOf(d.f32, R.observations),
     reward: d.f32,
     terminated: d.u32,
     truncated: d.u32,
     steps: d.u32,
     state: d.u32,
-    valueObservation: d.arrayOf(d.f32, 123),
-    finalValueObservation: d.arrayOf(d.f32, 123),
-    rewardTerms: d.arrayOf(d.f32, 16),
+    valueObservation: d.arrayOf(d.f32, R.valueObservations),
+    finalValueObservation: d.arrayOf(d.f32, R.valueObservations),
+    rewardTerms: d.arrayOf(d.f32, R.rewardTerms),
 });
 const model = go1Model();
 const scalar = (x: number) => x.toExponential(12);
@@ -164,11 +165,11 @@ fn resetWorld(){
 @compute @workgroup_size(64) fn initialize(@builtin(global_invocation_id) id:vec3u){
     world=id.x; if(world>=arrayLength(&mask)){return;}
     h.rng=hash(seed^hash(world)); resetWorld(); history[world]=h;
-    for(var i=0u;i<363u;i++){results[world*363u+i]=0u;}
+    for(var i=0u;i<${R.stride}u;i++){results[world*${R.stride}u+i]=0u;}
 }
 @compute @workgroup_size(64) fn control(@builtin(global_invocation_id) id:vec3u){
     world=id.x; if(world>=arrayLength(&mask)){return;} h=history[world];
-    rateZero=results[world*363u+100u];
+    rateZero=results[world*${R.stride}u+${R.state}u];
     let home=${home};
     ${model
         .slice(1)
@@ -187,7 +188,7 @@ fn resetWorld(){
         .join("\n")}
     history[world]=h;
 }
-fn put(i:u32,x:f32){results[world*363u+i]=bitcast<u32>(x);}
+fn put(i:u32,x:f32){results[world*${R.stride}u+i]=bitcast<u32>(x);}
 fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
     let torso=q(1u); let gyro=rot(qi(torso),omega(1u));
     let gravity=rot(qi(torso),vec3f(0,-1,0));
@@ -201,8 +202,8 @@ fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
     h.previousVelocity=hi3(velocity);h.previousResidual=lo3(velocity);
     let spin=zup(omega(1u)); let home=${home};
     var clean:array<f32,33>;
-    var value:array<f32,123>;
-    var policy:array<f32,48>;
+    var value:array<f32,${R.valueObservations}>;
+    var policy:array<f32,${R.observations}>;
     for(var k=0u;k<3u;k++){
         clean[k]=local[k]; clean[3u+k]=gyro[k]; clean[6u+k]=gravity[k];
         value[48u+k]=gyro[k]; value[51u+k]=acceleration[k]; value[54u+k]=gravity[k];
@@ -218,9 +219,9 @@ fn observe(terminal:bool, j:array<vec2f,12>, feet:array<vec3f,4>){
         let scale=select(select(select(select(${f(task.observationNoise.jointRate)},${f(task.observationNoise.jointAngle)},k<21u),${f(task.observationNoise.gravity)},k<9u),${f(task.observationNoise.gyro)},k<6u),${f(task.observationNoise.linear)},k<3u);
         policy[k]=clean[k]+scale*signed();
     }
-    let p=select(0u,48u,terminal);let v=select(101u,224u,terminal);
-    for(var k=0u;k<48u;k++){put(p+k,policy[k]);value[k]=policy[k];}
-    for(var k=0u;k<123u;k++){put(v+k,value[k]);}
+    let p=select(${R.observation}u,${R.finalObservation}u,terminal);let v=select(${R.valueObservation}u,${R.finalValueObservation}u,terminal);
+    for(var k=0u;k<${R.observations}u;k++){put(p+k,policy[k]);value[k]=policy[k];}
+    for(var k=0u;k<${R.valueObservations}u;k++){put(v+k,value[k]);}
 }
 ${task.footBodies
     .map((b, i) => `const foot${i}=vec3f(${tuple(task.footSite)})-${offset(b)};`)
@@ -242,7 +243,7 @@ fn touching(site:Wide3)->bool {
 }
 @compute @workgroup_size(64) fn transition(@builtin(global_invocation_id) id:vec3u){
     world=id.x; if(world>=arrayLength(&mask)){return;} h=history[world];
-    rateZero=results[world*363u+100u];
+    rateZero=results[world*${R.stride}u+${R.state}u];
     let j=joints(); let feet=footVelocities();
     ${task.footBodies.map((b, i) => `let site${i}=footPosition(${b}u,${wideLiteral(lever(b, task.footSite))});`).join("\n")}
     let heights=vec4f(site0.y.hi,site1.y.hi,site2.y.hi,site3.y.hi);
@@ -252,14 +253,14 @@ fn touching(site:Wide3)->bool {
     // Playground observes the old command, action and contact before updating them.
     observe(true,j,feet);
     h.fresh=0u;
-    for(var i=0u;i<48u;i++){results[world*363u+i]=results[world*363u+48u+i];}
-    for(var i=0u;i<123u;i++){results[world*363u+101u+i]=results[world*363u+224u+i];}
+    for(var i=0u;i<${R.observations}u;i++){results[world*${R.stride}u+i]=results[world*${R.stride}u+${R.finalObservation}u+i];}
+    for(var i=0u;i<${R.valueObservations}u;i++){results[world*${R.stride}u+${R.valueObservation}u+i]=results[world*${R.stride}u+${R.finalValueObservation}u+i];}
     let torso=q(1u); let up=zup(rot(torso,vec3f(0,0,1)));
     let vel=zup(pointVelocity(1u,imu)); let local=rot(qi(torso),pointVelocity(1u,imu));
     let spin=zup(omega(1u)); let gyro=rot(qi(torso),omega(1u));
     let done=up.z<0.0; let moving=length(h.command)>${f(reward.commandThreshold)};
     let delta=h.command.xy-local.xy;
-    var r:array<f32,16>;
+    var r:array<f32,${R.rewardTerms}>;
     r[0]=${weight(reward.weights.linearTracking, `exp(-dot(delta,delta)/${f(reward.trackingSigma)})`)};
     r[1]=${weight(reward.weights.yawTracking, `exp(-pow(abs(h.command.z-gyro.z),2.0)/${f(reward.trackingSigma)})`)};
     r[2]=${weight(reward.weights.verticalVelocity, "vel.z*vel.z")}; r[3]=${weight(reward.weights.horizontalSpin, "dot(spin.xy,spin.xy)")}; r[4]=${weight(reward.weights.tilt, "dot(up.xy,up.xy)")};
@@ -290,11 +291,11 @@ fn touching(site:Wide3)->bool {
         if(contacts[k]){h.air[k]=0.0;h.peak[k]=0.0;}
     }
     var reward=0.0;
-    for(var i=0u;i<16u;i++){let term=r[i]*${f(reward.dt)};put(347u+i,term);reward+=term;}
-    put(96u,clamp(reward,0.0,${f(reward.cap)}));
+    for(var i=0u;i<${R.rewardTerms}u;i++){let term=r[i]*${f(reward.dt)};put(${R.terms}u+i,term);reward+=term;}
+    put(${R.reward}u,clamp(reward,0.0,${f(reward.cap)}));
     h.steps++; let truncated=h.steps>=${task.episodeSteps}u&&!done;
-    results[world*363u+97u]=u32(done); results[world*363u+98u]=u32(truncated);
-    results[world*363u+99u]=h.steps;
+    results[world*${R.stride}u+${R.terminated}u]=u32(done); results[world*${R.stride}u+${R.truncated}u]=u32(truncated);
+    results[world*${R.stride}u+${R.steps}u]=h.steps;
     let due=h.wait<=1u;
     if(due){
         var candidate=vec3f(${commandRange})*vec3f(signed(),signed(),signed());
@@ -307,17 +308,17 @@ fn touching(site:Wide3)->bool {
     if(mask[world]!=0u){
         h.steps=0u;
         h.fresh=1u;
-        for(var i=0u;i<48u;i++){results[world*363u+i]=firstObservation[world*171u+i];}
-        for(var i=0u;i<123u;i++){results[world*363u+101u+i]=firstObservation[world*171u+48u+i];}
+        for(var i=0u;i<${R.observations}u;i++){results[world*${R.stride}u+i]=firstObservation[world*${R.observations + R.valueObservations}u+i];}
+        for(var i=0u;i<${R.valueObservations}u;i++){results[world*${R.stride}u+${R.valueObservation}u+i]=firstObservation[world*${R.observations + R.valueObservations}u+${R.observations}u+i];}
     }
     history[world]=h;
 }
 @compute @workgroup_size(64) fn cacheFirstObservation(@builtin(global_invocation_id) id:vec3u){
     world=id.x; if(world>=arrayLength(&mask)||mask[world]==0u){return;}
-    rateZero=results[world*363u+100u];
+    rateZero=results[world*${R.stride}u+${R.state}u];
     h=history[world]; observe(false,joints(),footVelocities()); history[world]=h;
-    for(var i=0u;i<48u;i++){firstObservation[world*171u+i]=results[world*363u+i];}
-    for(var i=0u;i<123u;i++){firstObservation[world*171u+48u+i]=results[world*363u+101u+i];}
+    for(var i=0u;i<${R.observations}u;i++){firstObservation[world*${R.observations + R.valueObservations}u+i]=results[world*${R.stride}u+i];}
+    for(var i=0u;i<${R.valueObservations}u;i++){firstObservation[world*${R.observations + R.valueObservations}u+${R.observations}u+i]=results[world*${R.stride}u+${R.valueObservation}u+i];}
 }
 `;
 
@@ -343,9 +344,9 @@ export class Go1JoystickFlatTerrain {
                 usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
             });
         this.actions = storage(numEnvs * 48);
-        this.results = storage(numEnvs * d.sizeOf(Result));
-        this.history = storage(numEnvs * 208);
-        this.firstObservation = storage(numEnvs * 171 * 4);
+        this.results = storage(numEnvs * R.stride * 4);
+        this.history = storage(numEnvs * H.stride * 4);
+        this.firstObservation = storage(numEnvs * (R.observations + R.valueObservations) * 4);
         this.seed = device.createBuffer({
             size: 4,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -438,8 +439,12 @@ export class Go1JoystickFlatTerrain {
 }
 
 export const GO1: Task = {
-    observations: 48,
-    valueObservation: { size: 123, offset: 101, final: 224 },
+    observations: R.observations,
+    valueObservation: {
+        size: R.valueObservations,
+        offset: R.valueObservation,
+        final: R.finalValueObservation,
+    },
     actions: 12,
     episodeLength: task.episodeSteps,
     create: (device, worlds) => new Go1JoystickFlatTerrain(device, worlds),

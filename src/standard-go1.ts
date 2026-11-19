@@ -21,8 +21,8 @@ import {
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
 import type { CPUPolicy } from "./cpu-policy";
+import { GO1_RESULT_LAYOUT as R } from "./go1-layout";
 import { GO1_TASK as task } from "./go1-task";
-import { GO1_RESULT_WORDS } from "./record";
 
 const model = go1Model();
 const { reward: scoring } = task;
@@ -367,19 +367,19 @@ export async function runStandardGo1(
                 const reward = clamp(sum(terms), 0, scoring.cap);
                 observation = done || truncated ? first : final;
                 const base = body.length + action.length;
-                const frame = new Float32Array(base + GO1_RESULT_WORDS);
+                const frame = new Float32Array(base + R.stride);
                 frame.set(body);
                 frame.set(action, body.length);
-                frame.set(observation.actor, base);
-                frame.set(final.actor, base + 48);
-                frame[base + 96] = reward;
+                frame.set(observation.actor, base + R.observation);
+                frame.set(final.actor, base + R.finalObservation);
+                frame[base + R.reward] = reward;
                 new Uint32Array(frame.buffer).set(
                     [Number(done), Number(truncated), steps],
-                    base + 97,
+                    base + R.terminated,
                 );
-                frame.set(observation.critic, base + 101);
-                frame.set(final.critic, base + 224);
-                frame.set(terms, base + 347);
+                frame.set(observation.critic, base + R.valueObservation);
+                frame.set(final.critic, base + R.finalValueObservation);
+                frame.set(terms, base + R.terms);
                 record(new Uint8Array(frame.buffer));
                 total += reward;
                 if (done && stopOnFall) break;

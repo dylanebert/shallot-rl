@@ -1,5 +1,7 @@
 import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics";
 
+import { GO1_HISTORY_LAYOUT as H, GO1_RESULT_LAYOUT as R } from "../src/go1-layout";
+
 const center = go1Model()[0].center;
 const resetSamples = [
     ["reset x", 0.5],
@@ -17,9 +19,8 @@ const noise = Array.from(
         [`noise ${i}`, i < 3 ? 0.1 : i < 6 ? 0.2 : i < 9 ? 0.05 : i < 21 ? 0.03 : 1.5] as const,
 );
 
-export function checkDistributions(rows: Float32Array, result: Float32Array, history: ArrayBuffer) {
-    const size = result.length / 363;
-    const timers = new Uint32Array(history);
+export function checkDistributions(rows: Float32Array, result: Float32Array, timers: Uint32Array) {
+    const size = result.length / R.stride;
     const samples = [...resetSamples, ...noise];
     const stats = samples.map(() => ({ sum: 0, min: Infinity, max: -Infinity }));
     let waitSum = 0,
@@ -27,8 +28,8 @@ export function checkDistributions(rows: Float32Array, result: Float32Array, his
         waitMax = -Infinity;
     for (let w = 0; w < size; w++) {
         const o = (w * 14 + 1) * BODY_LAYOUT.stride;
-        const r = w * 363;
-        const value = result.subarray(r + 101, r + 224);
+        const r = w * R.stride;
+        const value = result.subarray(r + R.valueObservation, r + R.finalValueObservation);
         const [x, y, z, qw] = rows.subarray(o + 4, o + 8);
         // q = yaw(y-up) * x(-pi/2); x and w encode the half yaw.
         const yaw = 2 * Math.atan2(y, qw);
@@ -75,7 +76,7 @@ export function checkDistributions(rows: Float32Array, result: Float32Array, his
             s.min = Math.min(s.min, x);
             s.max = Math.max(s.max, x);
         });
-        const wait = timers[w * 52 + 1];
+        const wait = timers[w * H.stride + H.wait];
         waitSum += wait;
         waitMin = Math.min(waitMin, wait);
         waitMax = Math.max(waitMax, wait);
@@ -107,7 +108,7 @@ export function checkDistributions(rows: Float32Array, result: Float32Array, his
 }
 
 export function checkCommandMixture(before: Float32Array, after: Float32Array) {
-    const n = after.length / 52;
+    const n = after.length / H.stride;
     const failures: string[] = [];
     for (const [lane, radius, p] of [
         [0, 1.5, 0.9],
@@ -120,7 +121,7 @@ export function checkCommandMixture(before: Float32Array, after: Float32Array) {
             min = Infinity,
             max = -Infinity;
         for (let w = 0; w < n; w++) {
-            const i = w * 52 + 4 + lane;
+            const i = w * H.stride + H.command + lane;
             const x = after[i];
             if (x === before[i]) held++;
             else if (x === 0) zero++;
