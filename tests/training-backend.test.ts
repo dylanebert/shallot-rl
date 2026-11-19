@@ -44,7 +44,6 @@ cudaTest(
             task: "go1",
             seed,
             shape,
-            iterations: 1,
             schedule: {
                 worlds,
                 requestedSteps: worlds * shape.steps,
