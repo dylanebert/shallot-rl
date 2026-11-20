@@ -8,6 +8,7 @@
             "examples/**/*.ts",
             "web/**/*.ts",
             "cli.ts",
+            "!!cuda",
             "!tests/fixtures",
             "!examples/**/dist"
         ]

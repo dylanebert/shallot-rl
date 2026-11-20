@@ -1,6 +1,6 @@
 # shallot-rl
 
-Shared reinforcement-learning tasks, layouts, references, checkpoints and records for [Shallot](https://github.com/dylanebert/shallot). Train on CUDA in [shallot-rl-cuda](https://github.com/dylanebert/shallot-rl-cuda):
+Shared reinforcement-learning tasks, layouts, references, checkpoints and records for [Shallot](https://github.com/dylanebert/shallot). Train on CUDA in [`cuda/`](cuda/):
 
 ```sh
 bun run train cartpole --out runs/cartpole

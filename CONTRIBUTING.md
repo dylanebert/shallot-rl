@@ -9,10 +9,32 @@ bun run lint
 bun run test
 ```
 
-- `./tasks` exports task parameters and layouts without importing the engine; it takes physics rows, models and layouts from `/shallot-gpu-physics/rows`. Only standard physics and its replay and watch modules use Shallot, through public exports.
-- Keep scene and model definitions, task parameters, layouts, references, CPU policy, records, watch, replay and standard physics here in TypeScript. Run training on CUDA through shallot-rl-cuda.
+- `./tasks` exports task parameters and layouts and takes physics rows, models and layouts from shallot-gpu-physics's `./rows`. Neither entry imports the engine. Only standard physics and its replay and watch modules use Shallot, through public exports; CUDA runtime modules do not.
+- Keep scene and model definitions, task parameters, checkpoint and record layouts, references, CPU policy, CLI, watch, replay and standard physics here in TypeScript. Watch, replay and `standard` run from the root on any host. Run training on CUDA through [`cuda/`](cuda/).
 - Pass plain data across `TrainingBackend`. The backend owns training-time per-world stepping, policy compute and updates; rollout batches stay on its device.
-- Keep the shared task tests and independent float64 references here; run the device fixtures in shallot-rl-cuda. Compare task outputs using the same step's body rows. Physics rollout parity belongs to shallot-gpu-physics.
+- Keep the shared task tests and independent float64 references here; run the device fixtures in `cuda/`. The shared suites check each backend against the same references, comparing task outputs using the same step's body rows. Physics rollout parity belongs to shallot-gpu-physics.
 - Show new assertions red with their behavior broken and record the result in the commit.
 - Keep dependencies pinned in `bun.lock`; authenticate private Git dependencies through Git's credential helper, not credentials in package files.
 - `bench/` holds benchmarks, not tests. A measurement's method and result belong in the commit that records it; host runs pass the interval-CPU load gate in `bench/load.ts`.
+
+## CUDA package
+
+Run these from `cuda/`, which has its own install and lockfile. Its `file:..` dependency links to the parent checkout. Install with Bun 1.4.3: it symlinks the source files on macOS and Linux, so edits to existing files are visible without reinstalling. On Linux, Bun 1.4.4 instead defaults to hardlinks, which do not follow edits that replace a file.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun check
+bun run lint
+bun run test
+bun run test:full
+```
+
+- `bun check` and `bun run lint` run on any host. CUDA's `bun check` type-checks the root sources it imports, just as the root's check type-checks Shallot's. A frozen install keeps the checker pinned by the lockfile. Build and tests need Linux x86-64 and a CUDA device.
+- `bun run test` is the loop tier. `*.full.test.ts` runs only in the full tier. Run `bun run test:full` on the A10G before landing every candidate and record the result in the commit.
+- Train here with `bun run train <cartpole|humanoid|go1> [flags]`.
+- `cuda/native/` holds the per-world, per-step kernels and learner update, plus their device allocation, transfer, and launch code. Pass typed-array rows with named layouts in, plain checkpoints and records out. Do not duplicate task parameters in native code or generate CUDA source. Check task and borrowed physics layouts at creation.
+- Tasks and physics exchange device pointers in one CUDA context on the legacy default stream. Learner tests use `@dylanebert/shallot-rl/reference`.
+- Hold every learner tensor within 1e-4 of its largest magnitude in that reference, at cartpole's and the humanoid's sizes and at training's minibatch. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.
+- Use NVIDIA's CUDA redistributables at the release in `cuda/cuda.json`, each archive checked by sha256. Change the pin there, never by using a system toolkit. The build records the prefix as the addon's rpath.
+- On a shared GPU host, take its lock (`flock ~/.gpu.lock`) around tests and runs.
