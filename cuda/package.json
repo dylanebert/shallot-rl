@@ -4,7 +4,7 @@
     "description": "CUDA Go1 joystick task and Brax PPO learner for shallot-rl, loaded by Bun.",
     "license": "MIT",
     "type": "module",
-    "packageManager": "bun@1.4.3",
+    "packageManager": "bun@1.4.5",
     "engines": {
         "bun": ">=1.4.3"
     },
@@ -35,7 +35,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot-rl": "file:..",
+        "@dylanebert/shallot-rl": "link:..",
         "@types/bun": "^1.4.3",
         "node-api-headers": "1.9.0"
     },

@@ -19,7 +19,7 @@ bun run test
 
 ## CUDA package
 
-Run these from `cuda/`, which has its own install and lockfile. Its `file:..` dependency links to the parent checkout. Install with Bun 1.4.3: it symlinks the source files on macOS and Linux, so edits to existing files are visible without reinstalling. On Linux, Bun 1.4.4 instead defaults to hardlinks, which do not follow edits that replace a file.
+Run these from `cuda/`, which has its own install and lockfile. Its `link:..` dependency installs `@dylanebert/shallot-rl` as one directory symlink to the root checkout, so root source edits are visible without reinstalling.
 
 ```sh
 bun install --frozen-lockfile
