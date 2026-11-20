@@ -26,7 +26,8 @@
     "scripts": {
         "build": "bun scripts/build.ts",
         "lint": "biome check",
-        "test": "bun test",
+        "test": "bun test --path-ignore-patterns='**/*.full.test.ts'",
+        "test:full": "bun test",
         "train": "bun scripts/train.ts"
     },
     "peerDependencies": {
@@ -34,7 +35,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#bda193d12507ebbf708504d58470984a09b8cd70",
+        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#0e7071af75577d6d16b8b45090245d724835d234",
         "@types/bun": "^1.4.3",
         "node-api-headers": "1.9.0"
     },

@@ -9,7 +9,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#bda193d12507ebbf708504d58470984a09b8cd70",
+        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#0e7071af75577d6d16b8b45090245d724835d234",
         "@types/bun": "^1.4.3",
         "node-api-headers": "1.9.0",
       },
@@ -63,7 +63,7 @@
 
     "@dylanebert/shallot-gpu-physics": ["@dylanebert/shallot-gpu-physics@git+https://github.com/dylanebert/shallot-gpu-physics.git/#9bf2ce58790fb53cb983421ede18c75cba571094", { "dependencies": { "node-api-headers": "1.9.0" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "9bf2ce58790fb53cb983421ede18c75cba571094"],
 
-    "@dylanebert/shallot-rl": ["@dylanebert/shallot-rl@git+https://github.com/dylanebert/shallot-rl.git/#bda193d12507ebbf708504d58470984a09b8cd70", { "dependencies": { "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#9bf2ce58790fb53cb983421ede18c75cba571094" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "bda193d12507ebbf708504d58470984a09b8cd70"],
+    "@dylanebert/shallot-rl": ["@dylanebert/shallot-rl@git+https://github.com/dylanebert/shallot-rl.git/#0e7071af75577d6d16b8b45090245d724835d234", { "dependencies": { "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#9bf2ce58790fb53cb983421ede18c75cba571094" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "0e7071af75577d6d16b8b45090245d724835d234"],
 
     "@emnapi/core": ["@emnapi/core@2.0.0-beta.2", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A=="],
 
