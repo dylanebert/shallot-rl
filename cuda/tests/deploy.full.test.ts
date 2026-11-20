@@ -1,0 +1,103 @@
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
+import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
+import { GO1_RESULT_LAYOUT, loadPolicy, ppoLayout, runStandardGo1 } from "@dylanebert/shallot-rl";
+
+const fixtures = join(import.meta.dir, "../node_modules/@dylanebert/shallot-rl/tests/fixtures");
+if (cudaAvailable()) {
+    const { registerCudaHumanoidDeploy } = await import("../bench/humanoid-standard");
+    registerCudaHumanoidDeploy(
+        "CUDA humanoid seed-0-final",
+        join(fixtures, "humanoid/seed-0-final.bin"),
+        "1d63807ff06726c8b429a4f2ca8a90b426bd992024f858d1cd927d32e112eb1c",
+    );
+    registerCudaHumanoidDeploy(
+        "CUDA humanoid cuda-seed-4-final",
+        join(fixtures, "humanoid/cuda-seed-4-final.bin"),
+        "7e41094aa3651e81211623ebc8ff1fbbbad54d3084e10c400603b3ec887c2716",
+    );
+}
+
+test.skipIf(!cudaAvailable())(
+    "CUDA Go1 final checkpoint: 100 paired standard episodes within 5%",
+    async () => {
+        const { CUDALearner, CudaGo1Task } = await import("../src");
+        const { createEvaluator } = await import("../src/training-backend");
+        const episodes = 100;
+        const horizon = 1200;
+        const seed = 0;
+        const checkpoint = join(fixtures, "go1/seed-0-final.bin");
+        expect(
+            createHash("sha256")
+                .update(await Bun.file(checkpoint).bytes())
+                .digest("hex"),
+        ).toBe("588d0f872c832a794816994ac37d32e30fb39ecff15f9020a5bd9be64b40d8fe");
+        const policy = await loadPolicy(checkpoint);
+        const { shape, values } = policy;
+        const layout = ppoLayout(shape);
+        const stats = (
+            offsets: Pick<typeof layout, "mean" | "variance" | "deviation">,
+            width: number,
+        ) => ({
+            mean: values.subarray(offsets.mean, offsets.mean + width),
+            variance: values.subarray(offsets.variance, offsets.variance + width),
+            deviation: values.subarray(offsets.deviation, offsets.deviation + width),
+        });
+        const learner = new CUDALearner(
+            { ...shape, trajectories: episodes, steps: 1, minibatches: 1, epochs: 1 },
+            {
+                weights: values.subarray(0, layout.parameters),
+                ...stats(layout, shape.observations),
+                valueNormalizer: stats(layout.valueNormalizer!, shape.valueObservations!),
+                counters: new Uint32Array(3),
+            },
+        );
+        const env = new CudaGo1Task(episodes);
+        const evaluator = createEvaluator(env, seed, true);
+        let portMean: number;
+        let portFalls: number;
+        try {
+            evaluator.reset(0);
+            for (let step = 0; step < horizon; step++) evaluator.step(learner, 0, step);
+            const last = env.readResult();
+            const flags = new Uint32Array(last.buffer, last.byteOffset, last.length);
+            const { returns, lengths } = evaluator.read();
+            portMean = returns.reduce((sum, reward) => sum + reward, 0) / (episodes * horizon);
+            // A fall on the final step has the same length as a completed episode.
+            portFalls = lengths.filter(
+                (length, w) =>
+                    length < horizon ||
+                    flags[w * GO1_RESULT_LAYOUT.stride + GO1_RESULT_LAYOUT.terminated],
+            ).length;
+        } finally {
+            evaluator.dispose();
+            env.dispose();
+            learner.dispose();
+        }
+        let standardFalls = 0;
+        const returns = await runStandardGo1(
+            policy,
+            episodes,
+            seed,
+            (frame) => {
+                standardFalls += new Uint32Array(frame.buffer, frame.byteOffset)[
+                    14 * BODY_LAYOUT.stride + 12 + GO1_RESULT_LAYOUT.terminated
+                ];
+            },
+            true,
+        );
+        const standardMean = returns.reduce((sum, reward) => sum + reward, 0) / episodes;
+        const gap = Math.abs(standardMean - portMean) / Math.abs(portMean);
+        console.log({
+            portMean,
+            standardMean,
+            portFallRate: portFalls / episodes,
+            standardFallRate: standardFalls / episodes,
+            gap,
+        });
+        expect(gap).toBeLessThanOrEqual(0.05);
+    },
+    600_000,
+);

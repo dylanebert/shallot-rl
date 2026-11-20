@@ -1,0 +1,248 @@
+import { readFileSync } from "node:fs";
+import {
+    frameBytes,
+    recordHeaderFromCounts,
+    type TrainingBackendFactory,
+    trainingLosses,
+} from "@dylanebert/shallot-rl/tasks";
+import pkg from "../package.json";
+import { CudaCartpoleTask } from "./cartpole-task";
+import { CudaGo1Task } from "./go1-task";
+import { CudaHumanoidTask } from "./humanoid-task";
+import { CUDALearner } from "./learner";
+import { native } from "./native";
+import { encodeCheckpoint, initialTrainingState } from "./training-state";
+
+type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask;
+
+export function createRecorder(
+    task: CudaTask,
+    steps: number,
+    seed: number,
+    captureWorlds = Math.min(task.worlds, 4),
+) {
+    const { worlds, resultLayout: R } = task;
+    const header = recordHeaderFromCounts({
+        resultBytes: R.stride * 4,
+        bodies: task.bodyCount,
+        actions: task.actionWidth,
+        numEnvs: worlds,
+        worlds: captureWorlds,
+        policy: "ppo",
+        seed,
+    });
+    const bodies = header.worlds * task.bodyCount * header.bodyStride;
+    const actions = header.worlds * task.actionWidth;
+    const frame = frameBytes(header) / 4;
+    const ring = native.deviceBuffer(steps * frame);
+    const pointers = task.devicePointers();
+    const bodyPointer = task.physics.devicePointers().bodies;
+    let count = 0;
+    return {
+        header,
+        capture() {
+            if (count === steps) throw new Error("Drain record ring before reuse");
+            const offset = count++ * frame;
+            native.copyDevice(ring, offset, bodyPointer, bodies);
+            native.copyDevice(ring, offset + bodies, pointers.actions, actions);
+            native.copyDevice(
+                ring,
+                offset + bodies + actions,
+                pointers.results,
+                header.worlds * R.stride,
+            );
+        },
+        reset() {
+            count = 0;
+        },
+        drain() {
+            if (!count) return new Uint8Array();
+            const frames = native.deviceBuffer(count * frame, ring);
+            count = 0;
+            return new Uint8Array(frames.buffer, frames.byteOffset, frames.byteLength);
+        },
+        dispose: () => native.deviceBuffer(0, ring),
+    };
+}
+
+export function createEvaluator(task: CudaTask, seed: number, deterministic = false) {
+    const { worlds, actionWidth: width, resultLayout: R } = task;
+    const { actions, results } = task.devicePointers();
+    const stride = 3 * width + 1;
+    const output = native.deviceBuffer(worlds * stride);
+    const state = native.deviceBuffer(3 * worlds);
+    const read = () => {
+        const data = native.deviceBuffer(2 * worlds, state);
+        return {
+            returns: data.subarray(0, worlds),
+            lengths: new Uint32Array(data.buffer, data.byteOffset + worlds * 4, worlds),
+        };
+    };
+    return {
+        reset: (index: number) => task.reset((seed + Math.imul(index, 0x9e3779b9)) >>> 0),
+        step(
+            learner: CUDALearner,
+            index: number,
+            step: number,
+            inspect?: () => void,
+            testDraws?: bigint,
+        ) {
+            learner.act(
+                {
+                    worlds,
+                    observations: results,
+                    observationStride: R.stride,
+                    observationOffset: R.observation,
+                    actions,
+                    output,
+                    outputStride: stride,
+                    rawOffset: 0,
+                    meanOffset: width,
+                    logitOffset: 2 * width,
+                    logProbabilityOffset: 3 * width,
+                    deterministic,
+                    evaluation: true,
+                    seed,
+                    counter: 0,
+                    step: index * task.episodeSteps + step,
+                },
+                testDraws,
+            );
+            task.step(() => {
+                native.evaluationSum(
+                    worlds,
+                    results,
+                    R.stride,
+                    R.reward,
+                    R.terminated,
+                    R.truncated,
+                    step,
+                    state,
+                );
+                inspect?.();
+            });
+        },
+        read,
+        score(horizon?: number) {
+            const { returns, lengths } = read();
+            const episodeReward = returns.reduce((sum, value) => sum + value, 0) / worlds;
+            const rewardPerStep = horizon
+                ? episodeReward / horizon
+                : returns.reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) /
+                  worlds;
+            return { episodeReward, rewardPerStep };
+        },
+        dispose() {
+            native.deviceBuffer(0, state);
+            native.deviceBuffer(0, output);
+        },
+    };
+}
+
+export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shape, schedule }) => {
+    if (task !== "go1" && task !== "cartpole" && task !== "humanoid")
+        throw new Error("The CUDA training backend only supports go1, cartpole and humanoid");
+    const { worlds, rewardHorizon: horizon } = schedule;
+    const { steps, trajectories } = shape;
+    const chunks = trajectories / worlds;
+    if (!Number.isInteger(chunks) || chunks < 1)
+        throw new Error("CUDA rollout trajectories must be divisible by worlds");
+    if (task === "go1" && (chunks !== 1 || !horizon))
+        throw new Error("CUDA Go1 requires one rollout chunk and a reward horizon");
+    const { driver: cudaDriverApi, ...device } = native.deviceDescription();
+    let driver: string | undefined;
+    try {
+        driver = readFileSync("/proc/driver/nvidia/version", "utf8").match(
+            /Kernel Module\s+(\d+(?:\.\d+)+)/,
+        )?.[1];
+    } catch {
+        // The driver API version still works in containers without this proc entry.
+    }
+    const description = {
+        backend: "cuda",
+        ...device,
+        driver,
+        cudaDriverApi,
+        packageVersion: pkg.version,
+        shallotRl: pkg.devDependencies["@dylanebert/shallot-rl"].split("#")[1],
+        shallotGpuPhysics: pkg.dependencies["@dylanebert/shallot-gpu-physics"].split("#")[1],
+    };
+    const Environment =
+        task === "go1" ? CudaGo1Task : task === "cartpole" ? CudaCartpoleTask : CudaHumanoidTask;
+    const env = new Environment(worlds);
+    const evalTask = new Environment(128);
+    const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);
+    const recorder = createRecorder(env, steps * chunks, seed);
+    const R = env.resultLayout;
+    const draw = { seed, counter: 0 };
+    const fields = {
+        worlds,
+        ...env.devicePointers(),
+        seed,
+        resultStride: R.stride,
+        observationOffset: R.observation,
+        rewardOffset: R.reward,
+        terminatedOffset: R.terminated,
+        truncatedOffset: R.truncated,
+    };
+    let learner: CUDALearner;
+    let shard: bigint;
+    return {
+        description,
+        recordHeader: recorder.header,
+        reset() {
+            learner?.dispose();
+            learner = new CUDALearner(shape, initialTrainingState(shape, seed));
+            if (env instanceof CudaGo1Task) shard = learner.criticShard(worlds, 0);
+            draw.counter = 0;
+            recorder.reset();
+            env.reset(seed);
+        },
+        rollout() {
+            for (let step = 0; step < steps * chunks; step++) {
+                const args = { ...fields, step, counter: draw.counter };
+                if (env instanceof CudaGo1Task) env.captureValueInto(step, steps, shard);
+                learner.rolloutBefore(args);
+                if (env instanceof CudaGo1Task) env.step(recorder.capture);
+                else {
+                    env.step();
+                    recorder.capture();
+                }
+                learner.rolloutAfter(args);
+            }
+            if (env instanceof CudaGo1Task) env.captureValueInto(steps, steps, shard);
+        },
+        async learn() {
+            learner.updateDevice(worlds, learner.rolloutDraws(draw));
+        },
+        async losses() {
+            return trainingLosses(learner.readMetrics());
+        },
+        async drain() {
+            return recorder.drain();
+        },
+        resetEnvironment: (seed) => env.reset(seed),
+        async checkpoint() {
+            return encodeCheckpoint(shape, learner.readCheckpointState());
+        },
+        async evaluate(index) {
+            evaluator.reset(index);
+            for (let step = 0; step < evalTask.episodeSteps; step++)
+                evaluator.step(learner, index, step);
+            return {
+                ...evaluator.score(horizon),
+                losses: trainingLosses(learner.readMetrics()),
+            };
+        },
+        async synchronize() {
+            native.synchronize();
+        },
+        dispose() {
+            recorder.dispose();
+            evaluator.dispose();
+            learner?.dispose();
+            evalTask.dispose();
+            env.dispose();
+        },
+    };
+};
