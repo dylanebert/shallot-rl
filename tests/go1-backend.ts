@@ -172,6 +172,16 @@ async function parity(create: CreateGo1Backend, worlds: number, steps: number) {
         await env.dispose();
     }
 }
+
+export function registerGo1WideTests(name: string, create: CreateGo1Backend) {
+    test(
+        `Go1: 8192 worlds match float64 Playground task math (${name})`,
+        () => parity(create, 8192, 180),
+        // The 1.47M float64 reference transitions can exceed two minutes on the A10G host.
+        240_000,
+    );
+}
+
 /** Register the same task checks for a backend named in each test report. */
 export function registerGo1Tests(name: string, create: CreateGo1Backend) {
     test(
@@ -269,13 +279,6 @@ export function registerGo1Tests(name: string, create: CreateGo1Backend) {
             await env.dispose();
         }
     }, 120000);
-
-    test(
-        `Go1: 8192 worlds match float64 Playground task math (${name})`,
-        () => parity(create, 8192, 180),
-        // The 1.47M float64 reference transitions can exceed two minutes on the A10G host.
-        240_000,
-    );
 
     test(`Go1: 8192 device streams have Playground reset, noise and command distributions (${name})`, async () => {
         const env = await create(8192);

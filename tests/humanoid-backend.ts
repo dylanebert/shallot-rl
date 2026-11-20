@@ -38,11 +38,14 @@ function comparisons() {
     };
 }
 
-export function registerHumanoidTests(
+type CreateHumanoidBackend = (worlds: number) => Awaitable<HumanoidBackend>;
+
+function registerHumanoidScheduleTests(
     name: string,
-    create: (worlds: number) => Awaitable<HumanoidBackend>,
+    create: CreateHumanoidBackend,
+    worldCounts: number[],
 ) {
-    for (const worlds of [4, 1, 2048])
+    for (const worlds of worldCounts)
         test(
             `${name} at ${worlds} worlds: every world at every step of ${T.episodeLength}-step torque schedule matches float64 Playground reference`,
             async () => {
@@ -117,6 +120,14 @@ export function registerHumanoidTests(
             },
             worlds === 2048 ? 600000 : 120000,
         );
+}
+
+export function registerHumanoidWideTests(name: string, create: CreateHumanoidBackend) {
+    registerHumanoidScheduleTests(name, create, [2048]);
+}
+
+export function registerHumanoidTests(name: string, create: CreateHumanoidBackend) {
+    registerHumanoidScheduleTests(name, create, [4, 1]);
 
     // Captured on the 4090 (64/1197) and A10G (1039) before the precision fix.
     // Only the two bodies read by each failing rate are needed to reproduce it.
