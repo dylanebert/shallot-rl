@@ -1,4 +1,4 @@
-import { ACTION_COUNT, BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics";
+import { ACTION_COUNT, BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics/rows";
 
 // XML qpos order, not actuator order (abdomen and ankles differ).
 // Relative Euler chart: remove the authored parent-to-child rest rotation.

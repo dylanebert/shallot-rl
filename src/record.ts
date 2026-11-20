@@ -1,4 +1,4 @@
-import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
+import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
 
 export const HEADER_BYTES = 256;

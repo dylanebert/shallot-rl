@@ -20,7 +20,7 @@ import {
 } from "@dylanebert/shallot";
 import { CameraViewport, RenderLayers } from "@dylanebert/shallot/rendering";
 import type { MaterialHandle } from "@dylanebert/shallot/standard/rendering";
-import { go1Model, humanoidModel } from "@dylanebert/shallot-gpu-physics";
+import { go1Model, humanoidModel } from "@dylanebert/shallot-gpu-physics/rows";
 import { isGo1Record, type RecordedWorld, type RecordHeader } from "./record";
 
 function segmentRotation(x: number, y: number, z: number): [number, number, number, number] {

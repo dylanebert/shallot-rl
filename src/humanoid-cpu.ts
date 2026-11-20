@@ -1,6 +1,6 @@
 // CPU observation and reward for standard-physics policy replay.
 // Playground humanoid.py at d59156e0; geometry/inertia from the translated model.
-import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics";
+import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics/rows";
 import { HUMANOID_TASK as T } from "./humanoid-task";
 
 type V = readonly number[];

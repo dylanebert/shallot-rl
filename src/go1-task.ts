@@ -3,7 +3,7 @@ import {
     GO1_GROUND_HALF_EXTENT,
     GO1_KP,
     go1Model,
-} from "@dylanebert/shallot-gpu-physics";
+} from "@dylanebert/shallot-gpu-physics/rows";
 
 const model = go1Model();
 const controlHz = 60;

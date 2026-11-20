@@ -9,7 +9,7 @@ bun run lint
 bun run test
 ```
 
-- Import Shallot and shallot-gpu-physics only through their public exports.
+- `./tasks` exports task parameters and layouts without importing the engine; it takes physics rows, models and layouts from `/shallot-gpu-physics/rows`. Only standard physics and its replay and watch modules use Shallot, through public exports.
 - Keep scene and model definitions, task parameters, layouts, references, CPU policy, records, watch, replay and standard physics here in TypeScript. Run training on CUDA through shallot-rl-cuda.
 - Pass plain data across `TrainingBackend`. The backend owns training-time per-world stepping, policy compute and updates; rollout batches stay on its device.
 - Keep the shared task tests and independent float64 references here; run the device fixtures in shallot-rl-cuda. Compare task outputs using the same step's body rows. Physics rollout parity belongs to shallot-gpu-physics.
