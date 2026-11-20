@@ -3,55 +3,30 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shallot } from "@dylanebert/shallot/bun";
-import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
-import { CartpoleBalance } from "../src/cartpole";
-import { frameBytes, headerBytes, parseHeader, RolloutRecorder, readFrame } from "../src/record";
+import { frameBytes, parseHeader, readFrame, recordHeaderFromCounts } from "../src/record";
+import { recordFixture } from "./record-fixture";
 
-// Also crosses an autoreset and a partial final drain.
-test("batched recording preserves every body row, action and result; Node replays every pose", async () => {
-    await setupGlobals();
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter || adapter.info.device === "null-backend") throw new Error("Real GPU required");
-    const device = await adapter.requestDevice();
-    const env = new CartpoleBalance(device, 4);
-    const recorder = new RolloutRecorder(env, 2, 120);
-    const size = frameBytes(recorder.header);
-    const capture = device.createBuffer({
-        size,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+test("cartpole record decodes every pose, action and reward; Node replays every frame", async () => {
+    const header = recordHeaderFromCounts({
+        resultBytes: 60,
+        actions: 1,
+        bodies: 3,
+        numEnvs: 4,
+        worlds: 2,
+        policy: "test",
+        seed: 0,
     });
-    const expected: Uint8Array[] = [];
-    const batches: Uint8Array[] = [];
+    const size = frameBytes(header);
+    const [prefix, ...expected] = recordFixture(header, 605);
     const dir = mkdtempSync(join(tmpdir(), "shallot-replay-"));
     try {
-        for (let step = 0; step < 605; step++) {
-            device.queue.writeBuffer(
-                env.actions,
-                0,
-                new Float32Array([Math.sin(step * 0.03), -0.25, 0, 0]),
-            );
-            const encoder = device.createCommandEncoder();
-            env.encode(encoder);
-            recorder.encode(encoder);
-            const bodies = 2 * 3 * recorder.header.bodyStride * 4;
-            encoder.copyBufferToBuffer(env.physics.bodies, 0, capture, 0, bodies);
-            encoder.copyBufferToBuffer(env.actions, 0, capture, bodies, 8);
-            encoder.copyBufferToBuffer(env.results, 0, capture, bodies + 8, 120);
-            device.queue.submit([encoder.finish()]);
-            await capture.mapAsync(GPUMapMode.READ);
-            expected.push(new Uint8Array(capture.getMappedRange()).slice());
-            capture.unmap();
-            if ((step + 1) % recorder.interval === 0) batches.push(await recorder.drain());
-        }
-        batches.push(await recorder.drain());
-        const bytes = Buffer.concat([headerBytes(recorder.header), ...batches]);
-        expect(parseHeader(bytes)).toEqual(recorder.header);
+        const bytes = Buffer.concat([prefix, ...expected]);
+        expect(parseHeader(bytes)).toEqual(header);
         expect(bytes.length).toBe(256 + 605 * size);
         for (let step = 0; step < expected.length; step++) {
             const actual = bytes.subarray(256 + step * size, 256 + (step + 1) * size);
-            expect(actual).toEqual(Buffer.from(expected[step]));
-            const decoded = readFrame(recorder.header, actual);
+            const decoded = readFrame(header, actual);
             const raw = new DataView(expected[step].buffer);
             for (let w = 0; w < 2; w++) {
                 for (let b = 0; b < 3; b++) {
@@ -72,8 +47,8 @@ test("batched recording preserves every body row, action and result; Node replay
                 expect(decoded[w].reward).toBe(raw.getFloat32(bodies + 8 + w * 60 + 40, true));
             }
         }
-        expect(readFrame(recorder.header, expected[599])[0].ended).toBe(true);
-        expect(readFrame(recorder.header, expected[600])[0].episodeStep).toBe(1);
+        expect(readFrame(header, expected[599])[0].ended).toBe(true);
+        expect(readFrame(header, expected[600])[0].episodeStep).toBe(1);
         const file = join(dir, "rollout.slrl");
         writeFileSync(file, bytes);
         symlinkSync(join(import.meta.dir, "../node_modules"), join(dir, "node_modules"));
@@ -98,9 +73,5 @@ test("batched recording preserves every body row, action and result; Node replay
         console.log(output.trim());
     } finally {
         rmSync(dir, { recursive: true, force: true });
-        capture.destroy();
-        recorder.dispose();
-        env.dispose();
-        device.destroy();
     }
 }, 120000);

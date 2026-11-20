@@ -3,33 +3,25 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shallot } from "@dylanebert/shallot/bun";
+import { recordHeaderFromCounts } from "../src/record";
+import { recordFixture } from "./record-fixture";
 
-test("Node recorded humanoid poses equal the rollout", async () => {
+test("Node recorded humanoid poses equal the record", async () => {
     const dir = mkdtempSync(join(tmpdir(), "humanoid-replay-"));
     try {
         const file = join(dir, "rollout.slrl");
-        const run = Bun.spawn(
-            [
-                process.execPath,
-                "cli.ts",
-                "run",
-                "humanoid",
-                "--worlds",
-                "4",
-                "--record-worlds",
-                "4",
-                "--steps",
-                "125",
-                "--record",
-                file,
-            ],
-            { stdout: "pipe", stderr: "pipe" },
+        const header = recordHeaderFromCounts({
+            resultBytes: 556,
+            actions: 21,
+            bodies: 14,
+            numEnvs: 4,
+            worlds: 4,
+            policy: "test",
+            seed: 0,
+        });
+        expect(await Bun.write(file, Buffer.concat(recordFixture(header, 125)))).toBeGreaterThan(
+            256,
         );
-        const errors = (await new Response(run.stderr).text()).replace(
-            /^Warning: maxDynamic(?:Uniform|Storage)BuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit\.\r?\n/gm,
-            "",
-        );
-        expect({ code: await run.exited, errors }).toEqual({ code: 0, errors: "" });
         symlinkSync(join(import.meta.dir, "../node_modules"), join(dir, "node_modules"));
         const build = await Bun.build({
             entrypoints: [join(import.meta.dir, "replay.node.ts")],

@@ -50,71 +50,57 @@ test("train owns evaluation timing and file formats for a device backend", async
         events.push(name);
     }
     try {
-        await train(
-            3,
-            out,
-            1,
-            {
-                ...CARTPOLE,
-                create: () => {
-                    throw new Error("WebGPU task created");
-                },
+        await train(3, out, 1, CARTPOLE, 3, schedule, {
+            taskName: "cartpole",
+            create(options): TrainingBackend {
+                expect(options).toEqual({
+                    seed: 3,
+                    task: "cartpole",
+                    schedule,
+                    shape,
+                });
+                return {
+                    description: { adapter: "fake" },
+                    recordHeader: header,
+                    reset: () => event("reset"),
+                    rollout: () => event("rollout"),
+                    learn: async () => {
+                        event("learn");
+                        time += 10;
+                    },
+                    losses: async () => {
+                        event("losses");
+                        return { loss: 1 };
+                    },
+                    drain: async () => {
+                        event("drain");
+                        return Uint8Array.of(++frame);
+                    },
+                    resetEnvironment: (seed) => event(`reset:${seed}`),
+                    checkpoint: async () => {
+                        event("checkpoint");
+                        const layout = ppoLayout(shape);
+                        const state = new Float32Array(layout.checkpointEnd + 4);
+                        state.fill(1, layout.deviation, layout.deviation + shape.observations);
+                        return state.buffer;
+                    },
+                    evaluate: async (index) => {
+                        event(`evaluate:${index}`);
+                        return {
+                            episodeReward: index,
+                            rewardPerStep: index,
+                            losses: { loss: 2 },
+                        };
+                    },
+                    synchronize: async () => {
+                        await Promise.resolve();
+                        event("synchronize");
+                        time += 1000;
+                    },
+                    dispose: () => event("dispose"),
+                };
             },
-            3,
-            "webgpu",
-            schedule,
-            {
-                taskName: "cartpole",
-                create(options): TrainingBackend {
-                    expect(options).toEqual({
-                        seed: 3,
-                        task: "cartpole",
-                        schedule,
-                        shape,
-                    });
-                    return {
-                        description: { adapter: "fake" },
-                        recordHeader: header,
-                        reset: () => event("reset"),
-                        rollout: () => event("rollout"),
-                        learn: async () => {
-                            event("learn");
-                            time += 10;
-                        },
-                        losses: async () => {
-                            event("losses");
-                            return { loss: 1 };
-                        },
-                        drain: async () => {
-                            event("drain");
-                            return Uint8Array.of(++frame);
-                        },
-                        resetEnvironment: (seed) => event(`reset:${seed}`),
-                        checkpoint: async () => {
-                            event("checkpoint");
-                            const layout = ppoLayout(shape);
-                            const state = new Float32Array(layout.checkpointEnd + 4);
-                            state.fill(1, layout.deviation, layout.deviation + shape.observations);
-                            return state.buffer;
-                        },
-                        evaluate: async (index) => {
-                            event(`evaluate:${index}`);
-                            return {
-                                episodeReward: index,
-                                rewardPerStep: index,
-                                losses: { loss: 2 },
-                            };
-                        },
-                        synchronize: async () => {
-                            await Promise.resolve();
-                            event("synchronize");
-                            time += 1000;
-                        },
-                        dispose: () => event("dispose"),
-                    };
-                },
-            },
-        );
+        });
         const reset = (epoch: number) => `reset:${(3 + Math.imul(epoch, 0x9e3779b9)) >>> 0}`;
         expect(events).toEqual([
             "now",

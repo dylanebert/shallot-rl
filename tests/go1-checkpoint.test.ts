@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
 import { assertFiniteTrainingState } from "../src/checkpoint";
 import { CPUPolicy } from "../src/cpu-policy";
-import { GO1 } from "../src/go1";
-import { iterationShape } from "../src/iteration";
-import { ppoLayout } from "../src/ppo";
+import { GO1_PPO_SHAPE, ppoLayout } from "../src/ppo";
 
 test("Go1 checkpoint has the separate critic input and normalizer", () => {
-    const shape = { ...iterationShape(GO1), policy: [2], value: [2] };
+    const shape = { ...GO1_PPO_SHAPE, policy: [2], value: [2] };
     const l = ppoLayout(shape);
     const critic = l.valueNormalizer;
     const failures = [];

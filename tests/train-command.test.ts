@@ -1,0 +1,76 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { trainCommand } from "../src/train";
+import { GO1_SCHEDULE, LEGACY_SCHEDULE } from "../src/training-schedule";
+
+for (const [task, observations, actions, schedule] of [
+    ["cartpole", 5, 1, LEGACY_SCHEDULE],
+    ["humanoid", 67, 21, LEGACY_SCHEDULE],
+    ["go1", 48, 12, GO1_SCHEDULE],
+] as const) {
+    test(`train command selects ${task}'s schedule and dimensions`, async () => {
+        const out = await mkdtemp(join(tmpdir(), "train-command-"));
+        try {
+            const stop = new Error("stop after backend creation");
+            await expect(
+                trainCommand(
+                    [
+                        task,
+                        "--seed",
+                        "4294967295",
+                        "--out",
+                        out,
+                        "--iterations",
+                        "1",
+                        "--threshold",
+                        "0.5",
+                    ],
+                    (options) => {
+                        expect(options).toEqual({
+                            task,
+                            seed: 0xffffffff,
+                            schedule,
+                            shape:
+                                "shape" in schedule
+                                    ? schedule.shape
+                                    : {
+                                          observations,
+                                          actions,
+                                          trajectories: 32768,
+                                          minibatches: 32,
+                                          epochs: 16,
+                                          steps: 30,
+                                          policy: [32, 32, 32, 32],
+                                          value: [256, 256, 256, 256, 256],
+                                      },
+                        });
+                        throw stop;
+                    },
+                ),
+            ).rejects.toBe(stop);
+        } finally {
+            await rm(out, { recursive: true, force: true });
+        }
+    });
+}
+
+test("train command rejects unknown tasks, removed options and invalid flags before backend creation", async () => {
+    for (const [args, message] of [
+        [["HumanoidRun"], "Expected a training task"],
+        [["go1", "--backend", "package"], "Unknown training option"],
+        [["go1", "--learner", "package"], "Unknown training option"],
+        [["go1", "--out"], "Missing --out value"],
+        [["go1", "--seed", "-1"], "Invalid --seed"],
+        [["go1", "--seed", "4294967296"], "Seed must fit u32"],
+        [["cartpole", "--iterations", "91"], "Iterations must be at most 90"],
+        [["go1", "--threshold", "NaN"], "Threshold must be between zero and one"],
+    ] as const) {
+        await expect(
+            trainCommand([...args], () => {
+                throw new Error("Unexpected backend creation");
+            }),
+        ).rejects.toThrow(message);
+    }
+});

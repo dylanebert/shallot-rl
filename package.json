@@ -1,7 +1,7 @@
 {
     "name": "@dylanebert/shallot-rl",
     "version": "0.1.0",
-    "description": "Device-resident reinforcement learning environments for Shallot.",
+    "description": "Shared reinforcement learning tasks, layouts, and replay for Shallot.",
     "license": "MIT",
     "type": "module",
     "sideEffects": false,
@@ -9,6 +9,7 @@
     "engines": { "bun": ">=1.4.3" },
     "exports": {
         ".": "./src/index.ts",
+        "./train": "./src/train.ts",
         "./reference": "./src/ppo-reference.ts",
         "./humanoid-task": "./src/humanoid-task.ts",
         "./testing/humanoid": "./tests/humanoid-backend.ts",
@@ -18,6 +19,9 @@
     },
     "files": [
         "src",
+        "bench/gpu-run.ts",
+        "bench/gpu-load.ts",
+        "bench/load.ts",
         "!src/**/*.test.ts",
         "tests/cartpole-backend.ts",
         "tests/humanoid-backend.ts",
@@ -32,8 +36,7 @@
     "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test" },
     "peerDependencies": { "@dylanebert/shallot": "^0.10.3" },
     "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#52e6415d9dcfdcd10961a33e80f49c67ae399833",
-        "typegpu": "~0.12.8"
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#ed383ba43ccc764f676cefb23f9b46389a69e506"
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",

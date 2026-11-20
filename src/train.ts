@@ -2,44 +2,32 @@ import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
 import os from "node:os";
 import { assertFiniteEvaluation, assertFiniteTrainingState } from "./checkpoint";
 import { evaluationProgress } from "./evaluation-progress";
-import { iterationShape } from "./iteration";
-import type { LearnerFactory } from "./learner";
-import { ppoLayout } from "./ppo";
+import { PPO_DEFAULTS, ppoLayout } from "./ppo";
 import { headerBytes } from "./record";
-import { CARTPOLE, type Task } from "./task";
+import { CARTPOLE, GO1, HUMANOID, type Task } from "./task";
 import type { TrainingBackendFactory } from "./training-backend";
-import { LEGACY_SCHEDULE, type TrainingSchedule } from "./training-schedule";
+import { GO1_SCHEDULE, LEGACY_SCHEDULE, type TrainingSchedule } from "./training-schedule";
 
 export async function train(
     seed: number,
     out: string,
-    threshold?: number,
-    task: Task = CARTPOLE,
-    iterations = 90,
-    learnerModule = "webgpu",
-    schedule: TrainingSchedule = LEGACY_SCHEDULE,
-    customBackend?: { taskName: string; create: TrainingBackendFactory },
+    threshold: number | undefined,
+    task: Task,
+    iterations: number,
+    schedule: TrainingSchedule,
+    factory: { taskName: string; create: TrainingBackendFactory },
 ) {
-    if (customBackend && learnerModule !== "webgpu")
-        throw new Error("Training backend and learner package are exclusive");
-    const createLearner: LearnerFactory | undefined =
-        learnerModule === "webgpu" ? undefined : (await import(learnerModule)).createLearner;
-    if (learnerModule !== "webgpu" && typeof createLearner !== "function")
-        throw new Error("Learner package must export createLearner");
-    const shape = schedule.shape ?? iterationShape(task);
+    const shape = schedule.shape ?? {
+        ...PPO_DEFAULTS,
+        observations: task.observations,
+        actions: task.actions,
+        ...(task.valueObservation ? { valueObservations: task.valueObservation.size } : {}),
+    };
     const samples = shape.trajectories * shape.steps;
     const updatesPerEval = schedule.updatesPerReset * schedule.resetsPerEval;
     const start = performance.now();
     mkdirSync(out, { recursive: true });
-    const options = { seed, schedule, shape };
-    const backend = customBackend
-        ? await customBackend.create({ ...options, task: customBackend.taskName })
-        : await (await import("./webgpu-training-backend")).createWebGPUTrainingBackend(
-              options,
-              task,
-              learnerModule,
-              createLearner,
-          );
+    const backend = await factory.create({ seed, schedule, shape, task: factory.taskName });
     const layout = ppoLayout(shape);
     console.log(
         JSON.stringify({
@@ -50,7 +38,6 @@ export async function train(
             ...backend.description,
             seed,
             threshold,
-            ...(customBackend ? {} : { learner: learnerModule }),
             configuration: {
                 ...shape,
                 numEnvs: schedule.worlds,
@@ -192,3 +179,59 @@ export async function train(
         backend.dispose();
     }
 }
+
+export async function trainCommand(args: string[], createBackend: TrainingBackendFactory) {
+    const [target, ...flags] = args;
+    if (target !== "cartpole" && target !== "humanoid" && target !== "go1")
+        throw new Error("Expected a training task: cartpole, humanoid or go1");
+    const options = new Map<string, string>();
+    for (let i = 0; i < flags.length; i += 2) {
+        const [name, value] = [flags[i], flags[i + 1]];
+        if (
+            name !== "--seed" &&
+            name !== "--out" &&
+            name !== "--threshold" &&
+            name !== "--iterations"
+        )
+            throw new Error(`Unknown training option: ${name}`);
+        if (!value || value.startsWith("--")) throw new Error(`Missing ${name} value`);
+        if (!options.has(name)) options.set(name, value);
+    }
+    function flag(name: string, fallback: string): string {
+        return options.get(`--${name}`) ?? fallback;
+    }
+    function integer(name: string, fallback: number): number {
+        const value = Number(flag(name, String(fallback)));
+        if (!Number.isSafeInteger(value) || value < (name === "seed" ? 0 : 1))
+            throw new Error(`Invalid --${name}`);
+        return value;
+    }
+    const seed = integer("seed", 0);
+    if (seed > 0xffffffff) throw new Error("Seed must fit u32");
+    const threshold = Number(flag("threshold", "NaN"));
+    if (
+        options.has("--threshold") &&
+        (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
+    )
+        throw new Error("Threshold must be between zero and one");
+    const schedule = target === "go1" ? GO1_SCHEDULE : LEGACY_SCHEDULE;
+    const iterations = integer("iterations", schedule.iterations);
+    if (iterations > schedule.iterations)
+        throw new Error(`Iterations must be at most ${schedule.iterations}`);
+    const task = target === "go1" ? GO1 : target === "humanoid" ? HUMANOID : CARTPOLE;
+    await train(
+        seed,
+        flag("out", `${target}-${seed}-${Date.now()}`),
+        Number.isNaN(threshold) ? undefined : threshold,
+        task,
+        iterations,
+        schedule,
+        { taskName: target, create: createBackend },
+    );
+}
+
+export type {
+    TrainingBackend,
+    TrainingBackendFactory,
+    TrainingBackendOptions,
+} from "./training-backend";

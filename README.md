@@ -1,20 +1,19 @@
 # shallot-rl
 
-Reinforcement learning for [Shallot](https://github.com/dylanebert/shallot), trained on the device over [shallot-gpu-physics](https://github.com/dylanebert/shallot-gpu-physics). Private and experimental.
+Shared reinforcement-learning tasks, layouts, references, checkpoints and records for [Shallot](https://github.com/dylanebert/shallot). Train on CUDA in [shallot-rl-cuda](https://github.com/dylanebert/shallot-rl-cuda):
 
 ```sh
-bun run cli train cartpole --out runs/cartpole   # Brax PPO at Playground's CartpoleBalance settings
-bun run cli watch runs/cartpole                  # curves, checkpoints and replays in the browser
-bun run cli standard cartpole --checkpoint runs/cartpole/<checkpoint>.bin   # the policy on standard physics
+bun run train cartpole --out runs/cartpole
 ```
 
-To watch four Go1 worlds with a random policy:
+From this repository, watch a training run or replay its records. To run a checkpoint's CPU policy on standard physics, use `standard`:
 
 ```sh
-bun run cli run go1 --worlds 4 --steps 180 --record go1.slrl
-bun run cli watch go1.slrl
+bun run cli watch /path/to/runs/cartpole
+bun run cli standard cartpole --checkpoint /path/to/checkpoint.bin --record standard.slrl
+bun run cli watch standard.slrl
 ```
 
-The gold arrow shows the target ground velocity; the turn readout shows the target yaw rate.
+In Go1 replays, the gold arrow shows the target ground velocity and the turn readout shows the target yaw rate.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

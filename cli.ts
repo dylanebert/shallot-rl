@@ -17,48 +17,7 @@ function integer(name: string, fallback: number): number {
         throw new Error(`Invalid --${name}`);
     return value;
 }
-if (command === "train" && (target === "cartpole" || target === "humanoid" || target === "go1")) {
-    if (args.includes("--backend") && args.includes("--learner"))
-        throw new Error("--backend and --learner are exclusive");
-    const backendModule = flag("backend", "");
-    const createBackend = backendModule
-        ? (await import(backendModule)).createTrainingBackend
-        : undefined;
-    if (args.includes("--backend") && typeof createBackend !== "function")
-        throw new Error("Backend package must export createTrainingBackend");
-    const seed = integer("seed", 0);
-    if (seed > 0xffffffff) throw new Error("Seed must fit u32");
-    const threshold = Number(flag("threshold", "NaN"));
-    if (
-        args.includes("--threshold") &&
-        (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
-    )
-        throw new Error("Threshold must be between zero and one");
-    const { GO1_SCHEDULE, LEGACY_SCHEDULE } = await import("./src/training-schedule");
-    const schedule = target === "go1" ? GO1_SCHEDULE : LEGACY_SCHEDULE;
-    const iterations = integer("iterations", schedule.iterations);
-    if (iterations > schedule.iterations)
-        throw new Error(`Iterations must be at most ${schedule.iterations}`);
-    const { train } = await import("./src/train");
-    const { CARTPOLE } = await import("./src/task");
-    const { HUMANOID } = await import("./src/humanoid");
-    const task =
-        target === "go1"
-            ? (await import("./src/go1")).GO1
-            : target === "humanoid"
-              ? HUMANOID
-              : CARTPOLE;
-    await train(
-        seed,
-        flag("out", `${target}-${seed}-${Date.now()}`),
-        Number.isNaN(threshold) ? undefined : threshold,
-        task,
-        iterations,
-        flag("learner", "webgpu"),
-        schedule,
-        createBackend ? { taskName: target, create: createBackend } : undefined,
-    );
-} else if (
+if (
     command === "standard" &&
     (target === "cartpole" || target === "humanoid" || target === "go1")
 ) {
@@ -118,74 +77,6 @@ if (command === "train" && (target === "cartpole" || target === "humanoid" || ta
         );
     } finally {
         closeSync(fd);
-    }
-} else if (
-    command === "run" &&
-    (target === "cartpole" || target === "humanoid" || target === "go1")
-) {
-    const file = flag("record", target === "go1" ? "go1.slrl" : "cartpole.slrl");
-    const worlds = integer("worlds", 2048);
-    const selected = integer("record-worlds", Math.min(4, worlds));
-    const interval = integer("readback-interval", 120);
-    const steps = integer("steps", 3600);
-    const seed = integer("seed", 0);
-    const policyName = flag("policy", "random");
-    if (target === "go1" && policyName !== "random")
-        throw new Error("Go1 run supports --policy random");
-    const { setupGlobals } = await import("@dylanebert/shallot/webgpu");
-    const { CartpoleBalance } = await import("./src/cartpole");
-    const { RolloutRecorder, headerBytes } = await import("./src/record");
-    const { RunPolicy } = await import("./src/policy");
-    const { encodeStep } = await import("./src/task");
-    await setupGlobals();
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter || adapter.info.device === "null-backend")
-        throw new Error("Real GPU adapter required");
-    const device = await adapter.requestDevice();
-    device.addEventListener("uncapturederror", (event) => {
-        throw new Error(event.error.message);
-    });
-    const { HumanoidWalk } = await import("./src/humanoid");
-    const { Go1JoystickFlatTerrain } = await import("./src/go1");
-    const env =
-        target === "go1"
-            ? new Go1JoystickFlatTerrain(device, worlds)
-            : target === "humanoid"
-              ? new HumanoidWalk(device, worlds)
-              : new CartpoleBalance(device, worlds);
-    const policy = new RunPolicy(env, policyName, seed);
-    const recorder = new RolloutRecorder(env, selected, interval, policyName, seed);
-    const capture = (e: GPUCommandEncoder) => recorder.encode(e);
-    const fd = openSync(file, "wx");
-    let stopped = false;
-    process.on("SIGINT", () => {
-        stopped = true;
-    });
-    try {
-        writeSync(fd, headerBytes({ ...recorder.header, complete: false }));
-        env.reset(seed);
-        let done = 0;
-        console.log(
-            `Recording ${selected}/${worlds} worlds to ${file}; ${policyName}, seed ${seed}`,
-        );
-        while (done < steps && !stopped) {
-            for (let n = 0; n < interval && done < steps && !stopped; n++) {
-                const encoder = device.createCommandEncoder();
-                policy.encode(encoder, done);
-                encodeStep(env, encoder, capture);
-                device.queue.submit([encoder.finish()]);
-                done++;
-            }
-            writeSync(fd, await recorder.drain());
-        }
-        writeSync(fd, headerBytes({ ...recorder.header, complete: true }), 0, 256, 0);
-        console.log(`Recorded ${done} steps`);
-    } finally {
-        closeSync(fd);
-        recorder.dispose();
-        policy.dispose();
-        env.dispose();
-        device.destroy();
     }
 } else if (command === "watch" && target) {
     const targetPath = resolve(target);
@@ -272,7 +163,7 @@ if (command === "train" && (target === "cartpole" || target === "humanoid" || ta
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "bun run cli train <cartpole|humanoid|go1> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count] [--learner webgpu|package | --backend package]\n    --learner loads createLearner behind the WebGPU actor; webgpu is the default\n    --backend loads createTrainingBackend instead of the WebGPU path\n    --threshold reports when an evaluation first reaches it; training continues to the iteration limit (90 by default for cartpole/humanoid, 1260 for go1)\nbun run cli run <cartpole|humanoid> [--policy random|scripted] [--worlds 2048] [--record cartpole.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli run go1 [--worlds 2048] [--record go1.slrl] [--record-worlds 4] [--readback-interval 120] [--steps 3600] [--seed 0]\nbun run cli standard <cartpole|humanoid|go1> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

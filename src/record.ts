@@ -1,7 +1,5 @@
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
-import * as d from "typegpu/data";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
-import type { Environment } from "./task";
 
 export const HEADER_BYTES = 256;
 export const GO1_RECORD_SHAPE = [GO1_RESULT_LAYOUT.observations, 12, 14] as const;
@@ -25,23 +23,6 @@ export interface RecordHeader {
     rotation: number;
     resultBytes: number;
 }
-export function recordHeader(
-    env: Environment,
-    worlds: number,
-    policy: string,
-    seed: number,
-): RecordHeader {
-    return recordHeaderFromCounts({
-        resultBytes: d.sizeOf(env.resultSchema),
-        actions: env.actions.size / (env.numEnvs * 4),
-        bodies: env.physics.bodies.size / (env.numEnvs * BODY_LAYOUT.stride * 4),
-        numEnvs: env.numEnvs,
-        worlds,
-        policy,
-        seed,
-    });
-}
-
 export function recordHeaderFromCounts({
     resultBytes,
     actions,
@@ -154,74 +135,4 @@ export function readFrame(header: RecordHeader, bytes: Uint8Array): RecordedWorl
                 view.getUint32(result + observations * 8 + 8, true) !== 0,
         };
     });
-}
-
-/** Copies the first worlds into a device ring. Only drain maps, once per batch. */
-export class RolloutRecorder {
-    readonly header: RecordHeader;
-    private readonly ring: GPUBuffer;
-    private readonly readback: GPUBuffer;
-    private count = 0;
-    constructor(
-        private readonly env: Environment,
-        worlds = 4,
-        readonly interval = 120,
-        policy = "random",
-        seed = 0,
-    ) {
-        if (
-            !Number.isInteger(worlds) ||
-            worlds < 1 ||
-            worlds > env.numEnvs ||
-            !Number.isInteger(interval) ||
-            interval < 1
-        )
-            throw new Error(
-                "Recording worlds and interval must be positive integers within the environment",
-            );
-        this.header = recordHeader(env, worlds, policy, seed);
-        const size = frameBytes(this.header) * interval;
-        this.ring = env.device.createBuffer({
-            size,
-            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
-        });
-        this.readback = env.device.createBuffer({
-            size,
-            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-        });
-    }
-    encode(encoder: GPUCommandEncoder): void {
-        if (this.count === this.interval) throw new Error("Drain record ring before reuse");
-        let offset = this.count++ * frameBytes(this.header);
-        const bodies =
-            this.header.worlds * (this.header.shape?.[2] ?? 3) * this.header.bodyStride * 4;
-        const actions = this.header.worlds * (this.header.shape?.[1] ?? 1) * 4;
-        encoder.copyBufferToBuffer(this.env.physics.bodies, 0, this.ring, offset, bodies);
-        offset += bodies;
-        encoder.copyBufferToBuffer(this.env.actions, 0, this.ring, offset, actions);
-        offset += actions;
-        encoder.copyBufferToBuffer(
-            this.env.results,
-            0,
-            this.ring,
-            offset,
-            this.header.worlds * this.header.resultBytes,
-        );
-    }
-    async drain(): Promise<Uint8Array> {
-        if (!this.count) return new Uint8Array();
-        const size = this.count * frameBytes(this.header);
-        const encoder = this.env.device.createCommandEncoder();
-        encoder.copyBufferToBuffer(this.ring, 0, this.readback, 0, size);
-        this.env.device.queue.submit([encoder.finish()]);
-        await this.readback.mapAsync(GPUMapMode.READ, 0, size);
-        const bytes = new Uint8Array(this.readback.getMappedRange(0, size)).slice();
-        this.readback.unmap();
-        this.count = 0;
-        return bytes;
-    }
-    dispose(): void {
-        this.ring.destroy();
-        this.readback.destroy();
-    }
 }

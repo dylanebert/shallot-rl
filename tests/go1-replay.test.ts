@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shallot } from "@dylanebert/shallot/bun";
+import { GO1_RESULT_WORDS, recordHeaderFromCounts } from "../src/record";
+import { recordFixture } from "./record-fixture";
 
 async function run(args: string[]) {
     const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
@@ -19,22 +21,22 @@ async function run(args: string[]) {
     return stdout;
 }
 
-test("Node recorded Go1 poses equal the rollout", async () => {
+test("Node recorded Go1 poses equal the record", async () => {
     const dir = mkdtempSync(join(tmpdir(), "go1-replay-"));
     try {
         const file = join(dir, "rollout.slrl");
-        await run([
-            process.execPath,
-            "cli.ts",
-            "run",
-            "go1",
-            "--worlds",
-            "4",
-            "--steps",
-            "125",
-            "--record",
-            file,
-        ]);
+        const header = recordHeaderFromCounts({
+            resultBytes: GO1_RESULT_WORDS * 4,
+            actions: 12,
+            bodies: 14,
+            numEnvs: 4,
+            worlds: 4,
+            policy: "test",
+            seed: 0,
+        });
+        expect(await Bun.write(file, Buffer.concat(recordFixture(header, 125)))).toBeGreaterThan(
+            256,
+        );
         symlinkSync(join(import.meta.dir, "../node_modules"), join(dir, "node_modules"));
         const build = await Bun.build({
             entrypoints: [join(import.meta.dir, "replay.node.ts")],

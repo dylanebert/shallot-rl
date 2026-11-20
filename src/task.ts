@@ -1,6 +1,8 @@
-import type { AnyWgslData } from "typegpu/data";
-import { CartpoleBalance as Cartpole } from "./cartpole";
 import { CARTPOLE_TASK } from "./cartpole-task";
+import { GO1_RESULT_LAYOUT } from "./go1-layout";
+import { GO1_TASK } from "./go1-task";
+import { HUMANOID_TASK } from "./humanoid-task";
+import { GO1_RECORD_SHAPE } from "./record";
 
 /** Packed results: observation, final observation, reward, terminated, truncated,
  * episode steps, task state, then optional task-specific channels. */
@@ -14,40 +16,27 @@ export interface Task {
     };
     readonly actions: number;
     readonly episodeLength: number;
-    create(device: GPUDevice, worlds: number): Environment;
-}
-export interface Environment {
-    readonly device: GPUDevice;
-    readonly numEnvs: number;
-    readonly actions: GPUBuffer;
-    readonly results: GPUBuffer;
-    readonly resultSchema: AnyWgslData;
-    readonly physics: { readonly bodies: GPUBuffer };
-    reset(seed?: number): GPUBuffer;
-    encode(encoder: GPUCommandEncoder): void;
-    /** Capture a completed transition before autoreset replaces its poses. */
-    encodeBeforeReset?(
-        encoder: GPUCommandEncoder,
-        capture: (encoder: GPUCommandEncoder) => void,
-    ): void;
-    dispose(): void;
-}
-
-export function encodeStep(
-    env: Environment,
-    encoder: GPUCommandEncoder,
-    capture?: (encoder: GPUCommandEncoder) => void,
-): void {
-    if (capture && env.encodeBeforeReset) env.encodeBeforeReset(encoder, capture);
-    else {
-        env.encode(encoder);
-        capture?.(encoder);
-    }
 }
 
 export const CARTPOLE: Task = {
     observations: CARTPOLE_TASK.observation.size,
     actions: CARTPOLE_TASK.action.size,
     episodeLength: CARTPOLE_TASK.episodeLength,
-    create: (device, worlds) => new Cartpole(device, worlds),
+};
+
+export const HUMANOID: Task = {
+    observations: HUMANOID_TASK.observations,
+    actions: HUMANOID_TASK.actions,
+    episodeLength: HUMANOID_TASK.episodeLength,
+};
+
+export const GO1: Task = {
+    observations: GO1_RESULT_LAYOUT.observations,
+    valueObservation: {
+        size: GO1_RESULT_LAYOUT.valueObservations,
+        offset: GO1_RESULT_LAYOUT.valueObservation,
+        final: GO1_RESULT_LAYOUT.finalValueObservation,
+    },
+    actions: GO1_RECORD_SHAPE[1],
+    episodeLength: GO1_TASK.episodeSteps,
 };
