@@ -8,11 +8,12 @@ import {
 import pkg from "../package.json";
 import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";
+import { CudaHumanoidTask } from "./humanoid-task";
 import { CUDALearner } from "./learner";
 import { native } from "./native";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
-type CudaTask = CudaGo1Task | CudaCartpoleTask;
+type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask;
 
 export function createRecorder(task: CudaTask, steps: number, seed: number) {
     const { worlds, resultLayout: R } = task;
@@ -124,8 +125,8 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
 }
 
 export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shape, schedule }) => {
-    if (task !== "go1" && task !== "cartpole")
-        throw new Error("The CUDA training backend only supports go1 and cartpole");
+    if (task !== "go1" && task !== "cartpole" && task !== "humanoid")
+        throw new Error("The CUDA training backend only supports go1, cartpole and humanoid");
     const { worlds, rewardHorizon: horizon } = schedule;
     const { steps, trajectories } = shape;
     const chunks = trajectories / worlds;
@@ -151,7 +152,8 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         shallotRl: pkg.devDependencies["@dylanebert/shallot-rl"].split("#")[1],
         shallotGpuPhysics: pkg.dependencies["@dylanebert/shallot-gpu-physics"].split("#")[1],
     };
-    const Environment = task === "go1" ? CudaGo1Task : CudaCartpoleTask;
+    const Environment =
+        task === "go1" ? CudaGo1Task : task === "cartpole" ? CudaCartpoleTask : CudaHumanoidTask;
     const env = new Environment(worlds);
     const evalTask = new Environment(128);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);

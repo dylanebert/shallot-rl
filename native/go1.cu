@@ -106,6 +106,7 @@ napi_value writeTargets(napi_env env, napi_callback_info info) {
 #include "go1-task.cuh"
 #include "go1-binding.cuh"
 #include "cartpole-task.cuh"
+#include "humanoid-task.cuh"
 } // namespace
 
 NAPI_MODULE_INIT() {
@@ -115,6 +116,8 @@ NAPI_MODULE_INIT() {
         {"writeTargets", nullptr, guarded<writeTargets>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createCartpole", nullptr, guarded<cartpole::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"cartpoleCommand", nullptr, guarded<cartpole::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"createHumanoid", nullptr, guarded<humanoid::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"humanoidCommand", nullptr, guarded<humanoid::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createTask", nullptr, guarded<createTask>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"taskCommand", nullptr, guarded<taskCommand>, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
