@@ -5,19 +5,19 @@ import { join } from "node:path";
 import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics";
 import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
 import {
+    CPUPolicy,
     frameBytes,
     GO1_PPO_SHAPE,
     GO1_TASK,
     GO1_HISTORY_LAYOUT as H,
+    headerBytes,
     loadPolicy,
+    PPO_DEFAULTS,
+    parseHeader,
     ppoLayout,
     GO1_RESULT_LAYOUT as R,
-} from "@dylanebert/shallot-rl";
-import {
-    headerBytes,
-    parseHeader,
     readFrame,
-} from "../node_modules/@dylanebert/shallot-rl/src/record";
+} from "@dylanebert/shallot-rl";
 import { initialTrainingState } from "../src/training-state";
 
 const shape = { ...GO1_PPO_SHAPE, trajectories: 4, steps: 3, epochs: 1, minibatches: 1 };
@@ -25,6 +25,9 @@ const worlds = shape.trajectories;
 const a = shape.actions;
 const seed = 42;
 const actorStride = 3 * a + 1;
+
+import { inferFixture } from "./inference-fixture";
+
 const cudaTest = cudaAvailable() ? test : test.skip;
 const words = (x: Float32Array) => new Uint32Array(x.buffer, x.byteOffset, x.length);
 function sameWords(actual: Uint32Array, expected: Uint32Array, label: string) {
@@ -235,6 +238,320 @@ cudaTest("CUDA evaluator draws and active-world accounting match scalar reads", 
         task.dispose();
     }
 });
+
+cudaTest(
+    "CUDA Cartpole stochastic evaluation holds one full episode and early tally",
+    async () => {
+        const { CUDALearner, CudaCartpoleTask } = await import("../src");
+        const { native } = await import("../src/native");
+        const { createEvaluator, createRecorder } = await import("../src/training-backend");
+        const worlds = 128,
+            horizon = 600,
+            seed = 42;
+        const shape = {
+            observations: 5,
+            actions: 1,
+            policy: [4],
+            value: [4],
+            trajectories: worlds,
+            minibatches: 1,
+            epochs: 1,
+            steps: 1,
+        };
+        const task = new CudaCartpoleTask(worlds);
+        const learner = new CUDALearner(shape, initialTrainingState(shape, seed));
+        const evaluator = createEvaluator(task, seed);
+        const recorder = createRecorder(task, horizon, seed, worlds);
+        const R = task.resultLayout;
+        const stepTask = task.step.bind(task);
+        let forceEnd = false;
+        task.step = (inspect, beforeEvaluation) =>
+            stepTask(() => {
+                if (forceEnd) {
+                    const result = task.readResults();
+                    for (let i = 0; i < worlds; i++) result[i * R.stride + R.terminated] = 1;
+                    native.actorTestBuffer(
+                        result.length,
+                        task.devicePointers().results,
+                        new Float32Array(result.buffer, result.byteOffset, result.length),
+                    );
+                }
+                inspect?.();
+            }, beforeEvaluation);
+        const run = (index: number, capture?: (step: number) => void) => {
+            evaluator.reset(index);
+            for (let step = 0; step < horizon; step++)
+                evaluator.step(learner, index, step, () => capture?.(step));
+            return evaluator.score();
+        };
+        try {
+            const score = run(0, () => recorder.capture());
+            const frames = recorder.drain();
+            const size = frameBytes(recorder.header);
+            expect(frames.length / size).toBe(horizon);
+            const ended = new Uint32Array(worlds);
+            let moving = 0,
+                sum = 0;
+            for (let step = 0; step < horizon; step++) {
+                const frame = readFrame(
+                    recorder.header,
+                    frames.subarray(step * size, (step + 1) * size),
+                );
+                frame.forEach((row, world) => {
+                    expect(row.episodeStep).toBe((step + 1) % horizon);
+                    sum += row.reward;
+                    if (Math.abs(row.action) > 0.01) moving++;
+                    if (row.ended) ended[world]++;
+                });
+            }
+            expect(ended).toEqual(new Uint32Array(worlds).fill(1));
+            expect(moving).toBeGreaterThan(60_000);
+            expect(Math.abs(score.episodeReward - sum / worlds)).toBeLessThan(0.001);
+            expect(Math.abs(score.rewardPerStep - score.episodeReward / horizon)).toBeLessThan(
+                1e-12,
+            );
+            expect(run(0)).toEqual(score);
+            expect(run(1).rewardPerStep).not.toBe(score.rewardPerStep);
+            forceEnd = true;
+            let first = 0;
+            const early = run(0, (step) => {
+                if (step === 0) {
+                    recorder.capture();
+                    first =
+                        readFrame(recorder.header, recorder.drain()).reduce(
+                            (sum, row) => sum + row.reward,
+                            0,
+                        ) / worlds;
+                    forceEnd = false;
+                }
+            });
+            expect(Math.abs(early.episodeReward - first)).toBeLessThan(1e-6);
+            expect(Math.abs(early.rewardPerStep - first)).toBeLessThan(1e-6);
+        } finally {
+            recorder.dispose();
+            evaluator.dispose();
+            learner.dispose();
+            task.dispose();
+        }
+    },
+    30_000,
+);
+
+cudaTest(
+    "CUDA Cartpole recorder retains 605 frames over repeated drains",
+    async () => {
+        const { CudaCartpoleTask } = await import("../src");
+        const { native } = await import("../src/native");
+        const { createRecorder } = await import("../src/training-backend");
+        const seed = 0;
+        const task = new CudaCartpoleTask(4);
+        const recorder = createRecorder(task, 120, seed, 2);
+        const header = recorder.header;
+        const size = frameBytes(header);
+        const expected = new Uint8Array(256 + 605 * size);
+        const got = new Uint8Array(expected.length);
+        const { recordHeaderFromCounts } = await import("@dylanebert/shallot-rl");
+        expected.set(
+            headerBytes(
+                recordHeaderFromCounts({
+                    resultBytes: task.resultLayout.stride * 4,
+                    bodies: task.bodyCount,
+                    actions: 1,
+                    numEnvs: 4,
+                    worlds: 2,
+                    policy: "ppo",
+                    seed,
+                }),
+            ),
+        );
+        got.set(headerBytes(header));
+        let offset = 256;
+        try {
+            task.reset(seed);
+            for (let step = 0; step < 605; step++) {
+                task.setActions(Float32Array.of(Math.sin(step * 0.03), -0.25, 0, 0));
+                // Legacy training records the autoreset bodies and observations.
+                task.step();
+                recorder.capture();
+                const frame = new Uint32Array(expected.buffer, 256 + step * size, size / 4);
+                const bodies = words(task.readBodies()).subarray(
+                    0,
+                    2 * task.bodyCount * header.bodyStride,
+                );
+                frame.set(bodies);
+                frame.set(
+                    words(native.deviceBuffer(2, task.devicePointers().actions)),
+                    bodies.length,
+                );
+                frame.set(
+                    task.readResults().subarray(0, 2 * task.resultLayout.stride),
+                    bodies.length + 2,
+                );
+                if ((step + 1) % 120 === 0 || step === 604) {
+                    const drain = recorder.drain();
+                    expect(drain.length).toBe((step === 604 ? 5 : 120) * size);
+                    got.set(drain, offset);
+                    offset += drain.length;
+                }
+            }
+            expect(offset).toBe(256 + 605 * size);
+            sameWords(
+                new Uint32Array(got.buffer),
+                new Uint32Array(expected.buffer),
+                "header and all 605 frames",
+            );
+            for (const step of [599, 600]) {
+                const data = got.subarray(256 + step * size, 256 + (step + 1) * size);
+                for (const row of readFrame(parseHeader(got), data)) {
+                    expect(row.ended).toBe(step === 599);
+                    expect(row.episodeStep).toBe(step === 599 ? 0 : 1);
+                }
+            }
+        } finally {
+            recorder.dispose();
+            task.dispose();
+        }
+    },
+    30_000,
+);
+
+cudaTest(
+    "CUDA Humanoid injected 67x21 rollout, record, evaluation and checkpoint stay coupled",
+    async () => {
+        const { CUDALearner, CudaHumanoidTask } = await import("../src");
+        const { native } = await import("../src/native");
+        const { createEvaluator, createRecorder } = await import("../src/training-backend");
+        const { encodeCheckpoint } = await import("../src/training-state");
+        const worlds = 2,
+            steps = 30,
+            o = 67,
+            a = 21;
+        const shape = {
+            observations: o,
+            actions: a,
+            policy: PPO_DEFAULTS.policy,
+            value: PPO_DEFAULTS.value,
+            trajectories: worlds,
+            steps,
+            minibatches: 1,
+            epochs: 1,
+        };
+        const initial = initialTrainingState(shape, 17);
+        const learner = new CUDALearner(shape, initial);
+        const task = new CudaHumanoidTask(worlds);
+        const R = task.resultLayout;
+        const pointers = task.devicePointers();
+        const recorder = createRecorder(task, steps, 17, worlds);
+        const evaluator = createEvaluator(task, 29);
+        const layout = ppoLayout(shape);
+        const result = new Float32Array(worlds * R.stride);
+        const flags = words(result);
+        const fields = {
+            worlds,
+            ...pointers,
+            seed: 17,
+            counter: 0,
+            resultStride: R.stride,
+            observationOffset: R.observation,
+            rewardOffset: R.reward,
+            terminatedOffset: R.terminated,
+            truncatedOffset: R.truncated,
+        };
+        const publish = (t: number) => {
+            for (let w = 0; w < worlds; w++) {
+                const base = w * R.stride;
+                for (let j = 0; j < o; j++) {
+                    result[base + R.observation + j] = j * 0.01 + (t % 3) * 0.001;
+                    result[base + R.finalObservation + j] = j * 0.01 + (t % 3 || 3) * 0.001;
+                }
+                result[base + R.reward] = 1;
+                flags[base + R.truncated] = Number(t > 0 && t % 3 === 0);
+                flags[base + R.steps] = t % 3 || (t ? 3 : 0);
+            }
+            native.actorTestBuffer(result.length, pointers.results, result);
+        };
+        try {
+            task.reset(17);
+            publish(0);
+            for (let step = 0; step < steps; step++) {
+                learner.rolloutBefore({ ...fields, step });
+                publish(step + 1);
+                learner.rolloutAfter({ ...fields, step });
+                recorder.capture();
+            }
+            const { rollout } = learner.readRolloutForTest(worlds);
+            const header = parseHeader(headerBytes(recorder.header));
+            const bodyWords = task.bodyCount * header.bodyStride * worlds;
+            const bodies = words(task.readBodies());
+            expect(header.shape).toEqual([o, a, task.bodyCount]);
+            const data = recorder.drain();
+            const size = frameBytes(header);
+            expect(data.length).toBe(steps * size);
+            const finalActions = native.deviceBuffer(worlds * a, pointers.actions);
+            for (let t = 0; t < steps; t++) {
+                const bytes = data.subarray(t * size, (t + 1) * size);
+                sameWords(
+                    new Uint32Array(bytes.buffer, bytes.byteOffset, bodyWords),
+                    bodies,
+                    `pose frame ${t}`,
+                );
+                const frames = readFrame(header, bytes);
+                expect(frames).toHaveLength(worlds);
+                for (let w = 0; w < worlds; w++) {
+                    const k = (w * steps + t) * layout.row;
+                    const frame = frames[w];
+                    expect([
+                        frame.poses.length,
+                        frame.actions?.length,
+                        frame.reward,
+                        frame.episodeStep,
+                        frame.ended,
+                    ]).toEqual([task.bodyCount, a, 1, (t % 3) + 1, t % 3 === 2]);
+                    for (let j = 0; j < o; j++)
+                        expect(
+                            Math.abs(rollout[k + j] - (j * 0.01 + (t % 3) * 0.001)),
+                        ).toBeLessThan(5e-7);
+                    for (let j = 0; j < a; j++) {
+                        const raw = rollout[k + o + j];
+                        expect(Number.isFinite(raw)).toBe(true);
+                        expect(Math.abs(frame.actions![j] - Math.tanh(raw))).toBeLessThan(5e-7);
+                        if (t === steps - 1)
+                            expect(frame.actions![j]).toBe(finalActions[w * a + j]);
+                    }
+                    expect(Array.from(rollout.subarray(k + o + a + 1, k + o + a + 4))).toEqual([
+                        1,
+                        1,
+                        Number(t % 3 === 2),
+                    ]);
+                }
+            }
+            task.step = (inspect) => {
+                publish(++evaluationSteps);
+                inspect?.();
+            };
+            let evaluationSteps = 0;
+            evaluator.reset(0);
+            publish(0);
+            for (let t = 0; t < 3; t++) evaluator.step(learner, 0, t);
+            const score = evaluator.score();
+            expect([evaluationSteps, score.episodeReward, score.rewardPerStep]).toEqual([3, 3, 1]);
+            const policy = new CPUPolicy(
+                shape,
+                new Float32Array(encodeCheckpoint(shape, learner.readCheckpointState())),
+            );
+            const obs = Float32Array.from({ length: o }, (_, j) => j * 0.01);
+            const [gpu] = await inferFixture(shape, initial, obs);
+            policy.actions(obs).forEach((action, j) => {
+                expect(Math.abs(action - gpu[j])).toBeLessThan(5e-6);
+            });
+        } finally {
+            evaluator.dispose();
+            recorder.dispose();
+            task.dispose();
+            learner.dispose();
+        }
+    },
+);
 
 cudaTest(
     "CUDA recorder stores pre-reset bodies, tanh actions and Results in the replay format",

@@ -5,9 +5,11 @@ import {
     type CartpoleDevicePointers,
     CudaCartpoleBatch,
 } from "@dylanebert/shallot-gpu-physics/cuda";
-import { CARTPOLE_RESULT_LAYOUT as R, CARTPOLE_TASK as T } from "@dylanebert/shallot-rl";
-// The pinned shallot-rl shares these constants with replay but does not export them.
-import { CARTPOLE_RANDOM } from "../node_modules/@dylanebert/shallot-rl/src/cartpole-task";
+import {
+    CARTPOLE_RANDOM,
+    CARTPOLE_RESULT_LAYOUT as R,
+    CARTPOLE_TASK as T,
+} from "@dylanebert/shallot-rl";
 import { native } from "./native";
 
 const require = createRequire(import.meta.url);

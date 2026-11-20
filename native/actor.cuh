@@ -9,6 +9,7 @@ struct ActorNoise {
     bool deterministic;
     uint32_t key;
     float* draws;
+    const float* fixture = nullptr;
     bool evaluator{};
 };
 
@@ -61,7 +62,7 @@ __global__ void actorSample(int worlds, int width, int first, const float* logit
         ? layout.distribution + size_t(first + i) * layout.distributionStride : row;
     float lp = 0;
     for (int j = 0; j < width; ++j) {
-        float z = actorDraw(noise, uint32_t(base + j));
+        float z = noise.fixture ? noise.fixture[base + j] : actorDraw(noise, uint32_t(base + j));
         if (noise.draws) noise.draws[base + j] = z;
         float mu = logit[j], scaleLogit = logit[width + j];
         float scale = softplus(scaleLogit) + 0.001f;

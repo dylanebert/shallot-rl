@@ -4,7 +4,7 @@ import { install } from "./toolchain";
 
 const root = join(import.meta.dir, "..");
 const physics = join(dirname(require.resolve("@dylanebert/shallot-gpu-physics/cuda")), "..");
-if (["step", "step-nofmad"].some((name) => !existsSync(join(physics, `build/${name}.node`)))) {
+if (!existsSync(join(physics, "build/step.node"))) {
     const child = Bun.spawn([process.execPath, "run", "build"], {
         cwd: physics,
         stdout: "inherit",

@@ -224,15 +224,9 @@ for (const worlds of [1, 8192]) {
                 const p = batch.permutation.subarray(epoch * worlds, (epoch + 1) * worlds);
                 expect(p.every((j) => j < worlds) && new Set(p).size === worlds).toBe(true);
             }
-            same("WGSL permutation draw", batch.permutation, permutation);
-            await twin.update({
-                shape,
-                readHost: async () => ({
-                    ...batch,
-                    noiseKey: (seed + Math.imul(counter, 0x9e3779b9)) >>> 0,
-                }),
-                readValueObservations: async () => batch.critic,
-            });
+            same("reference permutation draw", batch.permutation, permutation);
+            twin.writeRolloutForTest(rollout, permutation, critic);
+            twin.updateDevice(worlds, (seed + Math.imul(counter, 0x9e3779b9)) >>> 0);
             const actual = learner.read(),
                 expected = twin.read();
             for (const key of Object.keys(actual) as (keyof typeof actual)[]) {

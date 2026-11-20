@@ -1,9 +1,29 @@
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { CudaCartpoleBatch, cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
+import { initialState } from "@dylanebert/shallot-rl";
 import { registerCartpoleTests } from "@dylanebert/shallot-rl/testing/cartpole";
 
 if (cudaAvailable()) {
     const { CudaCartpoleTask } = await import("../src/cartpole-task");
+    test("CUDA Cartpole seeded reset matches standard initialState", async () => {
+        const { native } = await import("../src/native");
+        const task = new CudaCartpoleTask(1);
+        try {
+            const { resetStates } = task.physics.devicePointers();
+            for (const seed of [0, 1, 42, 0xffffffff]) {
+                task.reset(seed);
+                const actual = native.deviceBuffer(4, resetStates);
+                initialState(seed).forEach((value, lane) => {
+                    expect(
+                        Math.abs(actual[lane] - value),
+                        `seed ${seed}, lane ${lane}`,
+                    ).toBeLessThan(1e-7);
+                });
+            }
+        } finally {
+            task.dispose();
+        }
+    });
     registerCartpoleTests("cuda", (worlds, options) => {
         const task = new CudaCartpoleTask(worlds);
         const reference = options?.forceReference ? new CudaCartpoleBatch(worlds) : undefined;

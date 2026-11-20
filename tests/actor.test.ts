@@ -8,6 +8,51 @@ import {
 } from "@dylanebert/shallot-rl";
 import { flatten, ppoFixture, referenceAction } from "@dylanebert/shallot-rl/reference";
 import type { ActorArguments } from "../src";
+import { inferFixture } from "./inference-fixture";
+
+test.skipIf(!cudaAvailable())("CUDA Cartpole Swish checkpoint matches CPU actions", async () => {
+    const worlds = 128;
+    const shape = {
+        observations: 5,
+        actions: 1,
+        policy: [32, 32, 32, 32],
+        value: [4],
+        trajectories: worlds,
+        steps: 1,
+        minibatches: 1,
+        epochs: 1,
+    };
+    const layout = ppoLayout(shape);
+    const weights = Float32Array.from(
+        { length: layout.parameters },
+        (_, i) => Math.sin(i * 1.73) * 0.2,
+    );
+    const mean = Float32Array.of(-0.1, 0.5, 0.01, -2, 3);
+    const deviation = Float32Array.of(0.3, 0.7, 1.2, 4, 0.5);
+    const checkpoint = new Float32Array(layout.checkpointEnd);
+    checkpoint.set(weights);
+    checkpoint.set(mean, layout.mean);
+    checkpoint.set(deviation, layout.deviation);
+    const cpu = new CPUPolicy(shape, checkpoint);
+    const initial = {
+        weights,
+        mean,
+        deviation,
+        variance: new Float32Array(5),
+        counters: new Uint32Array(3),
+    };
+    const input = Float32Array.from(
+        { length: worlds * 5 },
+        (_, i) => Math.sin(i * 2.73) * (i % 4 === 0 ? 100 : 2),
+    );
+    const actual = await inferFixture(shape, initial, input);
+    for (let i = 0; i < worlds; i++) {
+        expect(
+            Math.abs(cpu.action(input.subarray(i * 5, i * 5 + 5)) - actual[i][0]),
+            `world ${i}`,
+        ).toBeLessThanOrEqual(2e-5);
+    }
+});
 
 const shape = { ...GO1_PPO_SHAPE, trajectories: 4, steps: 3, minibatches: 1, epochs: 1 };
 const a = shape.actions;

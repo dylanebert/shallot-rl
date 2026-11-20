@@ -13,7 +13,6 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #define CUDA(call)                                                                     \
@@ -893,43 +892,6 @@ static napi_value Create(napi_env env, napi_callback_info info) {
     });
 }
 
-// update(learner, rollout, noiseKey, permutation): one iteration's epochs of minibatches,
-// drawing its entropy noise from noiseKey.
-static napi_value Update(napi_env env, napi_callback_info info) {
-    return guard(env, [&] {
-        auto argv = arguments<5>(env, info);
-        Learner* l = unwrap(env, argv[0]);
-        NAPI(napi_get_value_uint32(env, argv[2], &l->noiseKey));
-        for (auto [name, index, target, bytes] :
-             {std::tuple{"host upload rollout", 1, (void*)l->rollout, l->rolloutSize * 4},
-              {"host upload permutation", 3, (void*)l->perm, l->permSize * 4}}) {
-            auto start = std::chrono::steady_clock::now();
-            upload(env, argv[index], target, bytes);
-            if (l->profiling) l->profile[name] = Learner::since(start);
-        }
-        if (l->s.v) {
-            auto start = std::chrono::steady_clock::now();
-            uint32_t shards;
-            NAPI(napi_get_array_length(env, argv[4], &shards));
-            if (!shards || l->s.trajectories % shards) throw std::runtime_error("invalid value rollout shards");
-            l->worlds = l->s.trajectories / shards;
-            size_t cells = (size_t)l->worlds * (l->s.t + 1) * l->s.v;
-            for (uint32_t i = 0; i < shards; i++) {
-                napi_value shard;
-                NAPI(napi_get_element(env, argv[4], i, &shard));
-                upload(env, shard, l->criticRows + i * cells, cells * 4);
-            }
-            if (l->profiling) l->profile["host upload value"] = Learner::since(start);
-        }
-        // Pageable uploads can return once staged, before the legacy-stream copies finish.
-        l->waitForRollout();
-        l->update();
-        napi_value undefined;
-        NAPI(napi_get_undefined(env, &undefined));
-        return undefined;
-    });
-}
-
 static napi_value Read(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
         auto argv = arguments<2, 1>(env, info);
@@ -980,7 +942,7 @@ static float* pointer(napi_env env, napi_value value) {
 
 static napi_value Act(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
-        auto argv = arguments<3, 2>(env, info);
+        auto argv = arguments<4, 2>(env, info);
         auto* l = unwrap(env, argv[0]);
         auto args = argv[1];
         auto get = [&](const char* name) { return property(env, args, name); };
@@ -1007,9 +969,10 @@ static napi_value Act(napi_env env, napi_callback_info info) {
             noise.key = key("seed") ^ key("step");
         }
         if (!isUndefined(env, argv[2])) noise.draws = pointer(env, argv[2]);
+        if (!isUndefined(env, argv[3])) noise.fixture = pointer(env, argv[3]);
         l->act(worlds, pointer(env, get("observations")) + offset, stride, pointer(env, get("actions")),
                pointer(env, get("output")), layout, noise);
-        // Preserve ordering for the standalone actor and host update.
+        // Preserve ordering for the standalone actor.
         l->waitForRollout();
         napi_value undefined;
         NAPI(napi_get_undefined(env, &undefined));
@@ -1168,7 +1131,7 @@ static napi_value RolloutTestWrite(napi_env env, napi_callback_info info) {
 
 static napi_value ActorTestBuffer(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
-        auto argv = arguments<2, 1>(env, info);
+        auto argv = arguments<3, 1>(env, info);
         int count = integer(env, argv[0]);
         if (count < 0) throw std::runtime_error("Invalid test buffer size");
         if (isUndefined(env, argv[1])) {
@@ -1179,7 +1142,12 @@ static napi_value ActorTestBuffer(napi_env env, napi_callback_info info) {
             return result;
         }
         auto* ptr = pointer(env, argv[1]);
-        if (count) return download(env, ptr, count, napi_float32_array);
+        if (count) {
+            if (isUndefined(env, argv[2])) return download(env, ptr, count, napi_float32_array);
+            upload(env, argv[2], ptr, size_t(count) * sizeof(float));
+            CUDA(cudaStreamSynchronize(cudaStreamLegacy));
+            return argv[2];
+        }
         CUDA(cudaFree(ptr));
         napi_value undefined;
         NAPI(napi_get_undefined(env, &undefined));
@@ -1301,7 +1269,6 @@ NAPI_MODULE_INIT() {
     napi_property_descriptor methods[] = {
         {"gemm", nullptr, Gemm_, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"create", nullptr, Create, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateDevice", nullptr, UpdateDevice, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"rolloutStep", nullptr, RolloutStep, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"criticShard", nullptr, CriticShard, nullptr, nullptr, nullptr, napi_default, nullptr},

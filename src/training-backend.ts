@@ -15,14 +15,19 @@ import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
 type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask;
 
-export function createRecorder(task: CudaTask, steps: number, seed: number) {
+export function createRecorder(
+    task: CudaTask,
+    steps: number,
+    seed: number,
+    captureWorlds = Math.min(task.worlds, 4),
+) {
     const { worlds, resultLayout: R } = task;
     const header = recordHeaderFromCounts({
         resultBytes: R.stride * 4,
         bodies: task.bodyCount,
         actions: task.actionWidth,
         numEnvs: worlds,
-        worlds: Math.min(worlds, 4),
+        worlds: captureWorlds,
         policy: "ppo",
         seed,
     });
@@ -66,6 +71,13 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
     const stride = 3 * width + 1;
     const output = native.deviceBuffer(worlds * stride);
     const state = native.deviceBuffer(3 * worlds);
+    const read = () => {
+        const data = native.deviceBuffer(2 * worlds, state);
+        return {
+            returns: data.subarray(0, worlds),
+            lengths: new Uint32Array(data.buffer, data.byteOffset + worlds * 4, worlds),
+        };
+    };
     return {
         reset: (index: number) => task.reset((seed + Math.imul(index, 0x9e3779b9)) >>> 0),
         step(
@@ -110,12 +122,15 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
                 inspect?.();
             });
         },
-        read() {
-            const data = native.deviceBuffer(2 * worlds, state);
-            return {
-                returns: data.subarray(0, worlds),
-                lengths: new Uint32Array(data.buffer, data.byteOffset + worlds * 4, worlds),
-            };
+        read,
+        score(horizon?: number) {
+            const { returns, lengths } = read();
+            const episodeReward = returns.reduce((sum, value) => sum + value, 0) / worlds;
+            const rewardPerStep = horizon
+                ? episodeReward / horizon
+                : returns.reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) /
+                  worlds;
+            return { episodeReward, rewardPerStep };
         },
         dispose() {
             native.deviceBuffer(0, state);
@@ -214,14 +229,8 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
             evaluator.reset(index);
             for (let step = 0; step < evalTask.episodeSteps; step++)
                 evaluator.step(learner, index, step);
-            const { returns, lengths } = evaluator.read();
-            const episodeReward = returns.reduce((a, b) => a + b, 0) / evalTask.worlds;
             return {
-                episodeReward,
-                rewardPerStep: horizon
-                    ? episodeReward / horizon
-                    : returns.reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) /
-                      evalTask.worlds,
+                ...evaluator.score(horizon),
                 losses: trainingLosses(learner.readMetrics()),
             };
         },

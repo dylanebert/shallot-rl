@@ -80,9 +80,9 @@ export interface Native {
         permutation: Uint32Array,
         critic: Float32Array | undefined,
     ): void;
-    act(learner: Handle, args: ActorArguments, testDraws?: bigint): void;
+    act(learner: Handle, args: ActorArguments, testDraws?: bigint, fixtureDraws?: bigint): void;
     actorTestBuffer(count: number): bigint;
-    actorTestBuffer(count: number, pointer: bigint): Float32Array;
+    actorTestBuffer(count: number, pointer: bigint, input?: Float32Array): Float32Array;
     actorTestBuffer(count: 0, pointer: bigint): void;
     gemm(
         a: Float32Array,
@@ -94,13 +94,6 @@ export interface Native {
         transposeB: boolean,
     ): Float32Array;
     create(shape: object, state: InitialState): Handle;
-    update(
-        learner: Handle,
-        rollout: Float32Array,
-        noiseKey: number,
-        permutation: Uint32Array,
-        value?: readonly Float32Array[],
-    ): void;
     read(learner: Handle): NativeState;
     read(learner: Handle, mode: 1): CheckpointState;
     read(learner: Handle, mode: 2): Float32Array;

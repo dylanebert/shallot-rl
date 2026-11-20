@@ -1,11 +1,4 @@
-import type {
-    HostLearnerParameters,
-    Learner,
-    LearnerFactory,
-    Parameters,
-    PPOShape,
-    RolloutBatch,
-} from "@dylanebert/shallot-rl";
+import type { PPOShape } from "@dylanebert/shallot-rl";
 import {
     type ActorArguments,
     type Handle,
@@ -15,12 +8,9 @@ import {
     type RolloutStep,
 } from "./native";
 
-/** Brax's PPO update on cuBLASLt in float32, with host and device rollout inputs. */
-export class CUDALearner implements Learner {
+/** Brax's float32 PPO update over device rollouts. */
+export class CUDALearner {
     private handle?: Handle;
-    /** Host milliseconds of the last update: the batch's readback (both reads overlap; each
-     * part ends when its read resolves), then upload and update. */
-    readonly time = { read: 0, readRollout: 0, readValue: 0, update: 0 };
     constructor(
         readonly shape: PPOShape,
         state: InitialState,
@@ -55,11 +45,7 @@ export class CUDALearner implements Learner {
         return (seed + Math.imul(counter, 0x9e3779b9)) >>> 0;
     }
     updateDevice(worlds: number, noiseKey: number) {
-        const start = performance.now();
         native.updateDevice(this.live, worlds, noiseKey);
-        this.time.read = this.time.readRollout = this.time.readValue = 0;
-        this.time.update = performance.now() - start;
-        return this.parameters;
     }
     /** Test-only fixture injection into the device input buffers. */
     writeRolloutForTest(rollout: Float32Array, permutation: Uint32Array, critic?: Float32Array) {
@@ -94,50 +80,8 @@ export class CUDALearner implements Learner {
     profile(): Record<string, { ms: number; count: number }> {
         return native.profile(this.live);
     }
-    readonly parameters: Parameters = {
-        readHost: async (): Promise<HostLearnerParameters> => {
-            const { weights, mean, variance, deviation, counters, metrics, valueNormalizer } =
-                this.read();
-            return {
-                weights,
-                mean,
-                variance,
-                deviation,
-                counters,
-                metrics,
-                ...(valueNormalizer && { valueNormalizer }),
-            };
-        },
-    };
-    async update(batch: RolloutBatch) {
-        const start = performance.now();
-        const ended = <T>(part: "readRollout" | "readValue", read: Promise<T>) =>
-            read.then((value) => {
-                this.time[part] = performance.now() - start;
-                return value;
-            });
-        const [{ rollout, noiseKey, permutation }, value] = await Promise.all([
-            ended("readRollout", batch.readHost()),
-            ended(
-                "readValue",
-                Promise.resolve(
-                    this.shape.valueObservations === undefined
-                        ? undefined
-                        : batch.readValueObservations?.(),
-                ),
-            ),
-        ]);
-        const read = performance.now();
-        native.update(this.live, rollout, noiseKey, permutation, value);
-        this.time.read = read - start;
-        this.time.update = performance.now() - read;
-        return this.parameters;
-    }
     dispose() {
         if (this.handle) native.destroy(this.handle);
         this.handle = undefined;
     }
 }
-
-export const createLearner: LearnerFactory = async (shape, initial) =>
-    new CUDALearner(shape, await initial.readHost());
