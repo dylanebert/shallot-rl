@@ -1,11 +1,11 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import {
     CudaHumanoidBatch,
     type HumanoidDevicePointers,
 } from "@dylanebert/shallot-gpu-physics/cuda";
-import { HUMANOID_RESULT as R, HUMANOID_TASK as T } from "@dylanebert/shallot-rl/humanoid-task";
+import { BODY_LAYOUT, humanoidModel } from "@dylanebert/shallot-gpu-physics/rows";
+import { HUMANOID_RESULT as R, HUMANOID_TASK as T } from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
 type Vec = readonly number[];

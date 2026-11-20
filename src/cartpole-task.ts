@@ -1,15 +1,15 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
 import {
     type CartpoleDevicePointers,
     CudaCartpoleBatch,
 } from "@dylanebert/shallot-gpu-physics/cuda";
+import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import {
     CARTPOLE_RANDOM,
     CARTPOLE_RESULT_LAYOUT as R,
     CARTPOLE_TASK as T,
-} from "@dylanebert/shallot-rl";
+} from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
 const require = createRequire(import.meta.url);

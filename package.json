@@ -34,11 +34,11 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",
-        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#77f6f5cd737ab770411280cf4e461ea3a53e1740",
+        "@dylanebert/shallot-rl": "git+https://github.com/dylanebert/shallot-rl.git/#bda193d12507ebbf708504d58470984a09b8cd70",
         "@types/bun": "^1.4.3",
         "node-api-headers": "1.9.0"
     },
     "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#ed383ba43ccc764f676cefb23f9b46389a69e506"
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#9bf2ce58790fb53cb983421ede18c75cba571094"
     }
 }

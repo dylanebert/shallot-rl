@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { BODY_LAYOUT, GO1_HOME, GO1_KP, go1Model } from "@dylanebert/shallot-gpu-physics";
 import { CudaGo1Batch, type Go1DevicePointers } from "@dylanebert/shallot-gpu-physics/cuda";
+import { BODY_LAYOUT, GO1_HOME, GO1_KP, go1Model } from "@dylanebert/shallot-gpu-physics/rows";
 import {
     GO1_HISTORY_LAYOUT as H,
     GO1_RESULT_LAYOUT as R,
     GO1_TASK as task,
-} from "@dylanebert/shallot-rl";
+} from "@dylanebert/shallot-rl/tasks";
 
 // Offsets in float64 lanes. The native addon verifies the row at create.
 function parameters() {

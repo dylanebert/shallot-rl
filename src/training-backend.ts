@@ -4,7 +4,7 @@ import {
     recordHeaderFromCounts,
     type TrainingBackendFactory,
     trainingLosses,
-} from "@dylanebert/shallot-rl";
+} from "@dylanebert/shallot-rl/tasks";
 import pkg from "../package.json";
 import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";

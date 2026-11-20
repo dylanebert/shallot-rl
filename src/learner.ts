@@ -1,4 +1,4 @@
-import type { PPOShape } from "@dylanebert/shallot-rl";
+import type { PPOShape } from "@dylanebert/shallot-rl/tasks";
 import {
     type ActorArguments,
     type Handle,

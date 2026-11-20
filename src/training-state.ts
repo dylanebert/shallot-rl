@@ -1,5 +1,5 @@
-import { type PPOShape, ppoLayout } from "@dylanebert/shallot-rl";
 import { hash } from "@dylanebert/shallot-rl/reference";
+import { type PPOShape, ppoLayout } from "@dylanebert/shallot-rl/tasks";
 import type { CheckpointState, InitialState } from "./native";
 
 export function initialTrainingState(shape: PPOShape, seed: number): InitialState {
