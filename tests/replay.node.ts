@@ -14,6 +14,7 @@ import {
     frameBytes,
     HEADER_BYTES,
     isAntRecord,
+    isBerkeleyRecord,
     isGo1Record,
     isOp3Record,
     parseHeader,
@@ -30,6 +31,7 @@ const humanoid = header.shape?.[0] === 67;
 const go1 = isGo1Record(header);
 const op3 = isOp3Record(header);
 const ant = isAntRecord(header);
+const berkeley = isBerkeleyRecord(header);
 const [observations, actions, bodies] = header.shape ?? [5, 1, 3];
 const scene = ReplayScene.forRecord(header);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
@@ -52,8 +54,8 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
     }
 }
 try {
-    if (!humanoid && !go1 && !op3 && !ant) checkFraming(scene, app);
-    for (const worlds of go1 || op3 || ant ? [] : [1, 8]) {
+    if (!humanoid && !go1 && !op3 && !ant && !berkeley) checkFraming(scene, app);
+    for (const worlds of go1 || op3 || ant || berkeley ? [] : [1, 8]) {
         const otherScene = new ReplayScene(worlds);
         const otherApp = await createApp({
             defaults: false,
@@ -75,7 +77,7 @@ try {
             header.worlds * 14,
             "trunk, nose and twelve links per dog",
         );
-    } else if (!op3 && !ant)
+    } else if (!op3 && !ant && !berkeley)
         console.log(
             "Node: one camera per tile, full travel fills width with margin (1, 2, 8 worlds)",
         );
@@ -86,13 +88,16 @@ try {
         app.world.step(1 / 60);
         const transform = app.world.storage(Transform);
         for (let w = 0; w < header.worlds; w++) {
-            if (go1 || op3) {
+            if (go1 || op3 || berkeley) {
                 const result =
                     offset +
                     header.worlds * (bodies * header.bodyStride + actions) * 4 +
                     w * header.resultBytes;
                 const target = Array.from({ length: 3 }, (_, i) =>
-                    bytes.readFloatLE(result + ((op3 ? 2 * observations + 28 : 48 + 45) + i) * 4),
+                    bytes.readFloatLE(
+                        result +
+                            ((berkeley ? 52 + 9 : op3 ? 2 * observations + 28 : 48 + 45) + i) * 4,
+                    ),
                 );
                 assert.deepEqual(frame[w].command, target, `frame ${count}, world ${w} command`);
             }
@@ -102,7 +107,7 @@ try {
                 const read = (field: number, n: number) =>
                     Array.from({ length: n }, (_, i) => bytes.readFloatLE(base + (field + i) * 4));
                 const expected =
-                    go1 || op3 || ant
+                    go1 || op3 || ant || berkeley
                         ? { position: read(header.position, 3), rotation: read(header.rotation, 4) }
                         : frame[w].poses[b];
                 assert.deepEqual(

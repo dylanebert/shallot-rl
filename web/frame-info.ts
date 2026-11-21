@@ -1,5 +1,6 @@
 import {
     isAntRecord,
+    isBerkeleyRecord,
     isGo1Record,
     isOp3Record,
     type RecordedWorld,
@@ -23,7 +24,7 @@ export function frameAtStep(
 }
 
 export function taskTitle(header: Pick<RecordHeader, "shape">): string {
-    return `${isAntRecord(header) ? "Ant" : isOp3Record(header) ? "Op3Joystick" : isGo1Record(header) ? "Go1JoystickFlatTerrain" : header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
+    return `${isBerkeleyRecord(header) ? "Berkeley Humanoid" : isAntRecord(header) ? "Ant" : isOp3Record(header) ? "Op3Joystick" : isGo1Record(header) ? "Go1JoystickFlatTerrain" : header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
 }
 
 /** Training resets between iterations; an episode can also end inside one. */

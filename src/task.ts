@@ -1,3 +1,4 @@
+import { BERKELEY_RESULT, BERKELEY_TASK } from "./berkeley-task";
 import { CARTPOLE_TASK } from "./cartpole-task";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
 import { GO1_TASK } from "./go1-task";
@@ -18,6 +19,17 @@ export interface Task {
     readonly actions: number;
     readonly episodeLength: number;
 }
+
+export const BERKELEY: Task = {
+    observations: BERKELEY_RESULT.observations,
+    actions: BERKELEY_TASK.joints.length,
+    episodeLength: BERKELEY_TASK.episodeSteps,
+    valueObservation: {
+        size: BERKELEY_RESULT.valueObservations,
+        offset: BERKELEY_RESULT.valueObservation,
+        final: BERKELEY_RESULT.finalValueObservation,
+    },
+};
 
 export const CARTPOLE: Task = {
     observations: CARTPOLE_TASK.observation.size,

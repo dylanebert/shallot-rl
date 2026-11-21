@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 
 import { ANT_PPO_SHAPE } from "./ant-task";
 import { OP3_ACTIONS, OP3_OBSERVATIONS } from "./op3-task";
+import { BERKELEY_PPO_SHAPE } from "./ppo";
 
 export function runFiles(directory: string) {
     const text = (name: string) => {
@@ -53,15 +54,17 @@ export async function replayCheckpoint(
     );
     const { observations, actions } = metadata.shape;
     const task =
-        observations === ANT_PPO_SHAPE.observations && actions === ANT_PPO_SHAPE.actions
-            ? "ant"
-            : observations === OP3_OBSERVATIONS && actions === OP3_ACTIONS
-              ? "op3"
-              : observations === 48 && actions === 12
-                ? "go1"
-                : observations === 67
-                  ? "humanoid"
-                  : "cartpole";
+        observations === BERKELEY_PPO_SHAPE.observations && actions === BERKELEY_PPO_SHAPE.actions
+            ? "berkeley-humanoid"
+            : observations === ANT_PPO_SHAPE.observations && actions === ANT_PPO_SHAPE.actions
+              ? "ant"
+              : observations === OP3_OBSERVATIONS && actions === OP3_ACTIONS
+                ? "op3"
+                : observations === 48 && actions === 12
+                  ? "go1"
+                  : observations === 67
+                    ? "humanoid"
+                    : "cartpole";
     const child = Bun.spawn(
         [
             process.execPath,

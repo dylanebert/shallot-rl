@@ -14,11 +14,22 @@ const task = process.argv[3];
 const humanoid = task === "humanoid",
     go1 = task === "go1",
     op3 = task === "op3",
-    ant = task === "ant";
+    ant = task === "ant",
+    berkeley = task === "berkeley-humanoid";
 const shape = {
-    observations: ant ? ANT_PPO_SHAPE.observations : op3 ? 147 : go1 ? 48 : humanoid ? 67 : 5,
-    actions: ant ? ANT_PPO_SHAPE.actions : op3 ? 20 : go1 ? 12 : humanoid ? 21 : 1,
-    ...(go1 ? { valueObservations: 123 } : {}),
+    observations: berkeley
+        ? 52
+        : ant
+          ? ANT_PPO_SHAPE.observations
+          : op3
+            ? 147
+            : go1
+              ? 48
+              : humanoid
+                ? 67
+                : 5,
+    actions: berkeley ? 12 : ant ? ANT_PPO_SHAPE.actions : op3 ? 20 : go1 ? 12 : humanoid ? 21 : 1,
+    ...(berkeley ? { valueObservations: 114 } : go1 ? { valueObservations: 123 } : {}),
     policy: [4],
     value: [4],
     trajectories: 1,
@@ -36,6 +47,11 @@ if (layout.valueNormalizer) {
 if (humanoid || go1 || op3 || ant) {
     const output = layout.p.layers.at(-1)!;
     for (let i = 0; i < shape.actions; i++) values[output.bias + i] = (i - 10) * 0.05;
+}
+if (berkeley) {
+    const [hidden, output] = layout.p.layers;
+    values[hidden.weight + 9 * hidden.width] = 1;
+    values[output.weight] = 1;
 }
 writeFileSync(join(dir, "checkpoint-0.bin"), new Uint8Array(values.buffer));
 writeFileSync(
@@ -127,14 +143,14 @@ try {
     const standard = readFileSync(join(dir, "standard.slrl"));
     assert.ok(
         replay.length > HEADER_BYTES &&
-            (go1 || ant
+            (go1 || ant || berkeley
                 ? replay.subarray(HEADER_BYTES).equals(standard.subarray(HEADER_BYTES))
                 : replay.equals(standard)),
         "Replay frames must equal standard CLI on the same checkpoint and seed",
     );
     const count = ant
         ? (replay.length - HEADER_BYTES) / frameBytes(parseHeader(replay))
-        : go1 || op3
+        : go1 || op3 || berkeley
           ? 1200
           : humanoid
             ? 1500

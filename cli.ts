@@ -23,14 +23,23 @@ if (
         target === "humanoid" ||
         target === "go1" ||
         target === "op3" ||
-        target === "ant")
+        target === "ant" ||
+        target === "berkeley-humanoid")
 ) {
     const { loadPolicy } = await import("./src/cpu-policy");
     const { runStandard } = await import("./src/standard");
     const { runStandardHumanoid } = await import("./src/standard-humanoid");
-    const { ANT_RECORD_SHAPE, GO1_RECORD_SHAPE, GO1_RESULT_WORDS, OP3_RECORD_SHAPE, headerBytes } =
-        await import("./src/record");
+    const {
+        ANT_RECORD_SHAPE,
+        BERKELEY_RECORD_SHAPE,
+        GO1_RECORD_SHAPE,
+        GO1_RESULT_WORDS,
+        OP3_RECORD_SHAPE,
+        headerBytes,
+    } = await import("./src/record");
     const { runStandardGo1 } = await import("./src/standard-go1");
+    const { runStandardBerkeley } = await import("./src/standard-berkeley");
+    const { BERKELEY_RESULT } = await import("./src/berkeley-task");
     const { runStandardAnt } = await import("./src/standard-ant");
     const { ANT_RESULT_LAYOUT } = await import("./src/ant-task");
     const { runStandardOp3 } = await import("./src/standard-op3");
@@ -41,17 +50,22 @@ if (
         seed = integer("seed", 0);
     if (seed > 0xffffffff) throw new Error("Seed must fit u32");
     const shape: [number, number, number] | undefined =
-        target === "ant"
-            ? [...ANT_RECORD_SHAPE]
-            : target === "op3"
-              ? [...OP3_RECORD_SHAPE]
-              : target === "go1"
-                ? [...GO1_RECORD_SHAPE]
-                : target === "humanoid"
-                  ? [67, 21, 14]
-                  : undefined;
+        target === "berkeley-humanoid"
+            ? [...BERKELEY_RECORD_SHAPE]
+            : target === "ant"
+              ? [...ANT_RECORD_SHAPE]
+              : target === "op3"
+                ? [...OP3_RECORD_SHAPE]
+                : target === "go1"
+                  ? [...GO1_RECORD_SHAPE]
+                  : target === "humanoid"
+                    ? [67, 21, 14]
+                    : undefined;
     if (
-        (target === "go1" || target === "op3" || target === "ant") &&
+        (target === "go1" ||
+            target === "op3" ||
+            target === "ant" ||
+            target === "berkeley-humanoid") &&
         (policy.shape.observations !== shape?.[0] || policy.shape.actions !== shape[1])
     )
         throw new Error(`Checkpoint dimensions do not match ${target}`);
@@ -60,7 +74,12 @@ if (
     const header = {
         format: shape ? ("shallot-task-1" as const) : ("shallot-cartpole-1" as const),
         ...(shape ? { shape } : {}),
-        ...(target === "go1" || target === "op3" || target === "ant" ? { stepsPerFrame: 1 } : {}),
+        ...(target === "go1" ||
+        target === "op3" ||
+        target === "ant" ||
+        target === "berkeley-humanoid"
+            ? { stepsPerFrame: 1 }
+            : {}),
         worlds: 1,
         hz: 60,
         policy: "deterministic",
@@ -69,28 +88,32 @@ if (
         position: BODY_LAYOUT.position,
         rotation: BODY_LAYOUT.rotation,
         resultBytes:
-            target === "ant"
-                ? ANT_RESULT_LAYOUT.stride * 4
-                : target === "op3"
-                  ? OP3_RESULT.stride * 4
-                  : target === "go1"
-                    ? GO1_RESULT_WORDS * 4
-                    : target === "humanoid"
-                      ? 556
-                      : 60,
+            target === "berkeley-humanoid"
+                ? BERKELEY_RESULT.stride * 4
+                : target === "ant"
+                  ? ANT_RESULT_LAYOUT.stride * 4
+                  : target === "op3"
+                    ? OP3_RESULT.stride * 4
+                    : target === "go1"
+                      ? GO1_RESULT_WORDS * 4
+                      : target === "humanoid"
+                        ? 556
+                        : 60,
     };
     try {
         writeSync(fd, headerBytes({ ...header, complete: false }));
         const standard =
-            target === "ant"
-                ? runStandardAnt
-                : target === "op3"
-                  ? runStandardOp3
-                  : target === "go1"
-                    ? runStandardGo1
-                    : target === "humanoid"
-                      ? runStandardHumanoid
-                      : runStandard;
+            target === "berkeley-humanoid"
+                ? runStandardBerkeley
+                : target === "ant"
+                  ? runStandardAnt
+                  : target === "op3"
+                    ? runStandardOp3
+                    : target === "go1"
+                      ? runStandardGo1
+                      : target === "humanoid"
+                        ? runStandardHumanoid
+                        : runStandard;
         const returns = await standard(policy, episodes, seed, (frame) => {
             writeSync(fd, frame);
         });
@@ -193,7 +216,7 @@ if (
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1|op3|ant> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

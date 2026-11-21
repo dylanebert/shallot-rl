@@ -20,9 +20,19 @@ import {
 } from "@dylanebert/shallot";
 import { CameraViewport, RenderLayers } from "@dylanebert/shallot/rendering";
 import type { MaterialHandle } from "@dylanebert/shallot/standard/rendering";
-import { antModel, go1Model, humanoidModel, op3Model } from "@dylanebert/shallot-gpu-physics/rows";
+import {
+    antModel,
+    berkeleyFootHalfExtents,
+    berkeleyModel,
+    conjugate,
+    go1Model,
+    humanoidModel,
+    op3Model,
+    rotate,
+} from "@dylanebert/shallot-gpu-physics/rows";
 import {
     isAntRecord,
+    isBerkeleyRecord,
     isGo1Record,
     isOp3Record,
     type RecordedWorld,
@@ -92,6 +102,7 @@ export class ReplayScene {
             isGo1Record(header),
             isOp3Record(header),
             isAntRecord(header),
+            isBerkeleyRecord(header),
         );
     }
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
@@ -113,13 +124,15 @@ export class ReplayScene {
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
             const span = this.ant
                 ? Math.max(2.8, (1.95 * tileWidth) / tileHeight)
-                : this.op3
-                  ? Math.max(0.9, (0.68 * tileWidth) / tileHeight)
-                  : this.go1
-                    ? Math.max(2.1, (1.25 * tileWidth) / tileHeight)
-                    : this.humanoid
-                      ? 5.5
-                      : 6.09 * 1.16;
+                : this.berkeley
+                  ? Math.max(1.5, (1.15 * tileWidth) / tileHeight)
+                  : this.op3
+                    ? Math.max(0.9, (0.68 * tileWidth) / tileHeight)
+                    : this.go1
+                      ? Math.max(2.1, (1.25 * tileWidth) / tileHeight)
+                      : this.humanoid
+                        ? 5.5
+                        : 6.09 * 1.16;
             const camera = this.cameras[w];
             world.storage(Camera).size.set(camera, span / 2 / (tileWidth / tileHeight));
             const viewport = world.storage(CameraViewport);
@@ -143,6 +156,7 @@ export class ReplayScene {
         readonly go1 = false,
         readonly op3 = false,
         readonly ant = false,
+        readonly berkeley = false,
     ) {
         // MuJoCo trackcom keeps the camera's qpos0 world-space offset from subtree COM.
         const bodies = this.model.bodies.slice(1);
@@ -168,7 +182,7 @@ export class ReplayScene {
         };
     }
     get joystick(): boolean {
-        return this.go1 || this.op3;
+        return this.go1 || this.op3 || this.berkeley;
     }
     private get walker(): boolean {
         return this.joystick || this.ant;
@@ -212,13 +226,15 @@ export class ReplayScene {
                 // humanoid.xml side: z-up pos=(0,-3,1), xyaxes=(1,0,0,0,1,2).
                 rotation: this.ant
                     ? lookAtRotation(1.5, 2, 1.8, 0, 0.55, 0)
-                    : this.op3
-                      ? lookAtRotation(0.7, 0.46, 0.8, 0, 0, 0)
-                      : this.go1
-                        ? lookAtRotation(0, 0.96, 1.55, 0, 0, 0)
-                        : this.humanoid
-                          ? lookAtRotation(0, 1, 3, 0, 0, 1)
-                          : lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
+                    : this.berkeley
+                      ? lookAtRotation(1, 1.05, 1.25, 0, 0.4, 0)
+                      : this.op3
+                        ? lookAtRotation(0.7, 0.46, 0.8, 0, 0, 0)
+                        : this.go1
+                          ? lookAtRotation(0, 0.96, 1.55, 0, 0, 0)
+                          : this.humanoid
+                            ? lookAtRotation(0, 1, 3, 0, 0, 1)
+                            : lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
             });
         }
         const materials = world.resource(Materials);
@@ -242,16 +258,23 @@ export class ReplayScene {
                           perceptualRoughness: 0.58,
                       }),
                   )
-                : this.op3
+                : this.berkeley
                   ? materials.add(
                         StandardMaterial({
-                            baseColor: [0.16, 0.42, 0.56, 1],
+                            baseColor: [0.19, 0.47, 0.31, 1],
                             perceptualRoughness: 0.58,
                         }),
                     )
-                  : cart;
+                  : this.op3
+                    ? materials.add(
+                          StandardMaterial({
+                              baseColor: [0.16, 0.42, 0.56, 1],
+                              perceptualRoughness: 0.58,
+                          }),
+                      )
+                    : cart;
             const joints =
-                this.op3 || this.ant
+                this.op3 || this.ant || this.berkeley
                     ? materials.add(
                           StandardMaterial({
                               baseColor: [0.065, 0.071, 0.081, 1],
@@ -397,6 +420,7 @@ export class ReplayScene {
         leg: MaterialHandle,
         ground: MaterialHandle,
     ): void {
+        const berkeley = this.berkeley ? berkeleyModel() : undefined;
         const op3 = this.op3 ? op3Model() : undefined;
         const ant = this.ant ? antModel() : undefined;
         const model = go1Model();
@@ -406,7 +430,7 @@ export class ReplayScene {
         const command = materials.add(
             StandardMaterial({ baseColor: [0.66, 0.31, 0.1, 1], emissive: [0.22, 0.09, 0.02] }),
         );
-        const legs = (op3 || ant ? [] : model.slice(1)).map((body, i) => {
+        const legs = (op3 || ant || berkeley ? [] : model.slice(1)).map((body, i) => {
             const end = model[i + 2]?.parent === i + 1 ? model[i + 2].offset : [0, 0, -0.213];
             const length = Math.hypot(...end);
             const radius = i % 3 === 0 ? 0.038 : i % 3 === 1 ? 0.024 : 0.017;
@@ -432,6 +456,29 @@ export class ReplayScene {
                     mesh: meshes.add({
                         name: body.name,
                         ...capsule(radius, Math.max(0, length - radius * 1.6), 8, 4),
+                    }),
+                    rotation: segmentRotation(end[0] / length, end[1] / length, end[2] / length),
+                    position: end.map((x) => x / 2),
+                },
+            ];
+        });
+        const berkeleyJoint =
+            berkeley && meshes.add({ name: "Berkeley hinge", ...jointCylinder(0.033, 0.034) });
+        const berkeleyFoot =
+            berkeley &&
+            meshes.add({ name: "Berkeley foot cylinder", ...jointCylinder(0.027, 0.0325) });
+        const berkeleyLinks = berkeley?.flatMap((body, i) => {
+            if (i === 0) return [];
+            const end = berkeley.find((b) => b.parent === i)?.offset;
+            if (!end) return [];
+            const length = Math.hypot(...end);
+            const radius = length > 0.1 ? 0.028 : 0.021;
+            return [
+                {
+                    body: i + 1,
+                    mesh: meshes.add({
+                        name: body.name,
+                        ...capsule(radius, Math.max(0, length - radius), 8, 4),
                     }),
                     rotation: segmentRotation(end[0] / length, end[1] / length, end[2] / length),
                     position: end.map((x) => x / 2),
@@ -464,7 +511,7 @@ export class ReplayScene {
                 return e;
             };
             this.entities.push(
-                Array.from({ length: (ant?.bodies ?? op3 ?? model).length + 1 }, () => {
+                Array.from({ length: (ant?.bodies ?? berkeley ?? op3 ?? model).length + 1 }, () => {
                     const e = world.create();
                     world.add(e, Transform);
                     return e;
@@ -487,7 +534,7 @@ export class ReplayScene {
             this.lights.push(light);
             world.add(light, Transform);
             world.add(light, PointLight, {
-                intensity: this.op3 || this.ant ? 1600 : 10000,
+                intensity: this.op3 || this.ant || this.berkeley ? 1600 : 10000,
                 range: 4,
                 shadowMapsEnabled: 1,
                 depthBias: 0.005,
@@ -540,6 +587,58 @@ export class ReplayScene {
                 continue;
             }
             this.arrows.push([meshEntity(command), meshEntity(command), meshEntity(command)]);
+            if (berkeley) {
+                const attach = (
+                    body: number,
+                    material: MaterialHandle,
+                    position: number[],
+                    rotation: number[],
+                    mesh?: MeshHandle,
+                    size?: number[],
+                ) => {
+                    const entity = meshEntity(material, mesh);
+                    if (size) t.scale.set(entity, size[0], size[1], size[2]);
+                    this.geometry.push({
+                        entity,
+                        body,
+                        world: w,
+                        position: position.map((x, axis) => x - berkeley[body - 1].center[axis]),
+                        rotation,
+                    });
+                };
+                const identity = [0, 0, 0, 1];
+                attach(1, trunk, [0.01, 0, 0.11], identity, undefined, [0.21, 0.22, 0.29]);
+                for (const [i, body] of berkeley.entries()) {
+                    if (body.hinge)
+                        attach(
+                            i + 1,
+                            leg,
+                            body.anchor,
+                            segmentRotation(...rotate(conjugate(body.localFrame), [0, 0, 1])),
+                            berkeleyJoint,
+                        );
+                    if (body.foot) {
+                        attach(
+                            i + 1,
+                            leg,
+                            [0, 0, 0],
+                            identity,
+                            undefined,
+                            berkeleyFootHalfExtents.map((x) => 2 * x),
+                        );
+                        attach(
+                            i + 1,
+                            leg,
+                            rotate(conjugate(body.localFrame), [0, 0.0430961687, 0.0255]),
+                            segmentRotation(...rotate(conjugate(body.localFrame), [0, 0, 1])),
+                            berkeleyFoot,
+                        );
+                    }
+                }
+                for (const link of berkeleyLinks!)
+                    attach(link.body, trunk, link.position, link.rotation, link.mesh);
+                continue;
+            }
             if (op3) {
                 const attach = (
                     body: number,
@@ -683,9 +782,9 @@ export class ReplayScene {
                 const origin = this.offset(w);
                 transforms.translation.set(
                     this.cameras[w],
-                    origin + x + (this.ant ? 1.5 : this.op3 ? 0.7 : 0),
-                    this.ant ? 2 : this.op3 ? 0.69 : 1.12,
-                    z + (this.ant ? 1.8 : this.op3 ? 0.8 : 1.55),
+                    origin + x + (this.ant ? 1.5 : this.berkeley ? 1 : this.op3 ? 0.7 : 0),
+                    this.ant ? 2 : this.berkeley ? 1.05 : this.op3 ? 0.69 : 1.12,
+                    z + (this.ant ? 1.8 : this.berkeley ? 1.25 : this.op3 ? 0.8 : 1.55),
                 );
                 transforms.translation.set(
                     this.lights[w],

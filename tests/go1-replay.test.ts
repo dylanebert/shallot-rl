@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shallot } from "@dylanebert/shallot/bun";
 import { ANT_RESULT_LAYOUT } from "../src/ant-task";
+import { BERKELEY_RESULT } from "../src/berkeley-task";
 import { OP3_RESULT } from "../src/op3-task";
 import {
     ANT_RECORD_SHAPE,
+    BERKELEY_RECORD_SHAPE,
     GO1_RESULT_WORDS,
     OP3_RECORD_SHAPE,
     recordHeaderFromCounts,
@@ -29,6 +31,7 @@ async function run(args: string[]) {
 }
 
 for (const [task, resultWords, actions, bodies] of [
+    ["Berkeley", BERKELEY_RESULT.stride, BERKELEY_RECORD_SHAPE[1], BERKELEY_RECORD_SHAPE[2]],
     ["Go1", GO1_RESULT_WORDS, 12, 14],
     ["OP3", OP3_RESULT.stride, OP3_RECORD_SHAPE[1], OP3_RECORD_SHAPE[2]],
     ["Ant", ANT_RESULT_LAYOUT.stride, ANT_RECORD_SHAPE[1], ANT_RECORD_SHAPE[2]],

@@ -1,6 +1,7 @@
 import { ANT_PPO_SHAPE } from "./ant-task";
+import { BERKELEY_TASK } from "./berkeley-task";
 import { OP3_EPISODE_STEPS } from "./op3-task";
-import { GO1_PPO_SHAPE, OP3_PPO_SHAPE, type PPOShape } from "./ppo";
+import { BERKELEY_PPO_SHAPE, GO1_PPO_SHAPE, OP3_PPO_SHAPE, type PPOShape } from "./ppo";
 
 export interface TrainingSchedule {
     worlds: number;
@@ -50,6 +51,15 @@ export const ANT_SCHEDULE = joystickSchedule({
     numEvals: 10,
     resetsPerEval: 1,
     shape: ANT_PPO_SHAPE,
+});
+
+export const BERKELEY_SCHEDULE = joystickSchedule({
+    worlds: BERKELEY_PPO_SHAPE.trajectories,
+    requestedSteps: 150_000_000,
+    numEvals: 15,
+    resetsPerEval: 10,
+    rewardHorizon: BERKELEY_TASK.episodeSteps,
+    shape: BERKELEY_PPO_SHAPE,
 });
 
 export const GO1_SCHEDULE = joystickSchedule(go1);

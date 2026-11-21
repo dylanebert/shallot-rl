@@ -1,7 +1,17 @@
 import { antModel, BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { ANT_PPO_SHAPE, ANT_RESULT_LAYOUT } from "./ant-task";
+import { BERKELEY_RESULT, BERKELEY_TASK } from "./berkeley-task";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
 import { OP3_ACTIONS, OP3_OBSERVATIONS, OP3_RESULT, op3Task } from "./op3-task";
+
+export const BERKELEY_RECORD_SHAPE = [
+    BERKELEY_RESULT.observations,
+    BERKELEY_TASK.joints.length,
+    BERKELEY_TASK.physics.bodyCount,
+] as const;
+export function isBerkeleyRecord(header: Pick<RecordHeader, "shape">): boolean {
+    return BERKELEY_RECORD_SHAPE.every((count, i) => header.shape?.[i] === count);
+}
 
 export const ANT_RECORD_SHAPE = [
     ANT_PPO_SHAPE.observations,
@@ -61,15 +71,17 @@ export function recordHeaderFromCounts({
     seed: number;
 }): RecordHeader {
     const shape: [number, number, number] = [
-        actions === ANT_RECORD_SHAPE[1] &&
-        bodies === ANT_RECORD_SHAPE[2] &&
-        resultBytes === ANT_RESULT_LAYOUT.stride * 4
-            ? ANT_RECORD_SHAPE[0]
-            : resultBytes === OP3_RESULT.stride * 4
-              ? OP3_OBSERVATIONS
-              : resultBytes === GO1_RESULT_WORDS * 4
-                ? GO1_RECORD_SHAPE[0]
-                : (resultBytes / 4 - 5) / 2,
+        resultBytes === BERKELEY_RESULT.stride * 4
+            ? BERKELEY_RESULT.observations
+            : actions === ANT_RECORD_SHAPE[1] &&
+                bodies === ANT_RECORD_SHAPE[2] &&
+                resultBytes === ANT_RESULT_LAYOUT.stride * 4
+              ? ANT_RECORD_SHAPE[0]
+              : resultBytes === OP3_RESULT.stride * 4
+                ? OP3_OBSERVATIONS
+                : resultBytes === GO1_RESULT_WORDS * 4
+                  ? GO1_RECORD_SHAPE[0]
+                  : (resultBytes / 4 - 5) / 2,
         actions,
         bodies,
     ];
@@ -77,7 +89,10 @@ export function recordHeaderFromCounts({
     return {
         format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
         ...(cartpole ? {} : { shape }),
-        ...(isGo1Record({ shape }) || isOp3Record({ shape }) || isAntRecord({ shape })
+        ...(isBerkeleyRecord({ shape }) ||
+        isGo1Record({ shape }) ||
+        isOp3Record({ shape }) ||
+        isAntRecord({ shape })
             ? { stepsPerFrame: policy === "ppo" ? numEnvs : 1 }
             : {}),
         worlds,
@@ -117,13 +132,15 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
         header.position !== BODY_LAYOUT.position ||
         header.rotation !== BODY_LAYOUT.rotation ||
         header.resultBytes !==
-            (isAntRecord(header)
-                ? ANT_RESULT_LAYOUT.stride
-                : isOp3Record(header)
-                  ? OP3_RESULT.stride
-                  : isGo1Record(header)
-                    ? GO1_RESULT_WORDS
-                    : (header.shape?.[0] ?? 5) * 2 + 5) *
+            (isBerkeleyRecord(header)
+                ? BERKELEY_RESULT.stride
+                : isAntRecord(header)
+                  ? ANT_RESULT_LAYOUT.stride
+                  : isOp3Record(header)
+                    ? OP3_RESULT.stride
+                    : isGo1Record(header)
+                      ? GO1_RESULT_WORDS
+                      : (header.shape?.[0] ?? 5) * 2 + 5) *
                 4
     )
         throw new Error("Unsupported rollout record");
@@ -166,7 +183,10 @@ export function readFrame(header: RecordHeader, bytes: Uint8Array): RecordedWorl
                 ? { command: floats(result + (observations + 45) * 4, 3) }
                 : isOp3Record(header)
                   ? { command: floats(result + OP3_RESULT.command * 4, 3) }
-                  : {}),
+                  : isBerkeleyRecord(header)
+                    ? // Final observation has the scored command, before renewal or autoreset.
+                      { command: floats(result + (BERKELEY_RESULT.finalObservation + 9) * 4, 3) }
+                    : {}),
             reward: view.getFloat32(result + observations * 8, true),
             episodeStep: view.getUint32(result + observations * 8 + 12, true),
             ended:
