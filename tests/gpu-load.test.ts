@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { competingGpu, parseGpuSample, requireOuterGpuGate } from "../bench/gpu-load";
+import {
+    competingGpu,
+    parseGpuSample,
+    requireOuterGpuGate,
+    usesExclusiveDeviceGate,
+} from "../bench/gpu-load";
 
 test("headless delegation requires a live supervisor command and lock contract", () => {
     expect(() =>
@@ -50,4 +55,11 @@ test("malformed pmon metrics fail rather than qualifying an unreadable monitor",
     expect(() => parseGpuSample(row("22", "101"))).toThrow();
     expect(() => parseGpuSample("GPU process monitoring is not supported")).toThrow();
     expect(() => parseGpuSample(row("22", "7").replace("15:03:05 0", "15:03:05 1"))).toThrow();
+});
+
+test("every dylan-gpu-<n> A10G workspace takes the exclusive device gate, and no other host does", () => {
+    for (const host of ["dylan-gpu", "dylan-gpu-2", "dylan-gpu-3", "dylan-gpu-12"])
+        expect(usesExclusiveDeviceGate(host)).toBe(true);
+    for (const host of ["dylan-sandbox", "dylan-judge", "dylan-gpu-x", "my-dylan-gpu"])
+        expect(usesExclusiveDeviceGate(host)).toBe(false);
 });
