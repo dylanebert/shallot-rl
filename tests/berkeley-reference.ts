@@ -41,6 +41,14 @@ export interface BerkeleyHistory {
     contact: Feet<boolean>;
 }
 
+// Joystick evaluates observations and reward with the old phase, then
+// advances it even on done. The default wrapper replaces data/obs, not info.
+export function berkeleyAdvancePhase(phase: Feet<number>, frequency: number): Feet<number> {
+    const turn = 2 * Math.PI;
+    const advance = (p: number) => ((p + (turn * frequency) / 60 + Math.PI) % turn) - Math.PI;
+    return [advance(phase[0]), advance(phase[1])];
+}
+
 // The wrapper keeps joystick info on both fall and timeout; only the
 // joystick's own termination clears command age before the next step.
 export function berkeleyCommandClock(age: number, fallen: boolean) {

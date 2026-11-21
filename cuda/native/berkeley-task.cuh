@@ -115,14 +115,14 @@ __device__ void reset(Buffers b, unsigned i, History& h, const Params& p, bool a
     }
     const auto v = V{uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity)};
     const auto spin = rotate(rotation[0], V{uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity)});
-    h.frequency = uniform(h, p.frequency[0], p.frequency[1]);
-    for (int k = 0; k < 2; ++k) h.phase[k] = p.initialPhase[k];
     for (int k = 0; k < 2; ++k) {
         h.air[k] = h.peak[k] = 0;
         h.contact[k] = false;
     }
     for (int k = 0; k < actions; ++k) h.action[k] = h.force[k] = 0;
     if (!automatic) {
+        h.frequency = uniform(h, p.frequency[0], p.frequency[1]);
+        for (int k = 0; k < 2; ++k) h.phase[k] = p.initialPhase[k];
         command(h, p);
         h.pushInterval = uint32_t(round(uniform(h, p.pushInterval[0], p.pushInterval[1]) / p.dt));
     }
@@ -269,15 +269,17 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         ++h.renewals;
     }
     if (out.terminated) h.commandStep = 0;
+    for (int k = 0; k < 2; ++k) {
+        h.phase[k] = fmod(h.phase[k] + 2*pi*h.frequency*p.dt + pi, 2*pi) - pi;
+    }
     if (out.terminated || out.truncated) {
-        // Playground preserves task clocks across wrapper resets. Unlike its
-        // cached data/obs, we draw fresh physics and restart motion history.
+        // Keep joystick clocks and gait state, but draw fresh physics and
+        // clear action and contact history rather than restoring cached data/obs.
         reset(b, i, h, p, true);
         ++h.resets;
     } else {
         b.mask[i] = 0;
         for (int k = 0; k < 2; ++k) {
-            h.phase[k] = fmod(h.phase[k] + 2*pi*h.frequency*p.dt + pi, 2*pi) - pi;
             h.contact[k] = s.contact[k];
             if (s.contact[k]) h.air[k] = h.peak[k] = 0;
         }

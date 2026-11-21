@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { BERKELEY_RESULT as R } from "@dylanebert/shallot-rl/tasks";
 import {
     type BerkeleyHistory,
+    berkeleyAdvancePhase,
     berkeleyCommandClock,
     berkeleyPushDue,
     berkeleyReference,
@@ -36,10 +37,10 @@ class Stream {
     }
     reset(automatic = false) {
         for (let i = 0; i < 21; i++) this.draw();
-        this.frequency = 1.25 + 0.25 * this.draw();
+        if (!automatic) this.frequency = 1.25 + 0.25 * this.draw();
         this.history = {
             command: automatic ? this.history.command : this.command(),
-            phase: [0, Math.PI],
+            phase: automatic ? this.history.phase : [0, Math.PI],
             lastAction: Array(12).fill(0),
             air: [0, 0],
             peak: [0, 0],
@@ -113,6 +114,8 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
             let controlled = pre;
             if (t === 0) {
                 // World 0 crosses a timeout and a fall before its push.
+                // Each reset row checks advanced phase; the following
+                // transitions check that the original cadence still drives it.
                 // Worlds 0 and 1 renew on a fall and timeout respectively;
                 // world 2 renews after a timeout, and world 3 falls just
                 // before renewal and must restart its command clock.
@@ -207,6 +210,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                     s.history.command = s.command();
                     events[3 * w]++;
                 }
+                s.history.phase = berkeleyAdvancePhase(s.history.phase, s.frequency);
                 if (result.terminated || result.truncated) {
                     events[3 * w + 2]++;
                     seenDone ||= result.terminated;
@@ -229,12 +233,9 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 } else {
                     compare(float, base + R.observation, result.policy, `${label} live actor`);
                     compare(float, base + R.valueObservation, result.value, `${label} live critic`);
-                    const advance = (p: number) =>
-                        ((p + (2 * Math.PI * s.frequency) / 60 + Math.PI) % (2 * Math.PI)) -
-                        Math.PI;
                     s.history = {
                         command: s.history.command,
-                        phase: [advance(s.history.phase[0]), advance(s.history.phase[1])],
+                        phase: s.history.phase,
                         lastAction: action,
                         air: result.nextAir,
                         peak: result.nextPeak,
