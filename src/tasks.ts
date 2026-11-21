@@ -1,3 +1,4 @@
+export { ANT_RESULT_LAYOUT, antTask } from "./ant-task";
 export { CARTPOLE_RANDOM, CARTPOLE_RESULT_LAYOUT, CARTPOLE_TASK } from "./cartpole-task";
 export { GO1_HISTORY_LAYOUT, GO1_RESULT_LAYOUT } from "./go1-layout";
 export { GO1_TASK } from "./go1-task";

@@ -1,3 +1,4 @@
+export { CudaAntTask } from "./ant-task";
 export { CudaCartpoleTask } from "./cartpole-task";
 export { CudaGo1Task } from "./go1-task";
 export { CudaHumanoidTask } from "./humanoid-task";
