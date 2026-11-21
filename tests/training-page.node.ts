@@ -10,10 +10,11 @@ import { curvePoints, series, trainingPoints } from "../web/curves";
 const dir = mkdtempSync(join(tmpdir(), "training-page-"));
 const task = process.argv[3];
 const humanoid = task === "humanoid",
-    go1 = task === "go1";
+    go1 = task === "go1",
+    op3 = task === "op3";
 const shape = {
-    observations: go1 ? 48 : humanoid ? 67 : 5,
-    actions: go1 ? 12 : humanoid ? 21 : 1,
+    observations: op3 ? 147 : go1 ? 48 : humanoid ? 67 : 5,
+    actions: op3 ? 20 : go1 ? 12 : humanoid ? 21 : 1,
     ...(go1 ? { valueObservations: 123 } : {}),
     policy: [4],
     value: [4],
@@ -29,7 +30,7 @@ if (layout.valueNormalizer) {
     const { deviation, size } = layout.valueNormalizer;
     values.fill(1, deviation, deviation + size);
 }
-if (humanoid || go1) {
+if (humanoid || go1 || op3) {
     const output = layout.p.layers.at(-1)!;
     for (let i = 0; i < shape.actions; i++) values[output.bias + i] = (i - 10) * 0.05;
 }
@@ -72,17 +73,20 @@ for (const [key] of series) {
     );
 }
 const bun = process.argv[2];
-const server = spawn(bun, ["cli.ts", "watch", dir, "--port", "3015"], {
+const server = spawn(bun, ["cli.ts", "watch", dir, "--port", "0"], {
     stdio: ["ignore", "pipe", "inherit"],
 });
 try {
-    await new Promise<void>((resolve, reject) => {
+    const url = await new Promise<string>((resolve, reject) => {
+        let output = "";
         server.stdout.on("data", (chunk) => {
-            if (String(chunk).includes("http")) resolve();
+            output += chunk;
+            const address = output.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
+            if (address) resolve(address);
         });
         server.on("exit", (code) => reject(new Error(`Server exited ${code}`)));
     });
-    const response = await fetch("http://127.0.0.1:3015/replay", {
+    const response = await fetch(`${url}replay`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ checkpoint: "checkpoint-0.bin", seed: 17 }),
@@ -92,7 +96,7 @@ try {
     const chunks: Buffer[] = [];
     let offset = 0;
     while (true) {
-        const response = await fetch(`http://127.0.0.1:3015/record?replay=${id}&offset=${offset}`);
+        const response = await fetch(`${url}record?replay=${id}&offset=${offset}`);
         const chunk = Buffer.from(await response.arrayBuffer());
         chunks.push(chunk);
         offset += chunk.length;
@@ -122,20 +126,20 @@ try {
         go1 ? replay.subarray(256).equals(standard.subarray(256)) : replay.equals(standard),
         "Replay frames must equal standard CLI on the same checkpoint and seed",
     );
-    const count = go1 ? 1200 : humanoid ? 1500 : 600;
-    if (go1) {
+    const count = go1 || op3 ? 1200 : humanoid ? 1500 : 600;
+    if (go1 || op3) {
         const start = 256;
         const header = JSON.parse(replay.subarray(0, start).toString());
-        assert.deepEqual(header.shape, [48, 12, 14]);
+        assert.deepEqual(header.shape, op3 ? [147, 20, 22] : [48, 12, 14]);
         assert.equal(header.seed, 17);
-        const bodyBytes = 14 * header.bodyStride * 4;
-        const stride = bodyBytes + 12 * 4 + header.resultBytes;
+        const bodyBytes = header.shape[2] * header.bodyStride * 4;
+        const stride = bodyBytes + header.shape[1] * 4 + header.resultBytes;
         assert.equal(replay.length, start + count * stride);
         assert.ok(
             !replay
                 .subarray(start, start + bodyBytes)
                 .equals(replay.subarray(start + stride, start + stride + bodyBytes)),
-            "Go1 replay advances standard physics",
+            `${task} replay advances standard physics`,
         );
     }
     console.log(

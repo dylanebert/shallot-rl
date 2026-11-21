@@ -122,6 +122,9 @@ for (const scale of [1, 1.83])
                         );
                         expected.push(ref);
                         const o = i * R.stride;
+                        h.next.command.forEach((value, j) => {
+                            compare("scored command", actual[o + R.command + j], value);
+                        });
                         for (let j = 0; j < OP3_OBSERVATIONS; ++j)
                             compare(
                                 "final observation",

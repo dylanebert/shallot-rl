@@ -70,6 +70,9 @@ export class CudaOp3Task {
     readonly params: ReturnType<typeof op3Task>;
     readonly resultLayout = OP3_RESULT;
     readonly actionWidth = OP3_ACTIONS;
+    get bodyCount() {
+        return this.params.physics.bodyCount;
+    }
     private readonly addon: Addon;
     private actions?: bigint;
     private results?: bigint;

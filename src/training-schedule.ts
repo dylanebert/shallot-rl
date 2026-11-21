@@ -1,4 +1,5 @@
-import { GO1_PPO_SHAPE, type PPOShape } from "./ppo";
+import { OP3_EPISODE_STEPS } from "./op3-task";
+import { GO1_PPO_SHAPE, OP3_PPO_SHAPE, type PPOShape } from "./ppo";
 
 export interface TrainingSchedule {
     worlds: number;
@@ -28,13 +29,26 @@ const go1 = {
     rewardHorizon: 1200,
     shape: GO1_PPO_SHAPE,
 } as const;
-const updatesPerReset = Math.ceil(
-    go1.requestedSteps /
-        ((go1.numEvals - 1) * go1.resetsPerEval * go1.shape.trajectories * go1.shape.steps),
-);
+function joystickSchedule<
+    T extends {
+        requestedSteps: number;
+        numEvals: number;
+        resetsPerEval: number;
+        shape: PPOShape;
+    },
+>(config: T) {
+    const { requestedSteps, numEvals, resetsPerEval, shape } = config;
+    const resets = (numEvals - 1) * resetsPerEval;
+    const updatesPerReset = Math.ceil(requestedSteps / (resets * shape.trajectories * shape.steps));
+    return { ...config, updatesPerReset, iterations: resets * updatesPerReset };
+}
 
-export const GO1_SCHEDULE = {
-    ...go1,
-    updatesPerReset,
-    iterations: (go1.numEvals - 1) * go1.resetsPerEval * updatesPerReset,
-};
+export const GO1_SCHEDULE = joystickSchedule(go1);
+export const OP3_SCHEDULE = joystickSchedule({
+    worlds: OP3_PPO_SHAPE.trajectories,
+    requestedSteps: 100_000_000,
+    numEvals: 10,
+    resetsPerEval: 10,
+    rewardHorizon: OP3_EPISODE_STEPS,
+    shape: OP3_PPO_SHAPE,
+});

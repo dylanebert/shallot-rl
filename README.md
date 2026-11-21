@@ -14,6 +14,6 @@ bun run cli standard cartpole --checkpoint /path/to/checkpoint.bin --record stan
 bun run cli watch standard.slrl
 ```
 
-In Go1 replays, the gold arrow shows the target ground velocity and the turn readout shows the target yaw rate.
+In Go1 and OP3 replays, the gold arrow shows the target ground velocity and the turn readout shows the target yaw rate.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

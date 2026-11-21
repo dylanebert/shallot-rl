@@ -13,37 +13,47 @@ function flag(name: string, fallback: string): string {
 }
 function integer(name: string, fallback: number): number {
     const value = Number(flag(name, String(fallback)));
-    if (!Number.isSafeInteger(value) || value < (name === "seed" ? 0 : 1))
+    if (!Number.isSafeInteger(value) || value < (name === "seed" || name === "port" ? 0 : 1))
         throw new Error(`Invalid --${name}`);
     return value;
 }
 if (
     command === "standard" &&
-    (target === "cartpole" || target === "humanoid" || target === "go1")
+    (target === "cartpole" || target === "humanoid" || target === "go1" || target === "op3")
 ) {
     const { loadPolicy } = await import("./src/cpu-policy");
     const { runStandard } = await import("./src/standard");
     const { runStandardHumanoid } = await import("./src/standard-humanoid");
-    const { GO1_RECORD_SHAPE, GO1_RESULT_WORDS, headerBytes } = await import("./src/record");
+    const { GO1_RECORD_SHAPE, GO1_RESULT_WORDS, OP3_RECORD_SHAPE, headerBytes } = await import(
+        "./src/record"
+    );
     const { runStandardGo1 } = await import("./src/standard-go1");
+    const { runStandardOp3 } = await import("./src/standard-op3");
+    const { OP3_RESULT } = await import("./src/op3-task");
     const { BODY_LAYOUT } = await import("@dylanebert/shallot-gpu-physics");
     const policy = await loadPolicy(flag("checkpoint", ""));
     const episodes = integer("episodes", 1),
         seed = integer("seed", 0);
     if (seed > 0xffffffff) throw new Error("Seed must fit u32");
     const shape: [number, number, number] | undefined =
-        target === "go1" ? [...GO1_RECORD_SHAPE] : target === "humanoid" ? [67, 21, 14] : undefined;
+        target === "op3"
+            ? [...OP3_RECORD_SHAPE]
+            : target === "go1"
+              ? [...GO1_RECORD_SHAPE]
+              : target === "humanoid"
+                ? [67, 21, 14]
+                : undefined;
     if (
-        target === "go1" &&
+        (target === "go1" || target === "op3") &&
         (policy.shape.observations !== shape?.[0] || policy.shape.actions !== shape[1])
     )
-        throw new Error("Expected a Go1 checkpoint");
+        throw new Error(`Expected ${target === "go1" ? "a Go1" : "an OP3"} checkpoint`);
     const file = flag("record", "standard.slrl");
     const fd = openSync(file, "wx");
     const header = {
         format: shape ? ("shallot-task-1" as const) : ("shallot-cartpole-1" as const),
         ...(shape ? { shape } : {}),
-        ...(target === "go1" ? { stepsPerFrame: 1 } : {}),
+        ...(target === "go1" || target === "op3" ? { stepsPerFrame: 1 } : {}),
         worlds: 1,
         hz: 60,
         policy: "deterministic",
@@ -51,16 +61,25 @@ if (
         bodyStride: BODY_LAYOUT.stride,
         position: BODY_LAYOUT.position,
         rotation: BODY_LAYOUT.rotation,
-        resultBytes: target === "go1" ? GO1_RESULT_WORDS * 4 : target === "humanoid" ? 556 : 60,
+        resultBytes:
+            target === "op3"
+                ? OP3_RESULT.stride * 4
+                : target === "go1"
+                  ? GO1_RESULT_WORDS * 4
+                  : target === "humanoid"
+                    ? 556
+                    : 60,
     };
     try {
         writeSync(fd, headerBytes({ ...header, complete: false }));
         const standard =
-            target === "go1"
-                ? runStandardGo1
-                : target === "humanoid"
-                  ? runStandardHumanoid
-                  : runStandard;
+            target === "op3"
+                ? runStandardOp3
+                : target === "go1"
+                  ? runStandardGo1
+                  : target === "humanoid"
+                    ? runStandardHumanoid
+                    : runStandard;
         const returns = await standard(policy, episodes, seed, (frame) => {
             writeSync(fd, frame);
         });
@@ -163,7 +182,7 @@ if (
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1|op3> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

@@ -10,7 +10,14 @@ import {
 } from "@dylanebert/shallot";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
 import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
-import { frameBytes, HEADER_BYTES, isGo1Record, parseHeader, readFrame } from "../src/record";
+import {
+    frameBytes,
+    HEADER_BYTES,
+    isGo1Record,
+    isOp3Record,
+    parseHeader,
+    readFrame,
+} from "../src/record";
 import { ReplayScene } from "../src/replay";
 
 await setupGlobals();
@@ -20,6 +27,8 @@ const header = parseHeader(bytes);
 const size = frameBytes(header);
 const humanoid = header.shape?.[0] === 67;
 const go1 = isGo1Record(header);
+const op3 = isOp3Record(header);
+const [observations, actions, bodies] = header.shape ?? [5, 1, 3];
 const scene = ReplayScene.forRecord(header);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
 function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createApp>>): void {
@@ -41,8 +50,8 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
     }
 }
 try {
-    if (!humanoid && !go1) checkFraming(scene, app);
-    for (const worlds of go1 ? [] : [1, 8]) {
+    if (!humanoid && !go1 && !op3) checkFraming(scene, app);
+    for (const worlds of go1 || op3 ? [] : [1, 8]) {
         const otherScene = new ReplayScene(worlds);
         const otherApp = await createApp({
             defaults: false,
@@ -64,7 +73,7 @@ try {
             header.worlds * 14,
             "trunk, nose and twelve links per dog",
         );
-    } else
+    } else if (!op3)
         console.log(
             "Node: one camera per tile, full travel fills width with margin (1, 2, 8 worlds)",
         );
@@ -75,24 +84,25 @@ try {
         app.world.step(1 / 60);
         const transform = app.world.storage(Transform);
         for (let w = 0; w < header.worlds; w++) {
-            if (go1) {
+            if (go1 || op3) {
                 const result =
                     offset +
-                    header.worlds * (14 * header.bodyStride + 12) * 4 +
+                    header.worlds * (bodies * header.bodyStride + actions) * 4 +
                     w * header.resultBytes;
                 const target = Array.from({ length: 3 }, (_, i) =>
-                    bytes.readFloatLE(result + (48 + 45 + i) * 4),
+                    bytes.readFloatLE(result + ((op3 ? 2 * observations + 28 : 48 + 45) + i) * 4),
                 );
                 assert.deepEqual(frame[w].command, target, `frame ${count}, world ${w} command`);
             }
-            for (let b = 0; b < (header.shape?.[2] ?? 3); b++) {
+            for (let b = 0; b < bodies; b++) {
                 const entity = scene.entities[w][b];
-                const base = offset + (w * 14 + b) * header.bodyStride * 4;
+                const base = offset + (w * bodies + b) * header.bodyStride * 4;
                 const read = (field: number, n: number) =>
                     Array.from({ length: n }, (_, i) => bytes.readFloatLE(base + (field + i) * 4));
-                const expected = go1
-                    ? { position: read(header.position, 3), rotation: read(header.rotation, 4) }
-                    : frame[w].poses[b];
+                const expected =
+                    go1 || op3
+                        ? { position: read(header.position, 3), rotation: read(header.rotation, 4) }
+                        : frame[w].poses[b];
                 assert.deepEqual(
                     [
                         transform.translation.x.get(entity),

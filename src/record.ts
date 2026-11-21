@@ -1,5 +1,15 @@
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
+import { OP3_ACTIONS, OP3_OBSERVATIONS, OP3_RESULT, op3Task } from "./op3-task";
+
+export const OP3_RECORD_SHAPE = [
+    OP3_OBSERVATIONS,
+    OP3_ACTIONS,
+    op3Task().physics.bodyCount,
+] as const;
+export function isOp3Record(header: Pick<RecordHeader, "shape">): boolean {
+    return OP3_RECORD_SHAPE.every((count, i) => header.shape?.[i] === count);
+}
 
 export const HEADER_BYTES = 256;
 export const GO1_RECORD_SHAPE = [GO1_RESULT_LAYOUT.observations, 12, 14] as const;
@@ -41,7 +51,11 @@ export function recordHeaderFromCounts({
     seed: number;
 }): RecordHeader {
     const shape: [number, number, number] = [
-        resultBytes === GO1_RESULT_WORDS * 4 ? GO1_RECORD_SHAPE[0] : (resultBytes / 4 - 5) / 2,
+        resultBytes === OP3_RESULT.stride * 4
+            ? OP3_OBSERVATIONS
+            : resultBytes === GO1_RESULT_WORDS * 4
+              ? GO1_RECORD_SHAPE[0]
+              : (resultBytes / 4 - 5) / 2,
         actions,
         bodies,
     ];
@@ -49,7 +63,9 @@ export function recordHeaderFromCounts({
     return {
         format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
         ...(cartpole ? {} : { shape }),
-        ...(isGo1Record({ shape }) ? { stepsPerFrame: policy === "ppo" ? numEnvs : 1 } : {}),
+        ...(isGo1Record({ shape }) || isOp3Record({ shape })
+            ? { stepsPerFrame: policy === "ppo" ? numEnvs : 1 }
+            : {}),
         worlds,
         hz: 60,
         policy,
@@ -87,7 +103,12 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
         header.position !== BODY_LAYOUT.position ||
         header.rotation !== BODY_LAYOUT.rotation ||
         header.resultBytes !==
-            (isGo1Record(header) ? GO1_RESULT_WORDS : (header.shape?.[0] ?? 5) * 2 + 5) * 4
+            (isOp3Record(header)
+                ? OP3_RESULT.stride
+                : isGo1Record(header)
+                  ? GO1_RESULT_WORDS
+                  : (header.shape?.[0] ?? 5) * 2 + 5) *
+                4
     )
         throw new Error("Unsupported rollout record");
     return header;
@@ -100,7 +121,7 @@ export interface RecordedWorld {
     poses: { position: number[]; rotation: number[] }[];
     action: number;
     actions?: number[];
-    /** Go1's body-local forward, left and yaw velocity targets for this transition. */
+    /** Body-local forward, left and yaw velocity targets for this transition. */
     command?: number[];
     reward: number;
     episodeStep: number;
@@ -127,7 +148,9 @@ export function readFrame(header: RecordHeader, bytes: Uint8Array): RecordedWorl
             ...(header.shape ? { actions: floats(bodyBytes + w * actions * 4, actions) } : {}),
             ...(isGo1Record(header)
                 ? { command: floats(result + (observations + 45) * 4, 3) }
-                : {}),
+                : isOp3Record(header)
+                  ? { command: floats(result + OP3_RESULT.command * 4, 3) }
+                  : {}),
             reward: view.getFloat32(result + observations * 8, true),
             episodeStep: view.getUint32(result + observations * 8 + 12, true),
             ended:

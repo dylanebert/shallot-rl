@@ -11,6 +11,7 @@ import {
 export const OP3_ACTIONS = OP3_HOME.length;
 export const OP3_FRAME = 9 + 2 * OP3_ACTIONS;
 export const OP3_OBSERVATIONS = 3 * OP3_FRAME;
+export const OP3_EPISODE_STEPS = 1200;
 
 const reward = 2 * OP3_OBSERVATIONS;
 const scaledTerms = reward + 4;
@@ -24,7 +25,8 @@ export const OP3_RESULT = {
     steps: reward + 3,
     scaledTerms,
     rawTerms: scaledTerms + 12,
-    stride: scaledTerms + 24,
+    command: scaledTerms + 24,
+    stride: scaledTerms + 27,
 } as const;
 
 /** Playground Op3Joystick at d59156e0, with the port's 60 Hz step. */
@@ -35,7 +37,7 @@ export function op3Task(scale = 1) {
     return {
         hz,
         dt: 1 / hz,
-        episodeSteps: Math.round(20 * f.time * hz),
+        episodeSteps: Math.round(OP3_EPISODE_STEPS * f.time),
         actionScale: 0.3,
         controlBound: OP3_CONTROL,
         command: {

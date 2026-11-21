@@ -52,7 +52,7 @@ const rows = (text: string) =>
         .map((line) => JSON.parse(line));
 async function updateRun() {
     run = await (await fetch("/run", { cache: "no-store" })).json();
-    if (!run && !scene.go1) return;
+    if (!run && !scene.joystick) return;
     const points = run ? trainingPoints(run.metrics, run.evaluations, series[0][0]) : [];
     const checkpoints: string[] = run?.checkpoints ?? [];
     end = Math.max(
@@ -135,7 +135,7 @@ function markStep() {
     marker.style.left = `calc(24px + (100% - 48px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
     if (!run) {
-        if (scene.go1) readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
+        if (scene.joystick) readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
         return;
     }
     const evaluation = rows(run.evaluations)
@@ -159,7 +159,7 @@ function markStep() {
     context.className = "readout-context";
     context.textContent =
         `reward / step · ${compact(shownStep)} steps` +
-        (run.complete || scene.go1
+        (run.complete || scene.joystick
             ? ""
             : ` · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
     readout.replaceChildren(primary, context);
@@ -174,7 +174,7 @@ async function poll() {
         app = await runApp({ plugins: [next.plugin] });
         scene = next;
         const canvas = el<HTMLCanvasElement>("canvas");
-        if (scene.go1) {
+        if (scene.joystick) {
             for (let w = 0; w < scene.worlds; w++) {
                 const label = document.createElement("span");
                 label.className = "go1-command";

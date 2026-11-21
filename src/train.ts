@@ -4,9 +4,14 @@ import { assertFiniteEvaluation, assertFiniteTrainingState } from "./checkpoint"
 import { evaluationProgress } from "./evaluation-progress";
 import { PPO_DEFAULTS, ppoLayout } from "./ppo";
 import { headerBytes } from "./record";
-import { CARTPOLE, GO1, HUMANOID, type Task } from "./task";
+import { CARTPOLE, GO1, HUMANOID, OP3, type Task } from "./task";
 import type { TrainingBackendFactory } from "./training-backend";
-import { GO1_SCHEDULE, LEGACY_SCHEDULE, type TrainingSchedule } from "./training-schedule";
+import {
+    GO1_SCHEDULE,
+    LEGACY_SCHEDULE,
+    OP3_SCHEDULE,
+    type TrainingSchedule,
+} from "./training-schedule";
 
 export async function train(
     seed: number,
@@ -182,8 +187,8 @@ export async function train(
 
 export async function trainCommand(args: string[], createBackend: TrainingBackendFactory) {
     const [target, ...flags] = args;
-    if (target !== "cartpole" && target !== "humanoid" && target !== "go1")
-        throw new Error("Expected a training task: cartpole, humanoid or go1");
+    if (target !== "cartpole" && target !== "humanoid" && target !== "go1" && target !== "op3")
+        throw new Error("Expected a training task: cartpole, humanoid, go1 or op3");
     const options = new Map<string, string>();
     for (let i = 0; i < flags.length; i += 2) {
         const [name, value] = [flags[i], flags[i + 1]];
@@ -214,11 +219,19 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
     )
         throw new Error("Threshold must be between zero and one");
-    const schedule = target === "go1" ? GO1_SCHEDULE : LEGACY_SCHEDULE;
+    const schedule =
+        target === "op3" ? OP3_SCHEDULE : target === "go1" ? GO1_SCHEDULE : LEGACY_SCHEDULE;
     const iterations = integer("iterations", schedule.iterations);
     if (iterations > schedule.iterations)
         throw new Error(`Iterations must be at most ${schedule.iterations}`);
-    const task = target === "go1" ? GO1 : target === "humanoid" ? HUMANOID : CARTPOLE;
+    const task =
+        target === "op3"
+            ? OP3
+            : target === "go1"
+              ? GO1
+              : target === "humanoid"
+                ? HUMANOID
+                : CARTPOLE;
     await train(
         seed,
         flag("out", `${target}-${seed}-${Date.now()}`),

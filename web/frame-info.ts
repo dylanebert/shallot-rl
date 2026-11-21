@@ -1,4 +1,4 @@
-import { isGo1Record, type RecordedWorld, type RecordHeader } from "../src/record";
+import { isGo1Record, isOp3Record, type RecordedWorld, type RecordHeader } from "../src/record";
 
 export const FRAMES_PER_ITERATION = 480;
 export const STEPS_PER_ITERATION = 983040;
@@ -17,7 +17,7 @@ export function frameAtStep(
 }
 
 export function taskTitle(header: Pick<RecordHeader, "shape">): string {
-    return `${isGo1Record(header) ? "Go1JoystickFlatTerrain" : header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
+    return `${isOp3Record(header) ? "Op3Joystick" : isGo1Record(header) ? "Go1JoystickFlatTerrain" : header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
 }
 
 /** Training resets between iterations; an episode can also end inside one. */

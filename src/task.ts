@@ -2,6 +2,7 @@ import { CARTPOLE_TASK } from "./cartpole-task";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
 import { GO1_TASK } from "./go1-task";
 import { HUMANOID_TASK } from "./humanoid-task";
+import { OP3_ACTIONS, OP3_EPISODE_STEPS, OP3_OBSERVATIONS } from "./op3-task";
 import { GO1_RECORD_SHAPE } from "./record";
 
 /** Packed results: observation, final observation, reward, terminated, truncated,
@@ -39,4 +40,10 @@ export const GO1: Task = {
     },
     actions: GO1_RECORD_SHAPE[1],
     episodeLength: GO1_TASK.episodeSteps,
+};
+
+export const OP3: Task = {
+    observations: OP3_OBSERVATIONS,
+    actions: OP3_ACTIONS,
+    episodeLength: OP3_EPISODE_STEPS,
 };

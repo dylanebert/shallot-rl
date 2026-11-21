@@ -18,7 +18,7 @@ struct Params {
 struct Result {
     float observation[observations], finalObservation[observations], reward;
     uint32_t terminated, truncated, steps;
-    float scaledTerms[terms], rawTerms[terms];
+    float scaledTerms[terms], rawTerms[terms], command[3];
 };
 struct History {
     uint32_t rng, episode, age;
@@ -116,6 +116,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     const auto up=gravity(w), g=gyro(w), v=w.velocity(1,V{});
     const auto local=rotateQ(humanoid::inverse(w.q(1)),v), spin=w.spin(1);
     const auto cmd=vec<double>(h.command);
+    for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
     bool done=up.z<p.fallUp || w.point(1,V{}).y<p.fallHeight;
     double t[terms]{}, force2=0, effort=0;
     t[0]=exp(-(sq(cmd.x-local.x)+sq(cmd.y-local.y))/p.linearSigma);
@@ -195,7 +196,7 @@ napi_value create(napi_env env,napi_callback_info info) {
     field(env,a[2],"observations",observations);
 #define R(k) field(env,a[2],#k,offsetof(Result,k)/4)
     R(observation); R(finalObservation); R(reward); R(terminated); R(truncated); R(steps);
-    R(scaledTerms); R(rawTerms);
+    R(scaledTerms); R(rawTerms); R(command);
 #undef R
     field(env,a[3],"stride",sizeof(Params)/8);
 #define P(k) field(env,a[3],#k,offsetof(Params,k)/8)

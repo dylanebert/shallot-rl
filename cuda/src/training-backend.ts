@@ -14,10 +14,10 @@ import { CudaGo1Task } from "./go1-task";
 import { CudaHumanoidTask } from "./humanoid-task";
 import { CUDALearner } from "./learner";
 import { native } from "./native";
-import type { CudaOp3Task } from "./op3-task";
+import { CudaOp3Task } from "./op3-task";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
-type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask | CudaBerkeleyTask;
+type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask | CudaBerkeleyTask | CudaOp3Task;
 const requiresCritic = (env: CudaTask): env is CudaGo1Task | CudaBerkeleyTask =>
     env instanceof CudaGo1Task || env instanceof CudaBerkeleyTask;
 
@@ -71,11 +71,7 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(
-    task: CudaTask | CudaOp3Task | CudaAntTask,
-    seed: number,
-    deterministic = false,
-) {
+export function createEvaluator(task: CudaTask | CudaAntTask, seed: number, deterministic = false) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;
@@ -154,7 +150,8 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         task !== "go1" &&
         task !== "cartpole" &&
         task !== "humanoid" &&
-        task !== "berkeley-humanoid"
+        task !== "berkeley-humanoid" &&
+        task !== "op3"
     )
         throw new Error(`Unsupported CUDA training task: ${task}`);
     if (
@@ -191,6 +188,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
     };
     const Environment = {
         go1: CudaGo1Task,
+        op3: CudaOp3Task,
         cartpole: CudaCartpoleTask,
         humanoid: CudaHumanoidTask,
         "berkeley-humanoid": CudaBerkeleyTask,
@@ -229,7 +227,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
                 const args = { ...fields, step, counter: draw.counter };
                 if (requiresCritic(env)) env.captureValueInto(step, steps, shard);
                 learner.rolloutBefore(args);
-                if (requiresCritic(env)) env.step(recorder.capture);
+                if (requiresCritic(env) || env instanceof CudaOp3Task) env.step(recorder.capture);
                 else {
                     env.step();
                     recorder.capture();
