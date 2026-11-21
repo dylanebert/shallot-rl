@@ -5,7 +5,7 @@
     "": {
       "name": "@dylanebert/shallot-rl",
       "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#1c6dbe1e13b4352318395fd82a74fe43242f6f70",
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#c25b8b4e65f61a81b2681101bb1d026090523556",
       },
       "devDependencies": {
         "@biomejs/biome": "^2.5.13",
@@ -61,7 +61,7 @@
 
     "@dylanebert/shallot": ["@dylanebert/shallot@0.10.3", "", { "dependencies": { "@types/node": "^26.6.5", "@webgpu/types": "^0.1.74", "unplugin-typegpu": "~0.12.6" }, "peerDependencies": { "playwright": "^1.64.1", "typegpu": "~0.12.8", "vite": "^8.0.0", "webgpu": "^0.6.2", "wrangler": "4.151.3" }, "optionalPeers": ["playwright", "webgpu", "wrangler"], "bin": { "shallot": "dist/cli/shallot.js" } }, "sha512-StYERJ59o8Yhnng602pXCYpvryVwwUWLY7mJ1Eh/dy+HCwrmg+Ooy1BxZQqRMwInjnnaii97GWZaeRkjtGI86A=="],
 
-    "@dylanebert/shallot-gpu-physics": ["@dylanebert/shallot-gpu-physics@git+https://github.com/dylanebert/shallot-gpu-physics.git/#1c6dbe1e13b4352318395fd82a74fe43242f6f70", { "dependencies": { "node-api-headers": "1.9.0" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "1c6dbe1e13b4352318395fd82a74fe43242f6f70"],
+    "@dylanebert/shallot-gpu-physics": ["@dylanebert/shallot-gpu-physics@git+https://github.com/dylanebert/shallot-gpu-physics.git/#c25b8b4e65f61a81b2681101bb1d026090523556", { "dependencies": { "node-api-headers": "1.9.0" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "c25b8b4e65f61a81b2681101bb1d026090523556"],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
