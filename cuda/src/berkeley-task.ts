@@ -172,6 +172,11 @@ export class CudaBerkeleyTask {
         this.command(5, rows);
         return rows;
     }
+    eventCounts() {
+        const rows = new Float64Array(this.worlds * 3);
+        this.command(7, rows);
+        return rows;
+    }
     controlOnly() {
         this.command(1);
     }

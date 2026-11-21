@@ -18,6 +18,7 @@ struct Params {
 };
 struct History {
     uint32_t rng, steps, commandStep, pushInterval, pushStep;
+    uint32_t renewals, pushes, resets;
     bool fresh, contact[2];
     double command[3], phase[2], frequency, air[2], peak[2];
     V previousImu;
@@ -253,7 +254,11 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     out.terminated = done;
     out.truncated = !done && h.steps >= unsigned(p.episodeSteps);
     if (out.terminated || out.truncated) {
+        const auto renewals = h.renewals, pushes = h.pushes, resets = h.resets;
         reset(b, i, h, p);
+        h.renewals = renewals;
+        h.pushes = pushes;
+        h.resets = resets + 1;
     } else {
         b.mask[i] = 0;
         for (int k = 0; k < 2; ++k) {
@@ -265,6 +270,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         if (++h.commandStep >= unsigned(p.commandSteps)) {
             command(h, p);
             h.commandStep = 0;
+            ++h.renewals;
         }
         for (int k = 0; k < observations; ++k) out.observation[k] = out.finalObservation[k];
         for (int k = 0; k < values; ++k) out.valueObservation[k] = out.finalValueObservation[k];
@@ -294,6 +300,7 @@ template<Operation op> __global__ void run(Buffers b, uint32_t seed) {
         const double magnitude = uniform(h, w.p.pushMagnitude[0], w.p.pushMagnitude[1]);
         if (++h.pushStep == h.pushInterval) {
             h.pushStep = 0;
+            ++h.pushes;
             const V impulse = {magnitude*cos(angle), 0, -magnitude*sin(angle)};
             // A free-joint velocity impulse translates every link at unchanged relative velocity.
             for (int j = 1; j < bodies; ++j) {
@@ -402,6 +409,18 @@ napi_value execute(napi_env env, napi_callback_info info) {
         case 6: {
             if (argc != 6 || number(env, a[2]) >= b.worlds) throw std::runtime_error("Invalid Berkeley fixture clocks");
             setClocks<<<1,1,0,cudaStreamLegacy>>>(b, number(env,a[2]), number(env,a[3]), number(env,a[4]), number(env,a[5]));
+            break;
+        }
+        case 7: {
+            if (argc != 3) throw std::runtime_error("Expected Berkeley event counts output");
+            std::vector<History> rows(b.worlds);
+            check(cudaMemcpy(rows.data(), b.history, rows.size()*sizeof(History), cudaMemcpyDeviceToHost));
+            auto* out = static_cast<double*>(data(env, a[2], napi_float64_array, size_t(b.worlds)*3));
+            for (unsigned i = 0; i < b.worlds; ++i) {
+                out[3*i] = rows[i].renewals;
+                out[3*i+1] = rows[i].pushes;
+                out[3*i+2] = rows[i].resets;
+            }
             break;
         }
         default: throw std::runtime_error("Unknown Berkeley task command");

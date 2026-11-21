@@ -76,6 +76,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
         const floatInitial = new Float32Array(initial.buffer, initial.byteOffset, initial.length);
         let seenDone = false;
         let seenTruncate = false;
+        const events = new Float64Array(worlds * 3);
         const speeds: number[][] = [];
         for (let w = 0; w < worlds; w++) {
             const s = streams[w];
@@ -169,7 +170,9 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 compare(float, base + R.reward, [result.reward], `${label} reward`);
                 expect(out[base + R.terminated]).toBe(Number(result.terminated));
                 expect(out[base + R.truncated]).toBe(Number(result.truncated));
+                if (t === 2 && w === 0) events[3 * w + 1]++;
                 if (result.terminated || result.truncated) {
+                    events[3 * w + 2]++;
                     seenDone ||= result.terminated;
                     seenTruncate ||= result.truncated;
                     s.reset();
@@ -193,8 +196,10 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                     const advance = (p: number) =>
                         ((p + (2 * Math.PI * s.frequency) / 60 + Math.PI) % (2 * Math.PI)) -
                         Math.PI;
+                    const renew = t === 2 && w === 0;
+                    if (renew) events[3 * w]++;
                     s.history = {
-                        command: t === 2 && w === 0 ? s.command() : s.history.command,
+                        command: renew ? s.command() : s.history.command,
                         phase: [advance(s.history.phase[0]), advance(s.history.phase[1])],
                         lastAction: action,
                         air: result.nextAir,
@@ -203,6 +208,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                     };
                 }
             }
+            expect(task.eventCounts()).toEqual(events);
             speeds.push([maxRate, maxLinear, maxAngular]);
             pre = live;
         }
@@ -212,6 +218,8 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
         );
         expect(seenDone).toBe(true);
         expect(seenTruncate).toBe(true);
+        task.reset(seed);
+        expect(task.eventCounts()).toEqual(new Float64Array(events.length));
     } finally {
         task.dispose();
     }
