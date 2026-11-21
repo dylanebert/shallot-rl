@@ -93,10 +93,13 @@ struct World {
         return false;
     }
 };
-__device__ void reset(Buffers b, unsigned i, History& h, const Params& p) {
-    const uint32_t rng = h.rng;
-    h = {};
-    h.rng = rng;
+__device__ void reset(Buffers b, unsigned i, History& h, const Params& p, bool automatic = false) {
+    if (!automatic) {
+        const uint32_t rng = h.rng;
+        h = {};
+        h.rng = rng;
+    }
+    h.steps = 0;
     h.fresh = true;
     V origin[bodies - 1];
     float4 rotation[bodies - 1];
@@ -114,8 +117,15 @@ __device__ void reset(Buffers b, unsigned i, History& h, const Params& p) {
     const auto spin = rotate(rotation[0], V{uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity), uniform(h, -p.velocity, p.velocity)});
     h.frequency = uniform(h, p.frequency[0], p.frequency[1]);
     for (int k = 0; k < 2; ++k) h.phase[k] = p.initialPhase[k];
-    command(h, p);
-    h.pushInterval = uint32_t(round(uniform(h, p.pushInterval[0], p.pushInterval[1]) / p.dt));
+    for (int k = 0; k < 2; ++k) {
+        h.air[k] = h.peak[k] = 0;
+        h.contact[k] = false;
+    }
+    for (int k = 0; k < actions; ++k) h.action[k] = h.force[k] = 0;
+    if (!automatic) {
+        command(h, p);
+        h.pushInterval = uint32_t(round(uniform(h, p.pushInterval[0], p.pushInterval[1]) / p.dt));
+    }
     auto* states = b.reset + i * (bodies - 1) * 4;
     for (int k = 0; k < bodies - 1; ++k) {
         const V center = origin[k] + rotate(rotation[k], vec<double>(p.centers[k]));
@@ -253,12 +263,17 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     out.steps = ++h.steps;
     out.terminated = done;
     out.truncated = !done && h.steps >= unsigned(p.episodeSteps);
+    if (++h.commandStep >= unsigned(p.commandSteps)) {
+        command(h, p);
+        h.commandStep = 0;
+        ++h.renewals;
+    }
+    if (out.terminated) h.commandStep = 0;
     if (out.terminated || out.truncated) {
-        const auto renewals = h.renewals, pushes = h.pushes, resets = h.resets;
-        reset(b, i, h, p);
-        h.renewals = renewals;
-        h.pushes = pushes;
-        h.resets = resets + 1;
+        // Playground preserves task clocks across wrapper resets. Unlike its
+        // cached data/obs, we draw fresh physics and restart motion history.
+        reset(b, i, h, p, true);
+        ++h.resets;
     } else {
         b.mask[i] = 0;
         for (int k = 0; k < 2; ++k) {
@@ -267,11 +282,6 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
             if (s.contact[k]) h.air[k] = h.peak[k] = 0;
         }
         for (int k = 0; k < actions; ++k) h.action[k] = b.actions[i*actions+k];
-        if (++h.commandStep >= unsigned(p.commandSteps)) {
-            command(h, p);
-            h.commandStep = 0;
-            ++h.renewals;
-        }
         for (int k = 0; k < observations; ++k) out.observation[k] = out.finalObservation[k];
         for (int k = 0; k < values; ++k) out.valueObservation[k] = out.finalValueObservation[k];
     }

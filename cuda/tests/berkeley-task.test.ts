@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { BERKELEY_RESULT as R } from "@dylanebert/shallot-rl/tasks";
 import {
     type BerkeleyHistory,
+    berkeleyCommandClock,
+    berkeleyPushDue,
     berkeleyReference,
     berkeleyReferenceForce,
     berkeleySensors,
@@ -19,6 +21,8 @@ class Stream {
     interval = 0;
     history!: BerkeleyHistory;
     age = 0;
+    commandAge = 0;
+    pushStep = 0;
     constructor(seed: number, world: number) {
         this.state = hash(seed ^ hash(world));
     }
@@ -30,18 +34,21 @@ class Stream {
         const v = [2 * this.draw() - 1, 2 * this.draw() - 1, 2 * this.draw() - 1] as const;
         return this.draw() < 0.1 ? ([0, 0, 0] as const) : v;
     }
-    reset() {
+    reset(automatic = false) {
         for (let i = 0; i < 21; i++) this.draw();
         this.frequency = 1.25 + 0.25 * this.draw();
         this.history = {
-            command: this.command(),
+            command: automatic ? this.history.command : this.command(),
             phase: [0, Math.PI],
             lastAction: Array(12).fill(0),
             air: [0, 0],
             peak: [0, 0],
             contact: [false, false],
         };
-        this.interval = Math.round((5 + 5 * this.draw()) * 60);
+        if (!automatic) {
+            this.interval = Math.round((5 + 5 * this.draw()) * 60);
+            this.commandAge = this.pushStep = 0;
+        }
         this.age = 0;
     }
     noise() {
@@ -104,21 +111,43 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
             task.setActions(actions);
             let post!: Float32Array;
             let controlled = pre;
-            if (t === 2) {
-                task.setFixtureClocks(0, 2, 600, streams[0].interval - 1);
-                task.setFixtureClocks(1, 1199, 2, 2);
-                streams[1].age = 1199;
+            if (t === 0) {
+                // World 0 crosses a timeout and a fall before its push.
+                // Worlds 0 and 1 renew on a fall and timeout respectively;
+                // world 2 renews after a timeout, and world 3 falls just
+                // before renewal and must restart its command clock.
+                for (let w = 0; w < 4; w++) {
+                    const s = streams[w];
+                    s.age = w === 3 ? 0 : 1199;
+                    s.commandAge = [599, 600, 599, 598][w];
+                    s.pushStep = w === 0 ? s.interval - 3 : 0;
+                    task.setFixtureClocks(w, s.age, s.commandAge, s.pushStep);
+                }
             }
-            task.step(
-                () => {
-                    post = task.readBodies();
-                },
-                t === 2
-                    ? () => {
-                          controlled = task.readBodies();
-                      }
-                    : undefined,
-            );
+            const readPost = () => {
+                post = task.readBodies();
+            };
+            if (t === 1) {
+                task.controlOnly();
+                task.physics.step();
+                for (const w of [0, 3]) {
+                    // Inject a fall in the finalized row before task evaluation.
+                    task.physics.writeBodies(
+                        w * rowWords + 68 + 4,
+                        Float32Array.of(Math.SQRT1_2, 0, 0, Math.SQRT1_2),
+                    );
+                }
+                task.evaluateBodies(readPost);
+            } else {
+                task.step(
+                    readPost,
+                    t === 2
+                        ? () => {
+                              controlled = task.readBodies();
+                          }
+                        : undefined,
+                );
+            }
             const out = task.readResults();
             const float = new Float32Array(out.buffer, out.byteOffset, out.length);
             const live = task.readBodies();
@@ -136,15 +165,15 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 const s = streams[w];
                 const action = Array.from(actions.subarray(w * 12, (w + 1) * 12));
                 const [bearing, magnitude] = s.push();
+                const pushed = berkeleyPushDue(++s.pushStep, s.interval);
                 const before = row(pre, w);
                 if (t === 2) {
                     const after = row(controlled, w);
                     for (let b = 1; b < 14; b++) {
                         const o = b * 68 + 8;
-                        const delta =
-                            w === 0
-                                ? [magnitude * Math.cos(bearing), 0, -magnitude * Math.sin(bearing)]
-                                : [0, 0, 0];
+                        const delta = pushed
+                            ? [magnitude * Math.cos(bearing), 0, -magnitude * Math.sin(bearing)]
+                            : [0, 0, 0];
                         compare(
                             after,
                             o,
@@ -170,12 +199,19 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 compare(float, base + R.reward, [result.reward], `${label} reward`);
                 expect(out[base + R.terminated]).toBe(Number(result.terminated));
                 expect(out[base + R.truncated]).toBe(Number(result.truncated));
-                if (t === 2 && w === 0) events[3 * w + 1]++;
+                if (t === 1 && (w === 0 || w === 3)) expect(result.terminated).toBe(true);
+                if (pushed) events[3 * w + 1]++;
+                const clock = berkeleyCommandClock(s.commandAge, result.terminated);
+                s.commandAge = clock.age;
+                if (clock.renew) {
+                    s.history.command = s.command();
+                    events[3 * w]++;
+                }
                 if (result.terminated || result.truncated) {
                     events[3 * w + 2]++;
                     seenDone ||= result.terminated;
                     seenTruncate ||= result.truncated;
-                    s.reset();
+                    s.reset(true);
                     const reset = berkeleyReference(
                         berkeleySensors(row(live, w), undefined, Array(12).fill(0)),
                         s.history,
@@ -196,10 +232,8 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                     const advance = (p: number) =>
                         ((p + (2 * Math.PI * s.frequency) / 60 + Math.PI) % (2 * Math.PI)) -
                         Math.PI;
-                    const renew = t === 2 && w === 0;
-                    if (renew) events[3 * w]++;
                     s.history = {
-                        command: renew ? s.command() : s.history.command,
+                        command: s.history.command,
                         phase: [advance(s.history.phase[0]), advance(s.history.phase[1])],
                         lastAction: action,
                         air: result.nextAir,
@@ -209,6 +243,8 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 }
             }
             expect(task.eventCounts()).toEqual(events);
+            const timers = task.resetDiagnostics();
+            for (let w = 0; w < worlds; w++) expect(timers[2 * w + 1]).toBe(streams[w].interval);
             speeds.push([maxRate, maxLinear, maxAngular]);
             pre = live;
         }
@@ -218,6 +254,12 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
         );
         expect(seenDone).toBe(true);
         expect(seenTruncate).toBe(true);
+        expect(events[0]).toBe(1);
+        expect(events[1]).toBe(1);
+        expect(events[2]).toBeGreaterThan(1);
+        expect(events[3]).toBe(1);
+        expect(events[6]).toBe(1);
+        expect(events[9]).toBe(0);
         task.reset(seed);
         expect(task.eventCounts()).toEqual(new Float64Array(events.length));
     } finally {

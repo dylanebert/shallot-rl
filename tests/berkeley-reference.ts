@@ -41,6 +41,17 @@ export interface BerkeleyHistory {
     contact: Feet<boolean>;
 }
 
+// The wrapper keeps joystick info on both fall and timeout; only the
+// joystick's own termination clears command age before the next step.
+export function berkeleyCommandClock(age: number, fallen: boolean) {
+    const renew = age + 1 > 600;
+    return { renew, age: fallen || renew ? 0 : age + 1 };
+}
+
+export function berkeleyPushDue(step: number, interval: number) {
+    return step % interval === 0;
+}
+
 const home = [
     -0.071, 0.103, -0.463, 0.983, -0.35, 0.126, 0.071, -0.103, -0.463, 0.983, -0.35, -0.126,
 ];
