@@ -533,7 +533,6 @@ struct Learner {
             l.weightGradient = gemm(true, false, l.input, l.width, s.n);
             if (i + 1 < layers.size() && 256 % l.width && l.width != 512)
                 throw std::runtime_error("hidden layer widths must divide 256 or equal 512");
-            l.biasGradient = gemm(false, false, 1, l.width, s.n);
             l.inputGradient = i ? gemm(false, true, s.n, l.input, l.width) : nullptr;
         }
         return layers;
@@ -545,6 +544,7 @@ struct Learner {
         CUDA(cudaMalloc(&workspace, WORKSPACE));
         policy = network("policy", p, 2 * s.a, s.n, s.o);
         value = network("value", v, 1, s.n + s.b, s.v ? s.v : s.o);
+        value.back().biasGradient = gemm(false, false, 1, value.back().width, s.n);
         if (s.v) {
             criticRows = device<float>((size_t)s.trajectories * (s.t + 1) * s.v);
             criticInput = device<float>((size_t)(s.n + s.b) * s.v);
