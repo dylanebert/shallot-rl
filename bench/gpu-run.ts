@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { GpuLoadGate } from "./gpu-load";
+import { GpuLoadGate, usesExclusiveDeviceGate } from "./gpu-load";
 
 export function idleSample(sm: string, apps: string): boolean {
     const value = sm.trim();
@@ -66,8 +66,8 @@ async function idle(edge: string) {
 }
 
 async function run(args: string[]): Promise<number> {
-    // These hosts are reserved for one GPU job at a time. Elsewhere require pmon.
-    const headless = ["dylan-gpu", "dylan-gpu-3"].includes(os.hostname());
+    // Other hosts require attributable pmon samples; unavailable telemetry fails closed.
+    const headless = usesExclusiveDeviceGate();
     if (headless && process.env.GPU_FLOCK_HELD !== "1") {
         const child = spawn(
             "flock",

@@ -49,13 +49,18 @@ export function competingGpu(sample: GpuSample, benchPid: number): boolean {
     return sample.pid !== benchPid && sample.sm !== null && sample.sm > 5;
 }
 
+export function usesExclusiveDeviceGate(host = os.hostname()): boolean {
+    // Each dylan-gpu-<n> A10G workspace runs one GPU job at a time (strategy/harness/datadog.md).
+    return /^dylan-gpu(-\d+)?$/.test(host);
+}
+
 export function requireOuterGpuGate(
     pid: string | undefined,
     held: string | undefined,
     command: string,
 ) {
     if (!pid || !/^[1-9]\d*$/.test(pid) || held !== "1" || !command.includes("/bench/gpu-run.ts"))
-        throw new Error("dylan-gpu requires the shared bench/gpu-run.ts supervisor");
+        throw new Error("This host requires the shared bench/gpu-run.ts supervisor");
 }
 
 interface GpuResult {
@@ -84,7 +89,7 @@ export class GpuLoadGate {
     ) {}
 
     async start(): Promise<void> {
-        if (os.hostname() === "dylan-gpu") {
+        if (usesExclusiveDeviceGate()) {
             const pid = process.env.GPU_RUN_SUPERVISOR_PID;
             const command =
                 pid && /^[1-9]\d*$/.test(pid)
