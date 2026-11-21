@@ -56,6 +56,14 @@ __device__ V rotateBody(Q q, V v) {
     return xyz(multiply(multiply(q, Q{v.x, v.y, v.z, 0}), inverse(q)));
 }
 
+// Expand q * v * conjugate(q), retaining the norm factor for non-unit q.
+template <class S> __device__ humanoid::Vec<S> rotateObserved(humanoid::Quat<S> q, humanoid::Vec<S> v) {
+    const auto axis = xyz(q);
+    const S norm = dot(axis, axis) + q.w * q.w;
+    const auto t = cross(axis, v) * S(2);
+    return v * norm + t * q.w + cross(axis, t);
+}
+
 struct World {
     const float* rows;
     const Params& p;
@@ -72,8 +80,8 @@ struct World {
         o[2] = float(torso.x);
         o[3] = float(torso.y);
         o[4] = float(torso.z);
-        const auto v = rotateBody(zup, vector(body(1) + unsigned(p.linearVelocity)));
-        const auto w = rotateBody(inverse(q), angular(1));
+        const auto v = rotateObserved(zup, vector(body(1) + unsigned(p.linearVelocity)));
+        const auto w = rotateObserved(inverse(q), angular(1));
         o[rootLinear] = float(v.x);
         o[rootLinear + 1] = float(v.y);
         o[rootLinear + 2] = float(v.z);
@@ -83,11 +91,13 @@ struct World {
         for (unsigned j = 0; j < actions; ++j) {
             const auto& joint = p.joints[j];
             const unsigned a = joint.parent, b = joint.child;
-            const auto qa = rotation(a);
-            const auto rel = multiply(inverse(qa), rotation(b));
-            const double sign = rel.w < 0 ? -1 : 1;
-            o[jointAngles + j] = float(2 * atan2(sign * dot(xyz(rel), joint.axis), fabs(rel.w)));
-            o[jointRates + j] = float(dot(angular(b) - angular(a), rotateBody(qa, joint.axis)));
+            const auto qa = humanoid::narrow(rotation(a));
+            const auto axis = humanoid::narrow(joint.axis);
+            const auto rel = multiply(inverse(qa), humanoid::narrow(rotation(b)));
+            const float projected = dot(xyz(rel), axis);
+            o[jointAngles + j] = 2 * atan2f(rel.w < 0 ? -projected : projected, fabsf(rel.w));
+            o[jointRates + j] = dot(humanoid::narrow(angular(b)) - humanoid::narrow(angular(a)),
+                                    rotateObserved(qa, axis));
         }
     }
 };

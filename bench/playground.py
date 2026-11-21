@@ -20,7 +20,10 @@ from mujoco_playground.config import dm_control_suite_params, locomotion_params
 parser = argparse.ArgumentParser()
 parser.add_argument("--env_name", default="CartpoleBalance")
 parser.add_argument("counts", type=int, nargs="*", default=[1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072])
+parser.add_argument("--ant-reset-audit", action="store_true", help="Time 56 simulated seconds and replay to count Ant resets")
 args = parser.parse_args()
+if args.ant_reset_audit and args.env_name != "ant":
+    parser.error("--ant-reset-audit requires --env_name ant")
 invalid = False
 
 def command(*args):
@@ -64,8 +67,9 @@ else:
     def environment():
         return registry.load(args.env_name, config_overrides={"impl": backend})
 outer = params.batch_size * params.num_minibatches // params.num_envs
-steps = 22 * outer * params.unroll_length
-print(f"Boundary: {args.env_name} backend={backend} with default trainer Vmap/Episode/AutoReset wrappers. Fixed zero actions. One jitted call nests {outer} unrolls of {params.unroll_length} steps, emitting observation/reward/done transitions; fixed at every world count. 22 asynchronous calls ({steps} steps), final block_until_ready. PPO rollout nesting only: no policy or learner. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. episode_length={params.episode_length}, action_repeat={params.action_repeat}.", flush=True)
+calls = 14 if args.ant_reset_audit else 22
+steps = calls * outer * params.unroll_length
+print(f"Boundary: {args.env_name} backend={backend} with default trainer Vmap/Episode/AutoReset wrappers. Fixed zero actions. One jitted call nests {outer} unrolls of {params.unroll_length} steps, emitting observation/reward/done transitions; fixed at every world count. {calls} asynchronous calls ({steps} steps), final block_until_ready. PPO rollout nesting only: no policy or learner. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. episode_length={params.episode_length}, action_repeat={params.action_repeat}.", flush=True)
 for count in args.counts:
     task = environment()
     dt = float(task.dt)
@@ -85,7 +89,7 @@ for count in args.counts:
     def rollout():
         state = initial
         output = None
-        for _ in range(22):
+        for _ in range(calls):
             state, output = unroll(state)
         return jax.block_until_ready((state, output))
     rollout()
@@ -96,8 +100,25 @@ for count in args.counts:
     result = rollout()
     ms = (time.perf_counter() - start) * 1000
     ws = count * steps * 1000 / ms
-    print(json.dumps(dict(env_name=args.env_name, count=count, dt=dt, boundary="asynchronous", ms=ms, worldStepsPerSecond=ws, simulatedSecondsPerSecond=ws * dt)), flush=True)
+    print(json.dumps(dict(env_name=args.env_name, count=count, dt=dt, boundary="asynchronous", ms=ms, steps=steps, msPerBatchedStep=ms / steps, worldStepsPerSecond=ws, simulatedSecondsPerSecond=ws * dt)), flush=True)
     load(f"after {count}")
+    if args.ant_reset_audit:
+        @jax.jit
+        def audit(state):
+            def step(s, _):
+                s = env.step(s, actions)
+                timeout = s.info['truncation']
+                return s, jp.stack((jp.sum(s.done - timeout), jp.sum(timeout)))
+            state, counts = jax.lax.scan(step, state, None, length=outer * params.unroll_length)
+            return state, counts.sum(axis=0)
+        state = initial
+        totals = jp.zeros(2)
+        for _ in range(calls):
+            state, counts = audit(state)
+            totals += counts
+        terminated, truncated = map(int, totals)
+        print(json.dumps(dict(terminated=terminated, truncated=truncated)), flush=True)
+        del state, audit
     del initial, result, unroll, reset, env
     jax.clear_caches()
 stop.set()
