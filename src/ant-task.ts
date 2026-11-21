@@ -1,4 +1,5 @@
 import { ANT_ACTION_COUNT, antScale } from "@dylanebert/shallot-gpu-physics/rows";
+import type { PPOShape } from "./ppo";
 
 const observations = 1 + 4 + ANT_ACTION_COUNT + 6 + ANT_ACTION_COUNT;
 const reward = 2 * observations;
@@ -20,6 +21,21 @@ export const ANT_RESULT_LAYOUT = {
     previousX: reward + 8,
     rng: reward + 9,
 } as const;
+
+/** Brax Ant's notebook batch and default network widths. */
+export const ANT_PPO_SHAPE = {
+    observations,
+    actions: ANT_ACTION_COUNT,
+    trajectories: 2048 * 32,
+    steps: 5,
+    minibatches: 32,
+    epochs: 4,
+    policy: [32, 32, 32, 32],
+    value: [256, 256, 256, 256, 256],
+    learningRate: 3e-4,
+    discounting: 0.97,
+    rewardScaling: 10,
+} as const satisfies PPOShape;
 
 /** Brax 0.14.2 ant.py defaults, at Shallot's step and the scene's scale. */
 export function antTask(scale = 1) {
