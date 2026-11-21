@@ -180,6 +180,23 @@ __global__ void swishBackward(int rows, int width, const float* bias, const floa
     if (outputDelta) weightPartial[(size_t)blockIdx.x * width + j] = weightSum;
 }
 
+// Reduce one CHUNK of output deltas, with adjacent lanes reading adjacent columns.
+__global__ void outputBiasPartial(int rows, int width, const float* delta, float* partial) {
+    __shared__ float sums[256];
+    int j = blockIdx.y * blockDim.x + threadIdx.x;
+    int lane = threadIdx.y, index = lane * blockDim.x + threadIdx.x;
+    int start = blockIdx.x * CHUNK, end = min(start + CHUNK, rows);
+    float sum = 0;
+    if (j < width)
+        for (int r = start + lane; r < end; r += blockDim.y)
+            sum += delta[(size_t)r * width + j];
+    sums[index] = sum;
+    __syncthreads();
+    if (lane || j >= width) return;
+    for (int l = 1; l < blockDim.y; ++l) sum += sums[l * blockDim.x + threadIdx.x];
+    partial[(size_t)blockIdx.x * width + j] = sum;
+}
+
 // One block per column.
 __global__ void columnSum(int chunks, int width, const float* partial, float* out) {
     __shared__ double tree[128];
@@ -545,7 +562,7 @@ struct Learner {
         lossTerms = device<float>(4), metrics = device<float>(METRICS), stats = device<double>(2);
         clipPartials = device<double>(CLIP);
         partials = device<Summary>(blocks((size_t)s.n * s.a, SUMMARY));
-        columns = device<float>((size_t)(s.n + CHUNK - 1) / CHUNK * 512 * 2);
+        columns = device<float>((size_t)((s.n + CHUNK - 1) / CHUNK) * std::max(1024, policy.back().width));
         std::vector<float> one(s.n, 1.0f);
         ones = device<float>(s.n);
         CUDA(cudaMemcpy(ones, one.data(), s.n * sizeof(float), cudaMemcpyHostToDevice));
@@ -571,9 +588,20 @@ struct Learner {
                 mark(l.name + " weight gradient gemm");
                 l.weightGradient->run(lt, stream, workspace, x, l.delta, gradient + l.weight);
             }
+            int chunks = (s.n + CHUNK - 1) / CHUNK;
             if (i + 1 == net.size()) {
-                mark(l.name + " bias gradient gemm");
-                l.biasGradient->run(lt, stream, workspace, ones, l.delta, gradient + l.bias);
+                if (&net == &policy) {
+                    int columnsPerBlock = std::min(256, l.width);
+                    dim3 grid(chunks, (l.width + columnsPerBlock - 1) / columnsPerBlock);
+                    dim3 lanes(columnsPerBlock, std::min(CHUNK, 256 / columnsPerBlock));
+                    mark(l.name + " bias gradient partial");
+                    outputBiasPartial<<<grid, lanes, 0, stream>>>(s.n, l.width, l.delta, columns);
+                    mark(l.name + " bias gradient sum");
+                    columnSum<<<l.width, 128, 0, stream>>>(chunks, l.width, columns, gradient + l.bias);
+                } else {
+                    mark(l.name + " bias gradient gemm");
+                    l.biasGradient->run(lt, stream, workspace, ones, l.delta, gradient + l.bias);
+                }
             }
             if (i) {
                 Layer& previous = net[i - 1];
@@ -581,7 +609,6 @@ struct Learner {
                     mark(l.name + " input gradient gemm");
                     l.inputGradient->run(lt, stream, workspace, l.delta, weights + l.weight, previous.delta);
                 }
-                int chunks = (s.n + CHUNK - 1) / CHUNK;
                 mark(previous.name + " swish backward");
                 swishBackward<<<chunks, std::max(256, previous.width), 0, stream>>>(
                     s.n, previous.width, weights + previous.bias, previous.pre, previous.delta, columns,
