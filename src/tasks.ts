@@ -5,7 +5,14 @@ export { GO1_HISTORY_LAYOUT, GO1_RESULT_LAYOUT } from "./go1-layout";
 export { GO1_TASK } from "./go1-task";
 export { HUMANOID_RESULT, HUMANOID_TASK } from "./humanoid-task";
 export * from "./op3-task";
-export { GO1_PPO_SHAPE, OP3_PPO_SHAPE, PPO_DEFAULTS, type PPOShape, ppoLayout } from "./ppo";
+export {
+    BERKELEY_PPO_SHAPE,
+    GO1_PPO_SHAPE,
+    OP3_PPO_SHAPE,
+    PPO_DEFAULTS,
+    type PPOShape,
+    ppoLayout,
+} from "./ppo";
 export { LOSS_METRICS, trainingLosses } from "./ppo-metrics";
 export {
     frameBytes,

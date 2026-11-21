@@ -135,6 +135,8 @@ export function referenceMinibatch(
         discounting = 0.995,
         rewardScaling = 10,
         maxGradNorm,
+        clippingEpsilon = 0.3,
+        entropyCost = 0.01,
     }: PPOCoefficients = {},
 ) {
     const normalize = (obs: number[]) =>
@@ -226,23 +228,26 @@ export function referenceMinibatch(
         const ratio = Math.exp(logProbability - transition.logProbability);
         ratios.push(ratio);
         const advantage = normalized[sample];
+        const lower = 1 - clippingEpsilon;
+        const upper = 1 + clippingEpsilon;
         policyLoss -=
-            Math.min(ratio * advantage, Math.min(1.3, Math.max(0.7, ratio)) * advantage) / n;
+            Math.min(ratio * advantage, Math.min(upper, Math.max(lower, ratio)) * advantage) / n;
         valueLoss += (0.25 * (targets[sample] - value[sample].output[0]) ** 2) / n;
-        entropyLoss -= (0.01 * entropy) / n;
+        entropyLoss -= (entropyCost * entropy) / n;
         const delta = output.map(() => 0);
         // Differentiate the selected surrogate, holding GAE and raw actions constant.
         const coefficient =
-            (advantage >= 0 && ratio <= 1.3) || (advantage < 0 && ratio >= 0.7)
+            (advantage >= 0 && ratio <= upper) || (advantage < 0 && ratio >= lower)
                 ? (-ratio * advantage) / n
                 : 0;
         for (let j = 0; j < a; j++) {
             const z = (transition.raw[j] - loc[j]) / scale[j];
             const entropySample = loc[j] + scale[j] * noise[sample][j];
-            delta[j] = (coefficient * z) / scale[j] + (0.02 * Math.tanh(entropySample)) / n;
+            const tanh = Math.tanh(entropySample);
+            delta[j] = (coefficient * z) / scale[j] + (2 * entropyCost * tanh) / n;
             delta[a + j] =
                 ((coefficient * (z * z - 1)) / scale[j] +
-                    (0.01 * (2 * Math.tanh(entropySample) * noise[sample][j] - 1 / scale[j])) / n) *
+                    (entropyCost * (2 * tanh * noise[sample][j] - 1 / scale[j])) / n) *
                 logistic(output[a + j]);
         }
         backward(state.policy.parameters, policy[sample], delta, pg);
@@ -332,6 +337,8 @@ interface PPOCoefficients {
     discounting?: number;
     rewardScaling?: number;
     maxGradNorm?: number;
+    clippingEpsilon?: number;
+    entropyCost?: number;
 }
 
 export interface ReferenceShape extends PPOCoefficients {

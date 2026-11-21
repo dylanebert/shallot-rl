@@ -2,6 +2,7 @@ import { test as bunTest, expect } from "bun:test";
 import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
 import {
     ANT_PPO_SHAPE,
+    BERKELEY_PPO_SHAPE,
     GO1_PPO_SHAPE,
     OP3_PPO_SHAPE,
     PPO_DEFAULTS,
@@ -68,6 +69,18 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
         true,
         0,
         [0.73, 0.98, 1.1, 1.31],
+    ],
+    [
+        "Berkeley continued shuffled",
+        { ...BERKELEY_PPO_SHAPE, ...shuffled },
+        true,
+        0,
+        [0.75, 0.98, 1.1, 1.25],
+    ],
+    [
+        "Berkeley training minibatch",
+        { ...BERKELEY_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
+        false,
     ],
     ["OP3 continued shuffled", { ...OP3_PPO_SHAPE, ...shuffled }, true],
     [

@@ -112,7 +112,7 @@ __global__ void normalize(const float* rollout, int rows, int stride, float* mea
 
 struct Shape {
     int o, a, t, trajectories, minibatches, epochs, n, b, row, v;
-    float learningRate, discounting, rewardScaling, maxGradNorm;
+    float learningRate, discounting, rewardScaling, maxGradNorm, clippingEpsilon, entropyCost;
 };
 
 // Minibatch rows [0,n) are samples, [n,n+b) the bootstrap observations of its trajectories.
@@ -306,22 +306,23 @@ __global__ void loss(Shape s, const float* rollout, uint32_t key, const unsigned
     float ratio = expf((float)logProb - r[s.o + a]);
     float n = s.n;
     float error = value[i] - returns[i];
+    float lower = 1.0f - s.clippingEpsilon, upper = 1.0f + s.clippingEpsilon;
     if (!lane) {
         advantage[i] = adv;
-        terms[i * 3] = -fminf(ratio * adv, fminf(fmaxf(ratio, 0.7f), 1.3f) * adv) / n;
+        terms[i * 3] = -fminf(ratio * adv, fminf(fmaxf(ratio, lower), upper) * adv) / n;
         terms[i * 3 + 1] = 0.25f * error * error / n;
-        terms[i * 3 + 2] = -0.01f * (float)entropy / n;
+        terms[i * 3 + 2] = -s.entropyCost * (float)entropy / n;
         valueDelta[i] = 0.5f * error / n;
     }
-    bool active = (adv >= 0 && ratio <= 1.3f) || (adv < 0 && ratio >= 0.7f);
+    bool active = (adv >= 0 && ratio <= upper) || (adv < 0 && ratio >= lower);
     float coefficient = active ? -adv * ratio / n : 0.0f;
     float* d = policyDelta + (size_t)i * 2 * a;
     for (int j = lane; j < a; j += 32) {
         float mu = out[j], scale = softplus(out[a + j]) + 0.001f, diff = r[s.o + j] - mu;
         float z = gaussian((draws + j) ^ key), t = tanhf(mu + scale * z);
-        d[j] = coefficient * diff / (scale * scale) + 0.02f * t / n;
+        d[j] = coefficient * diff / (scale * scale) + 2.0f * s.entropyCost * t / n;
         d[a + j] = (coefficient * (diff * diff / (scale * scale * scale) - 1.0f / scale) +
-                    0.01f * (2.0f * t * z - 1.0f / scale) / n) *
+                    s.entropyCost * (2.0f * t * z - 1.0f / scale) / n) *
                    sigmoid(out[a + j]);
     }
 }
@@ -881,6 +882,8 @@ static napi_value Create(napi_env env, napi_callback_info info) {
         s.discounting = coefficient("discounting", 0.995f);
         s.rewardScaling = coefficient("rewardScaling", 10.0f);
         s.maxGradNorm = coefficient("maxGradNorm", 0.0f);
+        s.clippingEpsilon = coefficient("clippingEpsilon", 0.3f);
+        s.entropyCost = coefficient("entropyCost", 0.01f);
         if (s.o <= 0 || s.a <= 0 || s.t <= 0 || s.epochs <= 0 || s.minibatches <= 0 ||
             s.trajectories % s.minibatches)
             throw std::runtime_error("invalid PPO shape");

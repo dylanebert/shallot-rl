@@ -1,3 +1,4 @@
+import { BERKELEY_RESULT, BERKELEY_TASK } from "./berkeley-task";
 import { OP3_ACTIONS, OP3_OBSERVATIONS } from "./op3-task";
 import { LOSS_METRICS } from "./ppo-metrics";
 
@@ -26,6 +27,25 @@ export const GO1_PPO_SHAPE = {
     discounting: 0.97,
     rewardScaling: 1,
     maxGradNorm: 1,
+} as const satisfies PPOShape;
+
+/** Playground's BerkeleyHumanoidJoystickFlatTerrain PPO batch and coefficients. */
+export const BERKELEY_PPO_SHAPE = {
+    observations: BERKELEY_RESULT.observations,
+    valueObservations: BERKELEY_RESULT.valueObservations,
+    actions: BERKELEY_TASK.joints.length,
+    trajectories: 8192,
+    steps: 20,
+    minibatches: 32,
+    epochs: 4,
+    policy: [512, 256, 128],
+    value: [512, 256, 128],
+    learningRate: 3e-4,
+    discounting: 0.97,
+    rewardScaling: 1,
+    maxGradNorm: 1,
+    clippingEpsilon: 0.2,
+    entropyCost: 0.005,
 } as const satisfies PPOShape;
 
 /** Playground's default locomotion PPO batch and coefficients, as used by Op3Joystick. */
@@ -59,6 +79,8 @@ export interface PPOShape {
     discounting?: number;
     rewardScaling?: number;
     maxGradNorm?: number;
+    clippingEpsilon?: number;
+    entropyCost?: number;
 }
 
 /** All offsets are floats. Dense kernels use Flax's [input, output] ordering. */

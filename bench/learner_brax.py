@@ -4,8 +4,9 @@ The whole-iteration path is the original training_epoch, unmodified. A hook at
 its timing wrapper stops training after measurement. Diagnostic rollout/update
 functions split training_step at the existing normalizer update; no math changes.
 Run from Playground's pinned checkout and its own venv.
---env_name selects CartpoleBalance (default), HumanoidWalk, Go1JoystickFlatTerrain
-Op3Joystick, or ant. The locomotion tasks measure only updates after warmup.
+--env_name selects CartpoleBalance (default), HumanoidWalk, Go1JoystickFlatTerrain,
+BerkeleyHumanoidJoystickFlatTerrain, Op3Joystick, or ant. The locomotion tasks
+measure only updates after warmup.
 """
 import argparse
 import ast
@@ -22,8 +23,9 @@ import subprocess
 import sys
 import time
 
+update_only_tasks = ("Go1JoystickFlatTerrain", "BerkeleyHumanoidJoystickFlatTerrain", "Op3Joystick", "ant")
 parser = argparse.ArgumentParser()
-parser.add_argument("--env_name", choices=["CartpoleBalance", "HumanoidWalk", "Go1JoystickFlatTerrain", "Op3Joystick", "ant"], default="CartpoleBalance")
+parser.add_argument("--env_name", choices=("CartpoleBalance", "HumanoidWalk", *update_only_tasks), default="CartpoleBalance")
 args = parser.parse_args()
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -53,7 +55,7 @@ from mujoco_playground._src import wrapper
 from mujoco_playground.config import dm_control_suite_params, locomotion_params
 
 ant = args.env_name == "ant"
-update_only_task = args.env_name in ("Go1JoystickFlatTerrain", "Op3Joystick", "ant")
+update_only_task = args.env_name in update_only_tasks
 if ant:
     from brax_ant import PPO, environment as ant_environment
 
