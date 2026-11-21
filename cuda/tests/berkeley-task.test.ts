@@ -217,6 +217,41 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
     }
 });
 
+test("Berkeley terminates a NaN torso spin with zero reward on both CUDA and the reference", () => {
+    const env = new CudaBerkeleyTask(2);
+    try {
+        env.reset(24);
+        // Inject into the finalized torso row, not the solver's input. Keep world 0 finite.
+        env.physics.writeBodies(rowWords + 68 + 12, Float32Array.of(Number.NaN));
+        const sample = berkeleySensors(row(env.readBodies(), 1), undefined, Array(12).fill(0));
+        const stream = new Stream(24, 1);
+        stream.reset();
+        const expected = berkeleyReference(
+            sample,
+            stream.history,
+            stream.history.lastAction,
+            stream.noise(),
+            1,
+        );
+        env.evaluateBodies();
+        const words = env.readResults();
+        const actual = new Float32Array(words.buffer, words.byteOffset, words.length);
+        expect([expected.terminated, expected.truncated, expected.reward]).toEqual([
+            true,
+            false,
+            0,
+        ]);
+        expect([words[R.terminated], words[R.truncated]]).toEqual([0, 0]);
+        expect([
+            words[R.stride + R.terminated],
+            words[R.stride + R.truncated],
+            actual[R.stride + R.reward],
+        ]).toEqual([1, 0, 0]);
+    } finally {
+        env.dispose();
+    }
+});
+
 function uniform(label: string, samples: number[], lo: number, hi: number, slack = 0) {
     const width = hi - lo;
     const min = Math.min(...samples);

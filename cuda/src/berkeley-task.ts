@@ -142,6 +142,10 @@ export class CudaBerkeleyTask {
         this.command(1);
         afterControl?.();
         this.physics.step();
+        this.evaluateBodies(beforeReset);
+    }
+    /** Evaluate finalized body rows before applying any masked resets. */
+    evaluateBodies(beforeReset?: () => void) {
         this.command(2);
         beforeReset?.();
         this.physics.resetFromDevice();

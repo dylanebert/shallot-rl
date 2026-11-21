@@ -247,12 +247,14 @@ export function berkeleyReference(
         -1,
     ];
     const terms = raw.map((r, i) => r * scales[i] * 0.02);
+    const total = sum(terms);
     return {
         policy,
         value,
         raw,
         terms,
-        reward: Math.min(10000, Math.max(0, sum(terms))),
+        // Unlike Playground's clip, CUDA's fmin/fmax clamp maps a NaN total to zero.
+        reward: Number.isNaN(total) ? 0 : clamp(total, 0, 10000),
         terminated: done,
         truncated: !done && steps === 1200,
         nextAir: feet((k) => (s.contact[k] ? 0 : air[k])),
