@@ -1,0 +1,2 @@
+stage: 4
+finding: Documenting the autoreset differences does not resolve the wrapped-task mismatch. In particular CUDA resets phase and resamples cadence, whereas Playground advances phase and retains cadence on falls and timeouts. Neither phase offset nor cadence mismatch is bounded to the first post-reset steps; they affect gait observations for the ensuing trajectory. The float64 fixture still repeats the port's restart rather than checking the wrapper's retained history. Push and command clock findings remain resolved.
