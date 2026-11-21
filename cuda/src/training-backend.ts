@@ -71,7 +71,11 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(task: CudaTask | CudaOp3Task | CudaAntTask, seed: number, deterministic = false) {
+export function createEvaluator(
+    task: CudaTask | CudaOp3Task | CudaAntTask,
+    seed: number,
+    deterministic = false,
+) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;
