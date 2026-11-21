@@ -1,5 +1,41 @@
 import { expect, test } from "bun:test";
-import { Playback } from "../web/playback";
+import { Playback, replaySearch, trainingSearch } from "../web/playback";
+
+const fromSearch = (search: string) => new Playback(new URLSearchParams(search));
+
+test("selecting a checkpoint shows its training step throughout replay", () => {
+    const replay = fromSearch(replaySearch("replay+1", "checkpoint-983040.bin"));
+    expect(replay.replay).toBe("replay+1");
+    expect(replay.checkpoint).toBe("checkpoint-983040.bin");
+    replay.update(10, false);
+    replay.advance(3);
+    expect(replay.shownStep(2048)).toBe(983040);
+});
+
+test("replay wraps and keeps playing while training clamps to the last frame", () => {
+    const replay = fromSearch(replaySearch("id", "checkpoint-983040.bin"));
+    const training = new Playback();
+    for (const playback of [replay, training]) {
+        playback.update(10, false);
+        playback.advance(9);
+        playback.advance(14);
+    }
+    expect(replay.index).toBe(3);
+    expect(replay.playing).toBe(true);
+    expect(training.index).toBe(9);
+});
+
+test("scrubbing out of a replay opens training held at the requested step", () => {
+    const search = trainingSearch(80.6);
+    expect(search).toBe("step=81");
+    const training = fromSearch(search);
+    training.start(12, 20);
+    training.update(12, true);
+    expect(training.index).toBe(3);
+    expect(training.playing).toBe(false);
+    training.update(20, true);
+    expect(training.index).toBe(3);
+});
 
 test("Live exists only behind a growing record and resumes following", () => {
     const playback = new Playback();

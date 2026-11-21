@@ -2,27 +2,24 @@ import { runApp } from "@dylanebert/shallot";
 import { readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
 import { series, trainingPoints } from "./curves";
-import { environmentStep, frameAtStep, SCHEDULE_STEPS, taskTitle } from "./frame-info";
-import { Playback } from "./playback";
+import { environmentStep, SCHEDULE_STEPS, taskTitle } from "./frame-info";
+import { checkpointStep, Playback, replaySearch, trainingSearch } from "./playback";
 import { RecordSource } from "./record-source";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const params = new URL(location.href).searchParams;
-const replay = params.get("replay");
-const checkpoint = params.get("checkpoint") || "";
+const playback = new Playback(new URL(location.href).searchParams);
+const { replay, checkpoint } = playback;
 const compact = (n: number) =>
     new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 const play = el<HTMLButtonElement>("play");
 const readout = el<HTMLOutputElement>("readout");
 const track = el("reward-track");
 const record = new RecordSource(`/record?${replay ? `replay=${encodeURIComponent(replay)}` : ""}`);
-const playback = new Playback();
 let scene: ReplayScene;
 let app: Awaited<ReturnType<typeof runApp>>;
 let run: any;
 let end = 1;
 let shownStep = 0;
-let following = !params.has("step");
 const commands: HTMLElement[] = [];
 const stepsPerFrame = () => record.header?.stepsPerFrame ?? environmentStep(0);
 let last = performance.now();
@@ -42,7 +39,7 @@ async function selectCheckpoint(name: string) {
         });
         if (!response.ok) throw new Error(await response.text());
         const { id } = await response.json();
-        location.search = new URLSearchParams({ replay: id, checkpoint: name }).toString();
+        location.search = replaySearch(id, name);
     } catch (error) {
         showError(error);
     }
@@ -61,7 +58,7 @@ async function updateRun() {
     end = Math.max(
         1,
         ...points.map((p) => p[0]),
-        ...checkpoints.map((name) => Number(name.slice(11, -4))),
+        ...checkpoints.map(checkpointStep),
         replay ? 0 : Math.max(1, record.length) * stepsPerFrame(),
     );
     const values = points.map((p) => p[1]);
@@ -114,16 +111,13 @@ async function updateRun() {
     track.prepend(ruler);
     el("checkpoints").replaceChildren(
         ...checkpoints.flatMap((name) => {
-            const step = Number(name.slice(11, -4));
+            const step = checkpointStep(name);
             const point = points.find(([x]) => x === step);
             if (!point) return [];
             const mark = document.createElement("button");
             mark.className = "checkpoint-mark";
             mark.dataset.checkpoint = name;
-            mark.setAttribute(
-                "aria-label",
-                `Replay checkpoint at ${Number(name.slice(11, -4))} environment steps`,
-            );
+            mark.setAttribute("aria-label", `Replay checkpoint at ${step} environment steps`);
             mark.setAttribute("aria-pressed", String(name === checkpoint));
             const y = 100 - ((point[1] - min) / (max - min || 1)) * 100;
             mark.style.left = `calc(24px + (100% - 48px) * ${step / end})`;
@@ -215,28 +209,23 @@ async function poll() {
         };
         new ResizeObserver(resize).observe(canvas);
         resize();
-        if (params.has("step")) scrub(Number(params.get("step")));
+        playback.start(record.length, stepsPerFrame());
     }
     playback.update(record.length, !record.complete);
-    if (!replay && !record.complete && following) playback.live();
     await record.load(playback.index);
 }
 play.onclick = () => {
-    following = false;
     playback.playing = !playback.playing;
 };
-function scrub(step: number) {
-    following = false;
-    playback.scrub(frameAtStep(step, record.length, stepsPerFrame()));
-    show();
-}
 const at = (event: PointerEvent) => {
     const bounds = track.getBoundingClientRect();
     const step =
         Math.max(0, Math.min(1, (event.clientX - bounds.left - 24) / (bounds.width - 48))) * end;
-    if (replay)
-        location.search = new URLSearchParams({ step: String(Math.round(step)) }).toString();
-    else scrub(step);
+    if (replay) location.search = trainingSearch(step);
+    else {
+        playback.scrubStep(step, record.length, stepsPerFrame());
+        show();
+    }
 };
 track.onpointerdown = (event) => {
     track.setPointerCapture(event.pointerId);
@@ -266,7 +255,7 @@ function show() {
     }
     play.dataset.playing = String(playback.playing);
     play.setAttribute("aria-label", playback.playing ? "Pause" : "Play");
-    shownStep = replay ? Number(checkpoint.slice(11, -4)) : (index + 1) * stepsPerFrame();
+    shownStep = playback.shownStep(stepsPerFrame());
     document.body.dataset.environmentStep = String(shownStep);
     document.body.dataset.frame = String(index);
     markStep();
@@ -275,9 +264,7 @@ function tick(now: number) {
     if (record.length && scene) {
         if (playback.playing && now - last >= 1000 / record.header.hz) {
             const advance = Math.floor(((now - last) * record.header.hz) / 1000);
-            if (replay && playback.index + advance >= record.length)
-                playback.index = (playback.index + advance) % record.length;
-            else playback.advance(advance);
+            playback.advance(advance);
             last += (advance * 1000) / record.header.hz;
         }
         if (!playback.playing) last = now;
