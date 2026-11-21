@@ -1,0 +1,69 @@
+import { loadPolicy } from "../src/cpu-policy";
+import { ppoLayout } from "../src/ppo";
+
+interface Dense {
+    kernel: number[][];
+    bias: number[];
+}
+interface Export {
+    actor: Dense[];
+    critic: Dense[];
+    mean: number[];
+    std: number[];
+    observations: number[][];
+    actions: number[][];
+}
+
+const shape = {
+    observations: 27,
+    actions: 8,
+    policy: [32, 32, 32, 32],
+    value: [256, 256, 256, 256, 256],
+    trajectories: 4096,
+    minibatches: 32,
+    epochs: 4,
+    steps: 5,
+};
+const [input, base] = Bun.argv.slice(2);
+if (!input || !base)
+    throw new Error("Usage: bun bench/export-ant-brax.ts tensors.json output-base");
+const data: Export = await Bun.file(input).json();
+const layout = ppoLayout(shape);
+const values = new Float32Array(layout.checkpointEnd + 4);
+for (const [network, layers] of [
+    [data.actor, layout.p.layers],
+    [data.critic, layout.v.layers],
+] as const) {
+    if (network.length !== layers.length) throw new Error("Unexpected Brax layer count");
+    for (const [i, layer] of layers.entries()) {
+        const { kernel, bias } = network[i];
+        if (
+            kernel.length !== layer.input ||
+            kernel.some((row) => row.length !== layer.width) ||
+            bias.length !== layer.width
+        )
+            throw new Error(`Unexpected Brax layer shape at ${i}`);
+        for (const [j, row] of kernel.entries()) values.set(row, layer.weight + j * layer.width);
+        values.set(bias, layer.bias);
+    }
+}
+if (data.mean.length !== shape.observations || data.std.length !== shape.observations)
+    throw new Error("Unexpected Brax normalizer shape");
+values.set(data.mean, layout.mean);
+values.set(data.std, layout.deviation);
+await Bun.write(`${base}.bin`, values);
+await Bun.write(
+    `${base}.json`,
+    JSON.stringify({ format: "shallot-ppo-1", bytes: layout.checkpointEnd * 4, shape }),
+);
+const policy = await loadPolicy(base);
+if (data.observations.length !== 8 || data.actions.length !== 8)
+    throw new Error("Expected eight Brax inference samples");
+let maxError = 0;
+for (const [i, obs] of data.observations.entries()) {
+    const action = policy.actions(obs);
+    for (const [j, actual] of action.entries())
+        maxError = Math.max(maxError, Math.abs(actual - data.actions[i][j]));
+}
+console.log({ samples: data.actions.length, maxError });
+if (!(maxError <= 1e-5)) throw new Error("Brax deterministic inference mismatch");

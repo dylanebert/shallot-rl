@@ -7,6 +7,7 @@ import {
     trainingLosses,
 } from "@dylanebert/shallot-rl/tasks";
 import pkg from "../package.json";
+import type { CudaAntTask } from "./ant-task";
 import { CudaBerkeleyTask } from "./berkeley-task";
 import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";
@@ -70,7 +71,7 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(task: CudaTask | CudaOp3Task, seed: number, deterministic = false) {
+export function createEvaluator(task: CudaTask | CudaOp3Task | CudaAntTask, seed: number, deterministic = false) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;

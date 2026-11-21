@@ -1,4 +1,6 @@
 """Ant's published PPO schedule, with the unit's MJX backend."""
+import math
+
 from brax import envs
 
 # https://github.com/google/brax/blob/c8605294264a7b7546268adbb4beabc9eb624000/notebooks/training.ipynb
@@ -22,3 +24,12 @@ PPO = dict(
 
 def environment():
     return envs.get_environment('ant', backend='mjx')
+
+
+def transfer_environment():
+    env = environment()
+    env.sys = env.sys.tree_replace({'opt.timestep': 1 / 240})
+    env._n_frames = 4
+    if not math.isclose(float(env.dt), 1 / 60, rel_tol=1e-7):
+        raise ValueError(f'Unexpected Ant control timestep: {env.dt}')
+    return env

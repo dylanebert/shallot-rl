@@ -81,14 +81,17 @@ try:
         flag == "--env_name" and value == "ant" for flag, value in zip(sys.argv, sys.argv[1:])
     ):
         import argparse
-        from brax_ant import PPO, environment
+        from brax_ant import PPO, environment, transfer_environment
 
         parser = argparse.ArgumentParser()
         parser.add_argument("--env_name", choices=["ant"], required=True)
         parser.add_argument("--seed", type=int, default=0)
         parser.add_argument("--save_checkpoint_path")
+        parser.add_argument("--ant_transfer", action="store_true")
         args = parser.parse_args()
-        trainer.train(environment(), **PPO, seed=args.seed, save_checkpoint_path=args.save_checkpoint_path)
+        env = transfer_environment() if args.ant_transfer else environment()
+        schedule = PPO | {"episode_length": 3000} if args.ant_transfer else PPO
+        trainer.train(env, **schedule, seed=args.seed, save_checkpoint_path=args.save_checkpoint_path)
     else:
         # The CLI's unused video dependency cannot import with NumPy 2.5.
         sys.modules["mediapy"] = types.ModuleType("mediapy")
