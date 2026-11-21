@@ -1,9 +1,8 @@
-"""Run Playground's CLI training path unchanged; observe progress, skip video.
+"""Time Playground's CLI trainer, or Brax's published Ant PPO schedule on MJX.
 
 Only compatibility replacement is Brax's removed initialization replication API.
-Stochastic evaluation, precision, optimizer, configuration and checkpoints are
-Playground's defaults. Wall boundary begins at entry to the trainer (compilation
-included) and ends at its final evaluation progress callback.
+The reported curve runs from trainer entry (including compilation) to its final
+stochastic evaluation callback. Render checkpoints separately.
 """
 import hashlib
 import importlib.metadata
@@ -31,11 +30,7 @@ if not hasattr(jax, "device_put_replicated"):
     jax.device_put_replicated = replicate
 
 from brax.training.agents.ppo import train as trainer
-# Playground imports mediapy solely for the post-training video path, which
-# this benchmark never enters. Installed mediapy cannot subclass NumPy 2.5's
-# NDArray alias; avoid that unrelated import without replacing training code.
-sys.modules["mediapy"] = types.ModuleType("mediapy")
-from learning import train_jax_ppo as cli
+
 
 invalid = False
 stop = threading.Event()
@@ -63,7 +58,7 @@ def train(*args, **kwargs):
         trainerSHA256=hashlib.sha256(inspect.getsource(trainer).encode()).hexdigest(),
         playgroundRevision=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
         versions={p:importlib.metadata.version(p) for p in ["playground","brax","flax","jax","jaxlib","jax-cuda12-plugin","jax-cuda12-pjrt","mujoco-mjx","mujoco","mujoco-warp","warp-lang","numpy"]})),flush=True)
-    callback = kwargs["progress_fn"]
+    callback = kwargs.get("progress_fn", lambda *_: None)
     start = time.monotonic()
     threading.Thread(target=monitor, daemon=True).start()
     def progress(steps, metrics):
@@ -82,6 +77,23 @@ def train(*args, **kwargs):
     raise Finished
 trainer.train = train
 try:
-    cli.run()
+    if "--env_name=ant" in sys.argv or any(
+        flag == "--env_name" and value == "ant" for flag, value in zip(sys.argv, sys.argv[1:])
+    ):
+        import argparse
+        from brax_ant import PPO, environment
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--env_name", choices=["ant"], required=True)
+        parser.add_argument("--seed", type=int, default=0)
+        parser.add_argument("--save_checkpoint_path")
+        args = parser.parse_args()
+        trainer.train(environment(), **PPO, seed=args.seed, save_checkpoint_path=args.save_checkpoint_path)
+    else:
+        # The CLI's unused video dependency cannot import with NumPy 2.5.
+        sys.modules["mediapy"] = types.ModuleType("mediapy")
+        from learning import train_jax_ppo as cli
+
+        cli.run()
 except Finished:
     pass

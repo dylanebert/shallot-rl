@@ -48,15 +48,28 @@ clocks()
 print(json.dumps(dict(host=platform.node(), platform=platform.platform(), python=sys.version,
     revision=command("git", "rev-parse", "HEAD"), devices=str(jax.devices()),
     versions={p: importlib.metadata.version(p) for p in ["playground", "brax", "jax", "jaxlib", "jax-cuda12-plugin", "jax-cuda12-pjrt", "mujoco-mjx", "mujoco", "mujoco-warp", "warp-lang", "numpy"]})), flush=True)
-config = locomotion_params if args.env_name in locomotion.ALL_ENVS else dm_control_suite_params
-params = config.brax_ppo_config(args.env_name, impl="warp")
+if args.env_name == "ant":
+    from types import SimpleNamespace
+    from brax.envs.wrappers.training import wrap
+    from brax_ant import PPO, environment
+
+    params = SimpleNamespace(**PPO)
+    backend = "mjx"
+else:
+    config = locomotion_params if args.env_name in locomotion.ALL_ENVS else dm_control_suite_params
+    params = config.brax_ppo_config(args.env_name, impl="warp")
+    backend = "warp"
+    wrap = wrapper.wrap_for_brax_training
+
+    def environment():
+        return registry.load(args.env_name, config_overrides={"impl": backend})
 outer = params.batch_size * params.num_minibatches // params.num_envs
 steps = 22 * outer * params.unroll_length
-print(f"Boundary: {args.env_name} impl=warp with trainer Vmap/Episode/AutoReset wrappers (full_reset=False default). Fixed zero actions. One jitted call nests {outer} unrolls of {params.unroll_length} steps, emitting observation/reward/done transitions; fixed at every world count. 22 asynchronous calls ({steps} steps), final block_until_ready. PPO rollout nesting only: no policy or learner. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. episode_length={params.episode_length}, action_repeat={params.action_repeat}.", flush=True)
+print(f"Boundary: {args.env_name} backend={backend} with default trainer Vmap/Episode/AutoReset wrappers. Fixed zero actions. One jitted call nests {outer} unrolls of {params.unroll_length} steps, emitting observation/reward/done transitions; fixed at every world count. 22 asynchronous calls ({steps} steps), final block_until_ready. PPO rollout nesting only: no policy or learner. Initial reset, JIT and >=2s warmup excluded; no state readback in interval. episode_length={params.episode_length}, action_repeat={params.action_repeat}.", flush=True)
 for count in args.counts:
-    task = registry.load(args.env_name, config_overrides={"impl": "warp"})
-    dt = task.dt
-    env = wrapper.wrap_for_brax_training(task, episode_length=params.episode_length, action_repeat=params.action_repeat)
+    task = environment()
+    dt = float(task.dt)
+    env = wrap(task, episode_length=params.episode_length, action_repeat=params.action_repeat)
     reset = jax.jit(env.reset)
     initial = jax.block_until_ready(reset(jax.random.split(jax.random.PRNGKey(0), count)))
     actions = jp.zeros((count, env.action_size))

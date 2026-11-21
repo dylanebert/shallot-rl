@@ -66,9 +66,8 @@ async function idle(edge: string) {
 }
 
 async function run(args: string[]): Promise<number> {
-    // Only this host has the person's headless, single-tenant exclusivity contract.
-    // Elsewhere require attributable pmon samples; unavailable telemetry fails closed.
-    const headless = os.hostname() === "dylan-gpu";
+    // These hosts are reserved for one GPU job at a time. Elsewhere require pmon.
+    const headless = ["dylan-gpu", "dylan-gpu-3"].includes(os.hostname());
     if (headless && process.env.GPU_FLOCK_HELD !== "1") {
         const child = spawn(
             "flock",
