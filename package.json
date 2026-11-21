@@ -37,7 +37,7 @@
     "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test" },
     "peerDependencies": { "@dylanebert/shallot": "^0.10.3" },
     "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#d5da8fee7464de1be2096f19f15590900787c8e4"
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#947e35aea29c55b461d688db95c212ff3256daf5"
     },
     "devDependencies": {
         "@biomejs/biome": "^2.5.13",

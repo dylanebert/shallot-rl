@@ -109,6 +109,7 @@ napi_value writeTargets(napi_env env, napi_callback_info info) {
 #include "humanoid-task.cuh"
 #include "ant-task.cuh"
 #include "berkeley-task.cuh"
+#include "op3-task.cuh"
 } // namespace
 
 NAPI_MODULE_INIT() {
@@ -122,6 +123,8 @@ NAPI_MODULE_INIT() {
         {"antCommand", nullptr, guarded<ant::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createBerkeley", nullptr, guarded<berkeley::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"berkeleyCommand", nullptr, guarded<berkeley::execute>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"createOp3", nullptr, guarded<op3::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"op3Command", nullptr, guarded<op3::execute>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createHumanoid", nullptr, guarded<humanoid::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"humanoidCommand", nullptr, guarded<humanoid::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createTask", nullptr, guarded<createTask>, nullptr, nullptr, nullptr, napi_default, nullptr},
