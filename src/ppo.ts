@@ -1,3 +1,4 @@
+import { OP3_ACTIONS, OP3_OBSERVATIONS } from "./op3-task";
 import { LOSS_METRICS } from "./ppo-metrics";
 
 /** Brax 0.14.2 CartpoleBalance settings. Batch size counts trajectories, not steps. */
@@ -21,6 +22,22 @@ export const GO1_PPO_SHAPE = {
     epochs: 4,
     policy: [512, 256, 128],
     value: [512, 256, 128],
+    learningRate: 3e-4,
+    discounting: 0.97,
+    rewardScaling: 1,
+    maxGradNorm: 1,
+} as const satisfies PPOShape;
+
+/** Playground's default locomotion PPO batch and coefficients, as used by Op3Joystick. */
+export const OP3_PPO_SHAPE = {
+    observations: OP3_OBSERVATIONS,
+    actions: OP3_ACTIONS,
+    trajectories: 8192,
+    steps: 20,
+    minibatches: 32,
+    epochs: 4,
+    policy: [128, 128, 128, 128],
+    value: [256, 256, 256, 256, 256],
     learningRate: 3e-4,
     discounting: 0.97,
     rewardScaling: 1,

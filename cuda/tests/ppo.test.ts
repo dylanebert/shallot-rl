@@ -1,6 +1,12 @@
 import { test as bunTest, expect } from "bun:test";
 import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
-import { GO1_PPO_SHAPE, PPO_DEFAULTS, type PPOShape, ppoLayout } from "@dylanebert/shallot-rl";
+import {
+    GO1_PPO_SHAPE,
+    OP3_PPO_SHAPE,
+    PPO_DEFAULTS,
+    type PPOShape,
+    ppoLayout,
+} from "@dylanebert/shallot-rl";
 import {
     entropyNoise,
     flatten,
@@ -61,6 +67,12 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
         true,
         0,
         [0.73, 0.98, 1.1, 1.31],
+    ],
+    ["OP3 continued shuffled", { ...OP3_PPO_SHAPE, ...shuffled }, true],
+    [
+        "OP3 training minibatch",
+        { ...OP3_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
+        false,
     ],
     ["cartpole fresh", { ...cartpole, ...small }, false],
     ["cartpole continued shuffled", { ...cartpole, ...shuffled }, true],
