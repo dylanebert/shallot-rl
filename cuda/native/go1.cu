@@ -108,6 +108,7 @@ napi_value writeTargets(napi_env env, napi_callback_info info) {
 #include "cartpole-task.cuh"
 #include "humanoid-task.cuh"
 #include "ant-task.cuh"
+#include "berkeley-task.cuh"
 } // namespace
 
 NAPI_MODULE_INIT() {
@@ -119,6 +120,8 @@ NAPI_MODULE_INIT() {
         {"cartpoleCommand", nullptr, guarded<cartpole::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createAnt", nullptr, guarded<ant::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"antCommand", nullptr, guarded<ant::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"createBerkeley", nullptr, guarded<berkeley::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"berkeleyCommand", nullptr, guarded<berkeley::execute>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createHumanoid", nullptr, guarded<humanoid::create>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"humanoidCommand", nullptr, guarded<humanoid::command>, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createTask", nullptr, guarded<createTask>, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import {
+    BERKELEY_RESULT,
     frameBytes,
     recordHeaderFromCounts,
     type TrainingBackendFactory,
     trainingLosses,
 } from "@dylanebert/shallot-rl/tasks";
 import pkg from "../package.json";
+import { CudaBerkeleyTask } from "./berkeley-task";
 import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";
 import { CudaHumanoidTask } from "./humanoid-task";
@@ -13,7 +15,9 @@ import { CUDALearner } from "./learner";
 import { native } from "./native";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
-type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask;
+type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask | CudaBerkeleyTask;
+const requiresCritic = (env: CudaTask): env is CudaGo1Task | CudaBerkeleyTask =>
+    env instanceof CudaGo1Task || env instanceof CudaBerkeleyTask;
 
 export function createRecorder(
     task: CudaTask,
@@ -140,15 +144,27 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
 }
 
 export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shape, schedule }) => {
-    if (task !== "go1" && task !== "cartpole" && task !== "humanoid")
-        throw new Error("The CUDA training backend only supports go1, cartpole and humanoid");
+    if (
+        task !== "go1" &&
+        task !== "cartpole" &&
+        task !== "humanoid" &&
+        task !== "berkeley-humanoid"
+    )
+        throw new Error(`Unsupported CUDA training task: ${task}`);
+    if (
+        task === "berkeley-humanoid" &&
+        (shape.observations !== BERKELEY_RESULT.observations ||
+            shape.valueObservations !== BERKELEY_RESULT.valueObservations ||
+            shape.actions !== 12)
+    )
+        throw new Error("Berkeley rollout requires its separate actor and critic shapes");
     const { worlds, rewardHorizon: horizon } = schedule;
     const { steps, trajectories } = shape;
     const chunks = trajectories / worlds;
     if (!Number.isInteger(chunks) || chunks < 1)
         throw new Error("CUDA rollout trajectories must be divisible by worlds");
-    if (task === "go1" && (chunks !== 1 || !horizon))
-        throw new Error("CUDA Go1 requires one rollout chunk and a reward horizon");
+    if ((task === "go1" || task === "berkeley-humanoid") && (chunks !== 1 || !horizon))
+        throw new Error(`${task} requires one rollout chunk and a reward horizon`);
     const { driver: cudaDriverApi, ...device } = native.deviceDescription();
     let driver: string | undefined;
     try {
@@ -167,8 +183,12 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         shallotRl: pkg.devDependencies["@dylanebert/shallot-rl"].split("#")[1],
         shallotGpuPhysics: pkg.dependencies["@dylanebert/shallot-gpu-physics"].split("#")[1],
     };
-    const Environment =
-        task === "go1" ? CudaGo1Task : task === "cartpole" ? CudaCartpoleTask : CudaHumanoidTask;
+    const Environment = {
+        go1: CudaGo1Task,
+        cartpole: CudaCartpoleTask,
+        humanoid: CudaHumanoidTask,
+        "berkeley-humanoid": CudaBerkeleyTask,
+    }[task];
     const env = new Environment(worlds);
     const evalTask = new Environment(128);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);
@@ -193,7 +213,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         reset() {
             learner?.dispose();
             learner = new CUDALearner(shape, initialTrainingState(shape, seed));
-            if (env instanceof CudaGo1Task) shard = learner.criticShard(worlds, 0);
+            if (requiresCritic(env)) shard = learner.criticShard(worlds, 0);
             draw.counter = 0;
             recorder.reset();
             env.reset(seed);
@@ -201,16 +221,16 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         rollout() {
             for (let step = 0; step < steps * chunks; step++) {
                 const args = { ...fields, step, counter: draw.counter };
-                if (env instanceof CudaGo1Task) env.captureValueInto(step, steps, shard);
+                if (requiresCritic(env)) env.captureValueInto(step, steps, shard);
                 learner.rolloutBefore(args);
-                if (env instanceof CudaGo1Task) env.step(recorder.capture);
+                if (requiresCritic(env)) env.step(recorder.capture);
                 else {
                     env.step();
                     recorder.capture();
                 }
                 learner.rolloutAfter(args);
             }
-            if (env instanceof CudaGo1Task) env.captureValueInto(steps, steps, shard);
+            if (requiresCritic(env)) env.captureValueInto(steps, steps, shard);
         },
         async learn() {
             learner.updateDevice(worlds, learner.rolloutDraws(draw));
