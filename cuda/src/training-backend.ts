@@ -13,6 +13,7 @@ import { CudaGo1Task } from "./go1-task";
 import { CudaHumanoidTask } from "./humanoid-task";
 import { CUDALearner } from "./learner";
 import { native } from "./native";
+import type { CudaOp3Task } from "./op3-task";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
 type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask | CudaBerkeleyTask;
@@ -69,7 +70,7 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(task: CudaTask, seed: number, deterministic = false) {
+export function createEvaluator(task: CudaTask | CudaOp3Task, seed: number, deterministic = false) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;

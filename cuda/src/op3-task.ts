@@ -116,6 +116,9 @@ export class CudaOp3Task {
             throw error;
         }
     }
+    get episodeSteps() {
+        return this.params.episodeSteps;
+    }
     devicePointers() {
         if (!this.actions || !this.results) throw new Error("Disposed CUDA OP3 task");
         return { actions: this.actions, results: this.results };
