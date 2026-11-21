@@ -71,6 +71,29 @@ if (mode === "--physics") {
             () => env.physics.synchronize(),
             () => env.reset(),
         );
+        if (mode === undefined) {
+            // Replay the timed seed and actions without charging flag readback to timing.
+            const resets = new Uint32Array(worlds);
+            env.reset();
+            for (let s = 0; s < steps; s++) {
+                env.step();
+                const results = new Uint32Array(env.readResults().buffer);
+                for (let w = 0; w < worlds; w++) {
+                    resets[w] +=
+                        results[w * R.stride + R.terminated] | results[w * R.stride + R.truncated];
+                }
+            }
+            const totalResets = resets.reduce((sum, count) => sum + count, 0);
+            console.log(
+                JSON.stringify({
+                    totalResets,
+                    minResetsPerWorld: Math.min(...resets),
+                    maxResetsPerWorld: Math.max(...resets),
+                    resetsPerWorld: totalResets / worlds,
+                    resetsPerWorldSimSecond: totalResets / (worlds * steps * dt),
+                }),
+            );
+        }
         if (mode === "--smoke") {
             const retained = new Uint32Array(
                 native.deviceBuffer(unroll * rowWords, history).buffer,
