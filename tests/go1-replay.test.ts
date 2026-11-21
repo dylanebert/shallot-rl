@@ -3,8 +3,14 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shallot } from "@dylanebert/shallot/bun";
+import { ANT_RESULT_LAYOUT } from "../src/ant-task";
 import { OP3_RESULT } from "../src/op3-task";
-import { GO1_RESULT_WORDS, OP3_RECORD_SHAPE, recordHeaderFromCounts } from "../src/record";
+import {
+    ANT_RECORD_SHAPE,
+    GO1_RESULT_WORDS,
+    OP3_RECORD_SHAPE,
+    recordHeaderFromCounts,
+} from "../src/record";
 import { recordFixture } from "./record-fixture";
 
 async function run(args: string[]) {
@@ -25,8 +31,9 @@ async function run(args: string[]) {
 for (const [task, resultWords, actions, bodies] of [
     ["Go1", GO1_RESULT_WORDS, 12, 14],
     ["OP3", OP3_RESULT.stride, OP3_RECORD_SHAPE[1], OP3_RECORD_SHAPE[2]],
+    ["Ant", ANT_RESULT_LAYOUT.stride, ANT_RECORD_SHAPE[1], ANT_RECORD_SHAPE[2]],
 ] as const)
-    test(`Node recorded ${task} poses and commands equal the record`, async () => {
+    test(`Node recorded ${task} poses${task === "Ant" ? "" : " and commands"} equal the record`, async () => {
         const dir = mkdtempSync(join(tmpdir(), "go1-replay-"));
         try {
             const file = join(dir, "rollout.slrl");

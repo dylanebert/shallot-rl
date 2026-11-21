@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-for (const task of ["cartpole", "humanoid", "go1", "op3"])
+for (const task of ["cartpole", "humanoid", "go1", "op3", "ant"])
     test(`Node ${task} training-page curves and standard replay equality`, async () => {
         const dir = mkdtempSync(join(tmpdir(), "training-node-"));
         try {
@@ -12,7 +12,6 @@ for (const task of ["cartpole", "humanoid", "go1", "op3"])
                 entrypoints: [join(import.meta.dir, "training-page.node.ts")],
                 outdir: dir,
                 target: "node",
-                packages: "external",
             });
             expect(build.success).toBe(true);
             const child = Bun.spawn(

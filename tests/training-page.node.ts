@@ -4,17 +4,20 @@ import { once } from "node:events";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { ppoLayout } from "../src/ppo";
+import { frameBytes, HEADER_BYTES, parseHeader } from "../src/record";
 import { curvePoints, series, trainingPoints } from "../web/curves";
 
 const dir = mkdtempSync(join(tmpdir(), "training-page-"));
 const task = process.argv[3];
 const humanoid = task === "humanoid",
     go1 = task === "go1",
-    op3 = task === "op3";
+    op3 = task === "op3",
+    ant = task === "ant";
 const shape = {
-    observations: op3 ? 147 : go1 ? 48 : humanoid ? 67 : 5,
-    actions: op3 ? 20 : go1 ? 12 : humanoid ? 21 : 1,
+    observations: ant ? ANT_PPO_SHAPE.observations : op3 ? 147 : go1 ? 48 : humanoid ? 67 : 5,
+    actions: ant ? ANT_PPO_SHAPE.actions : op3 ? 20 : go1 ? 12 : humanoid ? 21 : 1,
     ...(go1 ? { valueObservations: 123 } : {}),
     policy: [4],
     value: [4],
@@ -30,7 +33,7 @@ if (layout.valueNormalizer) {
     const { deviation, size } = layout.valueNormalizer;
     values.fill(1, deviation, deviation + size);
 }
-if (humanoid || go1 || op3) {
+if (humanoid || go1 || op3 || ant) {
     const output = layout.p.layers.at(-1)!;
     for (let i = 0; i < shape.actions; i++) values[output.bias + i] = (i - 10) * 0.05;
 }
@@ -123,10 +126,19 @@ try {
     assert.equal((await once(cli, "exit"))[0], 0);
     const standard = readFileSync(join(dir, "standard.slrl"));
     assert.ok(
-        go1 ? replay.subarray(256).equals(standard.subarray(256)) : replay.equals(standard),
+        replay.length > HEADER_BYTES &&
+            (go1 || ant
+                ? replay.subarray(HEADER_BYTES).equals(standard.subarray(HEADER_BYTES))
+                : replay.equals(standard)),
         "Replay frames must equal standard CLI on the same checkpoint and seed",
     );
-    const count = go1 || op3 ? 1200 : humanoid ? 1500 : 600;
+    const count = ant
+        ? (replay.length - HEADER_BYTES) / frameBytes(parseHeader(replay))
+        : go1 || op3
+          ? 1200
+          : humanoid
+            ? 1500
+            : 600;
     if (go1 || op3) {
         const start = 256;
         const header = JSON.parse(replay.subarray(0, start).toString());

@@ -20,8 +20,14 @@ import {
 } from "@dylanebert/shallot";
 import { CameraViewport, RenderLayers } from "@dylanebert/shallot/rendering";
 import type { MaterialHandle } from "@dylanebert/shallot/standard/rendering";
-import { go1Model, humanoidModel, op3Model } from "@dylanebert/shallot-gpu-physics/rows";
-import { isGo1Record, isOp3Record, type RecordedWorld, type RecordHeader } from "./record";
+import { antModel, go1Model, humanoidModel, op3Model } from "@dylanebert/shallot-gpu-physics/rows";
+import {
+    isAntRecord,
+    isGo1Record,
+    isOp3Record,
+    type RecordedWorld,
+    type RecordHeader,
+} from "./record";
 
 function segmentRotation(x: number, y: number, z: number): [number, number, number, number] {
     const norm = Math.hypot(z, -x, 1 + y);
@@ -29,7 +35,7 @@ function segmentRotation(x: number, y: number, z: number): [number, number, numb
 }
 
 // Flat side and cap normals keep the OP3 actuators visibly faceted.
-function jointCylinder() {
+function jointCylinder(radius = 0.019, halfLength = 0.017) {
     const vertices: number[] = [],
         indices: number[] = [];
     const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
@@ -37,8 +43,6 @@ function jointCylinder() {
         vertices.push(x, y, z, 0, nx, ny, nz, 0);
         return i;
     };
-    const radius = 0.019,
-        halfLength = 0.017;
     for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI) / 4,
             b = ((i + 1) * Math.PI) / 4;
@@ -87,6 +91,7 @@ export class ReplayScene {
             header.shape?.[0] === 67,
             isGo1Record(header),
             isOp3Record(header),
+            isAntRecord(header),
         );
     }
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
@@ -106,13 +111,15 @@ export class ReplayScene {
             const tileHeight =
                 Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
-            const span = this.op3
-                ? Math.max(0.9, (0.68 * tileWidth) / tileHeight)
-                : this.go1
-                  ? Math.max(2.1, (1.25 * tileWidth) / tileHeight)
-                  : this.humanoid
-                    ? 5.5
-                    : 6.09 * 1.16;
+            const span = this.ant
+                ? Math.max(2.8, (1.95 * tileWidth) / tileHeight)
+                : this.op3
+                  ? Math.max(0.9, (0.68 * tileWidth) / tileHeight)
+                  : this.go1
+                    ? Math.max(2.1, (1.25 * tileWidth) / tileHeight)
+                    : this.humanoid
+                      ? 5.5
+                      : 6.09 * 1.16;
             const camera = this.cameras[w];
             world.storage(Camera).size.set(camera, span / 2 / (tileWidth / tileHeight));
             const viewport = world.storage(CameraViewport);
@@ -135,6 +142,7 @@ export class ReplayScene {
         readonly humanoid = false,
         readonly go1 = false,
         readonly op3 = false,
+        readonly ant = false,
     ) {
         // MuJoCo trackcom keeps the camera's qpos0 world-space offset from subtree COM.
         const bodies = this.model.bodies.slice(1);
@@ -162,10 +170,13 @@ export class ReplayScene {
     get joystick(): boolean {
         return this.go1 || this.op3;
     }
+    private get walker(): boolean {
+        return this.joystick || this.ant;
+    }
     private initialize(world: World): void {
         const ambient = world.resource(GlobalAmbientLight);
         ambient.color = 0xd8e4ff;
-        ambient.brightness = this.joystick ? 150 : this.humanoid ? 80 : 380;
+        ambient.brightness = this.walker ? 150 : this.humanoid ? 80 : 380;
         const sun = world.create();
         world.add(sun, Transform, {
             rotation: this.op3
@@ -174,9 +185,9 @@ export class ReplayScene {
         });
         world.add(sun, DirectionalLight, {
             color: 0xffe8cc,
-            illuminance: this.joystick ? 800 : this.humanoid ? 200 : 6000,
+            illuminance: this.walker ? 800 : this.humanoid ? 200 : 6000,
         });
-        if (this.humanoid || this.joystick) world.add(sun, RenderLayers, { mask: 0xffffffff });
+        if (this.humanoid || this.walker) world.add(sun, RenderLayers, { mask: 0xffffffff });
         // Clear and present the background once over the whole view. Tile cameras
         // composite their geometry over it, including the first tile.
         const background = world.create();
@@ -194,18 +205,20 @@ export class ReplayScene {
             });
             world.add(camera, CameraViewport, { x: 0, y: 0, width: 1, height: 1 });
             world.add(camera, StandardRenderer);
-            if (this.humanoid || this.joystick)
+            if (this.humanoid || this.walker)
                 world.add(camera, RenderLayers, { mask: this.layer(w) });
             world.add(camera, Transform, {
                 translation: this.humanoid ? [this.offset(w), 2.5, 3] : [this.offset(w), 1.3, 10],
                 // humanoid.xml side: z-up pos=(0,-3,1), xyaxes=(1,0,0,0,1,2).
-                rotation: this.op3
-                    ? lookAtRotation(0.7, 0.46, 0.8, 0, 0, 0)
-                    : this.go1
-                      ? lookAtRotation(0, 0.96, 1.55, 0, 0, 0)
-                      : this.humanoid
-                        ? lookAtRotation(0, 1, 3, 0, 0, 1)
-                        : lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
+                rotation: this.ant
+                    ? lookAtRotation(1.5, 2, 1.8, 0, 0.55, 0)
+                    : this.op3
+                      ? lookAtRotation(0.7, 0.46, 0.8, 0, 0, 0)
+                      : this.go1
+                        ? lookAtRotation(0, 0.96, 1.55, 0, 0, 0)
+                        : this.humanoid
+                          ? lookAtRotation(0, 1, 3, 0, 0, 1)
+                          : lookAtRotation(0, 1.3, 10, 0, 1.3, 0),
             });
         }
         const materials = world.resource(Materials);
@@ -217,28 +230,36 @@ export class ReplayScene {
         );
         const rail = materials.add(
             StandardMaterial({
-                baseColor: this.joystick ? [0.062, 0.054, 0.046, 1] : [0.085, 0.08, 0.072, 1],
+                baseColor: this.walker ? [0.062, 0.054, 0.046, 1] : [0.085, 0.08, 0.072, 1],
                 perceptualRoughness: 0.82,
             }),
         );
-        if (this.joystick) {
-            const body = this.op3
+        if (this.walker) {
+            const body = this.ant
                 ? materials.add(
                       StandardMaterial({
-                          baseColor: [0.16, 0.42, 0.56, 1],
+                          baseColor: [0.53, 0.19, 0.1, 1],
                           perceptualRoughness: 0.58,
                       }),
                   )
-                : cart;
-            const joints = this.op3
-                ? materials.add(
-                      StandardMaterial({
-                          baseColor: [0.065, 0.071, 0.081, 1],
-                          perceptualRoughness: 0.72,
-                      }),
-                  )
-                : pole;
-            this.initializeJoystick(world, body, joints, rail);
+                : this.op3
+                  ? materials.add(
+                        StandardMaterial({
+                            baseColor: [0.16, 0.42, 0.56, 1],
+                            perceptualRoughness: 0.58,
+                        }),
+                    )
+                  : cart;
+            const joints =
+                this.op3 || this.ant
+                    ? materials.add(
+                          StandardMaterial({
+                              baseColor: [0.065, 0.071, 0.081, 1],
+                              perceptualRoughness: 0.72,
+                          }),
+                      )
+                    : pole;
+            this.initializeWalker(world, body, joints, rail);
             return;
         }
         if (this.humanoid) {
@@ -370,13 +391,14 @@ export class ReplayScene {
             this.entities.push(entities);
         }
     }
-    private initializeJoystick(
+    private initializeWalker(
         world: World,
         trunk: MaterialHandle,
         leg: MaterialHandle,
         ground: MaterialHandle,
     ): void {
         const op3 = this.op3 ? op3Model() : undefined;
+        const ant = this.ant ? antModel() : undefined;
         const model = go1Model();
         const meshes = world.resource(Meshes);
         const materials = world.resource(Materials);
@@ -384,7 +406,7 @@ export class ReplayScene {
         const command = materials.add(
             StandardMaterial({ baseColor: [0.66, 0.31, 0.1, 1], emissive: [0.22, 0.09, 0.02] }),
         );
-        const legs = (op3 ? [] : model.slice(1)).map((body, i) => {
+        const legs = (op3 || ant ? [] : model.slice(1)).map((body, i) => {
             const end = model[i + 2]?.parent === i + 1 ? model[i + 2].offset : [0, 0, -0.213];
             const length = Math.hypot(...end);
             const radius = i % 3 === 0 ? 0.038 : i % 3 === 1 ? 0.024 : 0.017;
@@ -416,6 +438,22 @@ export class ReplayScene {
                 },
             ];
         });
+        const antJoint = ant && meshes.add({ name: "Ant hinge", ...jointCylinder(0.09, 0.075) });
+        const antFoot = ant && meshes.add({ name: "Ant foot", ...capsule(ant.radius, 0.03, 8, 4) });
+        const antLinks = ant?.bodies.slice(1).map((body) => {
+            const length = Math.hypot(...body.center);
+            return {
+                mesh: meshes.add({
+                    name: "Ant link",
+                    ...capsule(ant.radius * 0.83, 2 * length, 8, 4),
+                }),
+                rotation: segmentRotation(
+                    body.center[0] / length,
+                    body.center[1] / length,
+                    body.center[2] / length,
+                ),
+            };
+        });
         for (let w = 0; w < this.worlds; w++) {
             const meshEntity = (material: MaterialHandle, mesh?: MeshHandle) => {
                 const e = world.create();
@@ -426,7 +464,7 @@ export class ReplayScene {
                 return e;
             };
             this.entities.push(
-                Array.from({ length: (op3 ?? model).length + 1 }, () => {
+                Array.from({ length: (ant?.bodies ?? op3 ?? model).length + 1 }, () => {
                     const e = world.create();
                     world.add(e, Transform);
                     return e;
@@ -449,13 +487,58 @@ export class ReplayScene {
             this.lights.push(light);
             world.add(light, Transform);
             world.add(light, PointLight, {
-                intensity: this.op3 ? 1600 : 10000,
+                intensity: this.op3 || this.ant ? 1600 : 10000,
                 range: 4,
                 shadowMapsEnabled: 1,
                 depthBias: 0.005,
                 shadowNormalBias: 0.1,
             });
             world.add(light, RenderLayers, { mask: this.layer(w) });
+            if (ant && antLinks) {
+                const identity = [0, 0, 0, 1];
+                const attach = (
+                    body: number,
+                    material: MaterialHandle,
+                    position: number[],
+                    rotation: number[],
+                    mesh?: MeshHandle,
+                ) => {
+                    const entity = meshEntity(material, mesh);
+                    this.geometry.push({ entity, body, world: w, position, rotation });
+                    return entity;
+                };
+                const shell = attach(1, trunk, [0, 0, 0], identity);
+                t.scale.set(shell, 0.46, 0.46, 0.26);
+                for (const [i, joint] of ant.joints.entries()) {
+                    const body = ant.bodies[joint.b - 1];
+                    const { mesh, rotation } = antLinks[i];
+                    if (joint.a === 1)
+                        attach(
+                            1,
+                            trunk,
+                            joint.anchorA.map((x) => x / 2),
+                            rotation,
+                            mesh,
+                        );
+                    attach(joint.b, trunk, [0, 0, 0], rotation, mesh);
+                    attach(
+                        joint.b,
+                        leg,
+                        body.center.map((x) => -x),
+                        segmentRotation(...joint.axis),
+                        antJoint,
+                    );
+                    if (body.foot)
+                        attach(
+                            joint.b,
+                            leg,
+                            body.foot.map((x, k) => x - body.center[k]),
+                            rotation,
+                            antFoot,
+                        );
+                }
+                continue;
+            }
             this.arrows.push([meshEntity(command), meshEntity(command), meshEntity(command)]);
             if (op3) {
                 const attach = (
@@ -595,17 +678,14 @@ export class ReplayScene {
                     com[2] + 2,
                 );
             }
-            if (this.joystick) {
-                const {
-                    position: [x, y, z],
-                    rotation: [qx, qy, qz, qw],
-                } = frame[w].poses[1];
+            if (this.walker) {
+                const [x, , z] = frame[w].poses[1].position;
                 const origin = this.offset(w);
                 transforms.translation.set(
                     this.cameras[w],
-                    origin + x + (this.op3 ? 0.7 : 0),
-                    this.op3 ? 0.69 : 1.12,
-                    z + (this.op3 ? 0.8 : 1.55),
+                    origin + x + (this.ant ? 1.5 : this.op3 ? 0.7 : 0),
+                    this.ant ? 2 : this.op3 ? 0.69 : 1.12,
+                    z + (this.ant ? 1.8 : this.op3 ? 0.8 : 1.55),
                 );
                 transforms.translation.set(
                     this.lights[w],
@@ -626,6 +706,13 @@ export class ReplayScene {
                         transforms.translation.set(lineZ, origin + gx, 0.001, gz + d);
                     });
                 }
+            }
+            if (this.joystick) {
+                const {
+                    position: [x, y, z],
+                    rotation: [qx, qy, qz, qw],
+                } = frame[w].poses[1];
+                const origin = this.offset(w);
                 const [forward, left] = frame[w].command ?? [0, 0];
                 // Project the trunk's +X forward onto the floor. Positive local Y is left.
                 const heading = Math.atan2(2 * (qx * qz - qy * qw), 1 - 2 * (qy * qy + qz * qz));

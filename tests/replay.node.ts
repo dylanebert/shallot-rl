@@ -13,6 +13,7 @@ import { humanoidModel } from "@dylanebert/shallot-gpu-physics";
 import {
     frameBytes,
     HEADER_BYTES,
+    isAntRecord,
     isGo1Record,
     isOp3Record,
     parseHeader,
@@ -28,6 +29,7 @@ const size = frameBytes(header);
 const humanoid = header.shape?.[0] === 67;
 const go1 = isGo1Record(header);
 const op3 = isOp3Record(header);
+const ant = isAntRecord(header);
 const [observations, actions, bodies] = header.shape ?? [5, 1, 3];
 const scene = ReplayScene.forRecord(header);
 const app = await createApp({ defaults: false, plugins: [MeshPlugin, scene.plugin] });
@@ -50,8 +52,8 @@ function checkFraming(scene: ReplayScene, app: Awaited<ReturnType<typeof createA
     }
 }
 try {
-    if (!humanoid && !go1 && !op3) checkFraming(scene, app);
-    for (const worlds of go1 || op3 ? [] : [1, 8]) {
+    if (!humanoid && !go1 && !op3 && !ant) checkFraming(scene, app);
+    for (const worlds of go1 || op3 || ant ? [] : [1, 8]) {
         const otherScene = new ReplayScene(worlds);
         const otherApp = await createApp({
             defaults: false,
@@ -73,7 +75,7 @@ try {
             header.worlds * 14,
             "trunk, nose and twelve links per dog",
         );
-    } else if (!op3)
+    } else if (!op3 && !ant)
         console.log(
             "Node: one camera per tile, full travel fills width with margin (1, 2, 8 worlds)",
         );
@@ -100,7 +102,7 @@ try {
                 const read = (field: number, n: number) =>
                     Array.from({ length: n }, (_, i) => bytes.readFloatLE(base + (field + i) * 4));
                 const expected =
-                    go1 || op3
+                    go1 || op3 || ant
                         ? { position: read(header.position, 3), rotation: read(header.rotation, 4) }
                         : frame[w].poses[b];
                 assert.deepEqual(

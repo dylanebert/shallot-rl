@@ -52,7 +52,7 @@ const rows = (text: string) =>
         .map((line) => JSON.parse(line));
 async function updateRun() {
     run = await (await fetch("/run", { cache: "no-store" })).json();
-    if (!run && !scene.joystick) return;
+    if (!run && !scene.joystick && !scene.ant) return;
     const points = run ? trainingPoints(run.metrics, run.evaluations, series[0][0]) : [];
     const checkpoints: string[] = run?.checkpoints ?? [];
     end = Math.max(
@@ -135,7 +135,8 @@ function markStep() {
     marker.style.left = `calc(24px + (100% - 48px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
     if (!run) {
-        if (scene.joystick) readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
+        if (scene.joystick || scene.ant)
+            readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
         return;
     }
     const evaluation = rows(run.evaluations)
@@ -159,7 +160,7 @@ function markStep() {
     context.className = "readout-context";
     context.textContent =
         `reward / step · ${compact(shownStep)} steps` +
-        (run.complete || scene.joystick
+        (run.complete || scene.joystick || scene.ant
             ? ""
             : ` · ${remaining === null ? "Estimating time remaining" : `${Math.floor(remaining / 60)}m ${remaining % 60}s remaining`}`);
     readout.replaceChildren(primary, context);

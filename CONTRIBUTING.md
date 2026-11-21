@@ -32,7 +32,7 @@ bun run test:full
 
 - `bun check` and `bun run lint` run on any host. CUDA's `bun check` type-checks the root sources it imports, just as the root's check type-checks Shallot's. A frozen install keeps the checker pinned by the lockfile. Build and tests need Linux x86-64 and a CUDA device.
 - `bun run test` is the loop tier. `*.full.test.ts` runs only in the full tier. Run `bun run test:full` on the A10G before landing every candidate and record the result in the commit.
-- Train here with `bun run train <cartpole|humanoid|go1|op3> [flags]`.
+- Train here with `bun run train <cartpole|humanoid|go1|op3|ant> [flags]`.
 - `cuda/native/` holds the per-world, per-step kernels and learner update, plus their device allocation, transfer, and launch code. Pass typed-array rows with named layouts in, plain checkpoints and records out. Do not duplicate task parameters in native code or generate CUDA source. Check task and borrowed physics layouts at creation.
 - Tasks and physics exchange device pointers in one CUDA context on the legacy default stream. Learner tests use `@dylanebert/shallot-rl/reference`.
 - Hold every learner tensor within 1e-4 of its largest magnitude in that reference, at cartpole's and the humanoid's sizes and at training's minibatch. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.

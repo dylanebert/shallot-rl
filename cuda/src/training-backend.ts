@@ -7,7 +7,7 @@ import {
     trainingLosses,
 } from "@dylanebert/shallot-rl/tasks";
 import pkg from "../package.json";
-import type { CudaAntTask } from "./ant-task";
+import { CudaAntTask } from "./ant-task";
 import { CudaBerkeleyTask } from "./berkeley-task";
 import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";
@@ -17,7 +17,13 @@ import { native } from "./native";
 import { CudaOp3Task } from "./op3-task";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
-type CudaTask = CudaGo1Task | CudaCartpoleTask | CudaHumanoidTask | CudaBerkeleyTask | CudaOp3Task;
+type CudaTask =
+    | CudaGo1Task
+    | CudaCartpoleTask
+    | CudaHumanoidTask
+    | CudaBerkeleyTask
+    | CudaOp3Task
+    | CudaAntTask;
 const requiresCritic = (env: CudaTask): env is CudaGo1Task | CudaBerkeleyTask =>
     env instanceof CudaGo1Task || env instanceof CudaBerkeleyTask;
 
@@ -71,7 +77,7 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(task: CudaTask | CudaAntTask, seed: number, deterministic = false) {
+export function createEvaluator(task: CudaTask, seed: number, deterministic = false) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;
@@ -151,7 +157,8 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         task !== "cartpole" &&
         task !== "humanoid" &&
         task !== "berkeley-humanoid" &&
-        task !== "op3"
+        task !== "op3" &&
+        task !== "ant"
     )
         throw new Error(`Unsupported CUDA training task: ${task}`);
     if (
@@ -189,6 +196,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
     const Environment = {
         go1: CudaGo1Task,
         op3: CudaOp3Task,
+        ant: CudaAntTask,
         cartpole: CudaCartpoleTask,
         humanoid: CudaHumanoidTask,
         "berkeley-humanoid": CudaBerkeleyTask,
@@ -227,7 +235,8 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
                 const args = { ...fields, step, counter: draw.counter };
                 if (requiresCritic(env)) env.captureValueInto(step, steps, shard);
                 learner.rolloutBefore(args);
-                if (requiresCritic(env) || env instanceof CudaOp3Task) env.step(recorder.capture);
+                if (requiresCritic(env) || env instanceof CudaOp3Task || env instanceof CudaAntTask)
+                    env.step(recorder.capture);
                 else {
                     env.step();
                     recorder.capture();

@@ -1,3 +1,4 @@
+import { ANT_PPO_SHAPE } from "./ant-task";
 import { OP3_EPISODE_STEPS } from "./op3-task";
 import { GO1_PPO_SHAPE, OP3_PPO_SHAPE, type PPOShape } from "./ppo";
 
@@ -42,6 +43,14 @@ function joystickSchedule<
     const updatesPerReset = Math.ceil(requestedSteps / (resets * shape.trajectories * shape.steps));
     return { ...config, updatesPerReset, iterations: resets * updatesPerReset };
 }
+
+export const ANT_SCHEDULE = joystickSchedule({
+    worlds: 4096,
+    requestedSteps: 50_000_000,
+    numEvals: 10,
+    resetsPerEval: 1,
+    shape: ANT_PPO_SHAPE,
+});
 
 export const GO1_SCHEDULE = joystickSchedule(go1);
 export const OP3_SCHEDULE = joystickSchedule({
