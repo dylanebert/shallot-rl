@@ -37,4 +37,4 @@ bun run test:full
 - Tasks and physics exchange device pointers in one CUDA context on the legacy default stream. Learner tests use `@dylanebert/shallot-rl/reference`.
 - Hold every learner tensor within 1e-4 of its largest magnitude in that reference, at cartpole's and the humanoid's sizes and at training's minibatch. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.
 - Use NVIDIA's CUDA redistributables at the release in `cuda/cuda.json`, each archive checked by sha256. Change the pin there, never by using a system toolkit. The build records the prefix as the addon's rpath.
-- On a shared GPU host, take its lock (`flock ~/.gpu.lock`) around tests and runs.
+- On a shared GPU host, take its lock (`flock ~/.gpu.lock`) around tests. `bench/gpu-run.ts` takes the lock itself; wrapping it in `flock` deadlocks.

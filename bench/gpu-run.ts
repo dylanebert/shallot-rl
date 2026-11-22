@@ -71,7 +71,17 @@ async function run(args: string[]): Promise<number> {
     if (headless && process.env.GPU_FLOCK_HELD !== "1") {
         const child = spawn(
             "flock",
-            [os.homedir() + "/.gpu.lock", process.execPath, import.meta.path, ...args],
+            // A run wrapped in its own `flock ~/.gpu.lock` would wait here forever on the lock its parent holds.
+            [
+                "-w",
+                "1800",
+                "-E",
+                "75",
+                os.homedir() + "/.gpu.lock",
+                process.execPath,
+                import.meta.path,
+                ...args,
+            ],
             {
                 stdio: "inherit",
                 env: { ...process.env, GPU_FLOCK_HELD: "1" },
@@ -79,7 +89,13 @@ async function run(args: string[]): Promise<number> {
         );
         return await new Promise<number>((resolve, reject) => {
             child.on("error", reject);
-            child.on("exit", (code) => resolve(code ?? 1));
+            child.on("exit", (code) => {
+                if (code === 75)
+                    console.error(
+                        "gpu-run: ~/.gpu.lock stayed held for 30 min; gpu-run.ts takes the lock itself, so do not wrap it in flock",
+                    );
+                resolve(code ?? 1);
+            });
         });
     }
     log({
