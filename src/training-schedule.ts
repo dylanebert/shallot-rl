@@ -65,7 +65,7 @@ export const BERKELEY_SCHEDULE = joystickSchedule({
 export const GO1_SCHEDULE = joystickSchedule(go1);
 export const OP3_SCHEDULE = joystickSchedule({
     worlds: OP3_PPO_SHAPE.trajectories,
-    requestedSteps: 100_000_000,
+    requestedSteps: 200_000_000,
     numEvals: 10,
     resetsPerEval: 10,
     rewardHorizon: OP3_EPISODE_STEPS,
