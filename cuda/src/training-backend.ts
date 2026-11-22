@@ -209,7 +209,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         "berkeley-humanoid": CudaBerkeleyTask,
     }[task];
     const environment = (count: number) =>
-        task === "ant" ? new CudaAntTask(count, scale) : new Environment(count);
+        task === "ant" || task === "op3" ? new Environment(count, scale) : new Environment(count);
     const env = environment(worlds);
     const evalTask = environment(128);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);

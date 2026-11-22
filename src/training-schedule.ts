@@ -45,19 +45,37 @@ function joystickSchedule<
     return { ...config, updatesPerReset, iterations: resets * updatesPerReset };
 }
 
-export function antSchedule(scale = 1, rewardHorizon = antTask(scale).episodeSteps) {
+function raceSchedule(
+    scale: number,
+    config: {
+        worlds: number;
+        requestedSteps: number;
+        numEvals: number;
+        resetsPerEval: number;
+        rewardHorizon: number;
+        shape: PPOShape & { discounting: number; gaeLambda: number };
+    },
+) {
     const time = Math.sqrt(scale);
     return joystickSchedule({
+        ...config,
+        requestedSteps: Math.round(config.requestedSteps * Math.max(1, time)),
+        shape: {
+            ...config.shape,
+            discounting: config.shape.discounting ** (1 / time),
+            gaeLambda: config.shape.gaeLambda ** (1 / time),
+        },
+    });
+}
+
+export function antSchedule(scale = 1, rewardHorizon = antTask(scale).episodeSteps) {
+    return raceSchedule(scale, {
         worlds: 4096,
-        requestedSteps: Math.round(50_000_000 * Math.max(1, time)),
+        requestedSteps: 50_000_000,
         numEvals: 10,
         resetsPerEval: 1,
         rewardHorizon,
-        shape: {
-            ...ANT_PPO_SHAPE,
-            discounting: ANT_PPO_SHAPE.discounting ** (1 / time),
-            gaeLambda: ANT_PPO_SHAPE.gaeLambda ** (1 / time),
-        },
+        shape: ANT_PPO_SHAPE,
     });
 }
 
@@ -71,11 +89,13 @@ export const BERKELEY_SCHEDULE = joystickSchedule({
 });
 
 export const GO1_SCHEDULE = joystickSchedule(go1);
-export const OP3_SCHEDULE = joystickSchedule({
-    worlds: OP3_PPO_SHAPE.trajectories,
-    requestedSteps: 200_000_000,
-    numEvals: 10,
-    resetsPerEval: 10,
-    rewardHorizon: OP3_EPISODE_STEPS,
-    shape: OP3_PPO_SHAPE,
-});
+export function op3Schedule(scale = 1, rewardHorizon = OP3_EPISODE_STEPS) {
+    return raceSchedule(scale, {
+        worlds: OP3_PPO_SHAPE.trajectories,
+        requestedSteps: 200_000_000,
+        numEvals: 10,
+        resetsPerEval: 10,
+        rewardHorizon,
+        shape: { ...OP3_PPO_SHAPE, gaeLambda: 0.95 },
+    });
+}

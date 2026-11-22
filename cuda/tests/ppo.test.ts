@@ -84,6 +84,16 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
     ],
     ["OP3 continued shuffled", { ...OP3_PPO_SHAPE, ...shuffled }, true],
     [
+        "OP3 race-scale GAE",
+        {
+            ...OP3_PPO_SHAPE,
+            ...shuffled,
+            discounting: 0.97 ** (1 / Math.sqrt(1.83)),
+            gaeLambda: 0.95 ** (1 / Math.sqrt(1.83)),
+        },
+        true,
+    ],
+    [
         "OP3 training minibatch",
         { ...OP3_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
         false,

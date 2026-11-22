@@ -42,8 +42,9 @@ export async function runStandardOp3(
     record: (frame: Uint8Array) => void,
     firstEpisodeOnly = false,
 ) {
-    const p = op3Task(),
-        model = op3Model(),
+    const { scale } = policy;
+    const p = op3Task(scale),
+        model = op3Model(scale),
         l = p.physics;
     let entities: number[] = [];
     const app = await createApp({
@@ -51,7 +52,7 @@ export async function runStandardOp3(
         plugins: [StandardPhysicsPlugin, Op3Plugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
-            entities = spawnOp3(world);
+            entities = spawnOp3(world, scale);
         },
     });
     const world = app.world;
@@ -127,7 +128,14 @@ export async function runStandardOp3(
                 ];
                 const obs = new Float32Array(OP3_OBSERVATIONS);
                 obs.set(
-                    values.map((x) => clamp(x, p.observationClip) + p.noise * (2 * uniform() - 1)),
+                    values.map((x, i) => {
+                        const units = p.reward.commandUnits;
+                        const unit = i < 3 ? units[2] : i >= 6 && i < 9 ? units[i - 6] : 1;
+                        return (
+                            clamp(x, p.observationClip * unit) +
+                            p.noise * unit * (2 * uniform() - 1)
+                        );
+                    }),
                 );
                 if (history) obs.set(history.subarray(0, 2 * OP3_FRAME), OP3_FRAME);
                 return obs;
@@ -159,7 +167,7 @@ export async function runStandardOp3(
                 const force = p.joints.map((j, i) =>
                     clamp(j.kp * (target[i] - before[i]), j.maxForce),
                 );
-                applyOp3Targets(world, entities, target);
+                applyOp3Targets(world, entities, target, scale);
                 world.tick();
                 const now = sample();
                 angles = twists(now).map(

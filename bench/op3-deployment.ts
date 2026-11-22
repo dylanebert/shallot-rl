@@ -9,11 +9,12 @@ if (!checkpoint || !seedArg || !Number.isInteger(seed) || !Number.isFinite(port)
     throw new Error("Usage: bun bench/op3-deployment.ts checkpoint seed port-reward-per-step");
 
 const episodes = 100;
-const { physics, episodeSteps } = op3Task();
+const policy = await loadPolicy(checkpoint);
+const { physics, episodeSteps } = op3Task(policy.scale);
 const flags = physics.bodyCount * physics.stride + OP3_ACTIONS + OP3_RESULT.terminated;
 let earlyFalls = 0;
 const returns = await runStandardOp3(
-    await loadPolicy(checkpoint),
+    policy,
     episodes,
     seed,
     (frame) => {

@@ -105,11 +105,13 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
         ...h.last,
     ];
     const observation = [
-        ...frame.map(
-            (v, i) =>
-                Math.max(-p.observationClip, Math.min(p.observationClip, v)) +
-                p.noise * uniformNoise[i],
-        ),
+        ...frame.map((v, i) => {
+            const [linear, , angular] = p.reward.commandUnits;
+            const units = [angular, angular, angular, 1, 1, 1, linear, linear, angular];
+            const unit = units[i] ?? 1;
+            const bound = p.observationClip * unit;
+            return Math.max(-bound, Math.min(bound, v)) + p.noise * unit * uniformNoise[i];
+        }),
         ...h.observation.slice(0, 2 * OP3_FRAME),
     ];
     const terminated =

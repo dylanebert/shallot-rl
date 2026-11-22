@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { trainCommand } from "../src/train";
-import { GO1_SCHEDULE, LEGACY_SCHEDULE } from "../src/training-schedule";
+import { GO1_SCHEDULE, LEGACY_SCHEDULE, op3Schedule } from "../src/training-schedule";
 
 for (const [task, observations, actions, schedule] of [
     ["cartpole", 5, 1, LEGACY_SCHEDULE],
@@ -75,6 +75,33 @@ test("Ant training uses the race scale and the body's own time", async () => {
     } finally {
         await rm(out, { recursive: true, force: true });
     }
+});
+
+test("OP3 race scale preserves the learner horizon and experience in body time", async () => {
+    const out = await mkdtemp(join(tmpdir(), "train-op3-183-"));
+    try {
+        const stop = new Error("stop after backend creation");
+        await expect(
+            trainCommand(["op3", "--scale", "1.83", "--out", out], (options) => {
+                expect(options.scale).toBe(1.83);
+                expect(options.schedule.rewardHorizon).toBe(1623);
+                expect(options.schedule.requestedSteps).toBe(270_554_985);
+                expect(options.schedule.iterations).toBe(1710);
+                expect(options.shape).toEqual({
+                    ...op3Schedule().shape,
+                    discounting: 0.97 ** (1 / Math.sqrt(1.83)),
+                    gaeLambda: 0.95 ** (1 / Math.sqrt(1.83)),
+                });
+                throw stop;
+            }),
+        ).rejects.toBe(stop);
+    } finally {
+        await rm(out, { recursive: true, force: true });
+    }
+});
+
+test("a smaller OP3 keeps the native PPO update budget", () => {
+    expect(op3Schedule(0.585).iterations).toBe(op3Schedule().iterations);
 });
 
 test("train command rejects unknown tasks, removed options and invalid flags before backend creation", async () => {

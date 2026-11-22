@@ -9,7 +9,7 @@ if (!checkpoint || !seedArg || !Number.isInteger(seed))
     throw new Error("Usage: bun cuda/bench/op3-deployment.ts checkpoint seed");
 
 const episodes = 100;
-const { shape, layout, values } = await loadPolicy(checkpoint);
+const { shape, layout, values, scale } = await loadPolicy(checkpoint);
 const n = shape.observations;
 const learner = new CUDALearner(
     { ...shape, trajectories: episodes, steps: 1, minibatches: 1, epochs: 1 },
@@ -21,7 +21,7 @@ const learner = new CUDALearner(
         counters: new Uint32Array(3),
     },
 );
-const task = new CudaOp3Task(episodes);
+const task = new CudaOp3Task(episodes, scale);
 const evaluator = createEvaluator(task, seed, true);
 try {
     const horizon = task.episodeSteps;

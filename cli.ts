@@ -46,6 +46,7 @@ if (
     const { OP3_RESULT } = await import("./src/op3-task");
     const { BODY_LAYOUT } = await import("@dylanebert/shallot-gpu-physics");
     const policy = await loadPolicy(flag("checkpoint", ""));
+    const scale = target === "ant" || target === "op3" ? policy.scale : undefined;
     const episodes = integer("episodes", 1),
         seed = integer("seed", 0);
     if (seed > 0xffffffff) throw new Error("Seed must fit u32");
@@ -74,7 +75,6 @@ if (
     const header = {
         format: shape ? ("shallot-task-1" as const) : ("shallot-cartpole-1" as const),
         ...(shape ? { shape } : {}),
-        ...(target === "ant" && policy.scale !== 1 ? { scale: policy.scale } : {}),
         ...(target === "go1" ||
         target === "op3" ||
         target === "ant" ||
@@ -84,6 +84,7 @@ if (
         worlds: 1,
         hz: 60,
         policy: "deterministic",
+        ...(scale !== undefined && scale !== 1 ? { scale } : {}),
         seed,
         bodyStride: BODY_LAYOUT.stride,
         position: BODY_LAYOUT.position,
@@ -122,6 +123,7 @@ if (
         console.log(
             JSON.stringify({
                 backend: "standard",
+                scale: target === "op3" ? scale : undefined,
                 episodes,
                 seed,
                 returns,
@@ -217,7 +219,7 @@ if (
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count]\nbun run cli standard <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count] [--scale factor (ant or op3)]\nbun run cli standard <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

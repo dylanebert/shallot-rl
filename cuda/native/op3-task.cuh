@@ -106,7 +106,8 @@ __device__ void observe(World w,History& h,float* out,const float* history) {
         else if (k<9) v=h.command[k-6];
         else if (k<9+actions) v=h.angle[k-9]-w.p.joints[k-9].home;
         else v=h.last[k-9-actions];
-        frameValues[k]=float(clip(v,w.p.clip)+w.p.noise*uniform(h,-1,1));
+        const double unit = k<3 ? w.p.units[2] : k>=6 && k<9 ? w.p.units[k-6] : 1;
+        frameValues[k]=float(clip(v,w.p.clip*unit)+w.p.noise*unit*uniform(h,-1,1));
     }
     for(int k=0;k<2*frame;++k) out[frame+k]=history ? history[k] : 0;
     for(int k=0;k<frame;++k) out[k]=frameValues[k];

@@ -127,7 +127,9 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
         (header.stepsPerFrame !== undefined &&
             (!Number.isSafeInteger(header.stepsPerFrame) || header.stepsPerFrame < 1)) ||
         (header.scale !== undefined &&
-            (!isAntRecord(header) || !Number.isFinite(header.scale) || header.scale <= 0)) ||
+            ((!isAntRecord(header) && !isOp3Record(header)) ||
+                !Number.isFinite(header.scale) ||
+                header.scale <= 0)) ||
         !Number.isInteger(header.worlds) ||
         header.worlds < 1 ||
         header.hz !== 60 ||

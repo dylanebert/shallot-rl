@@ -52,6 +52,7 @@ export function op3Task(scale = 1) {
             durationSeconds: [0.05 * f.time, 0.2 * f.time],
             velocity: [f.linearVelocity, 5 * f.linearVelocity],
         },
+        // Native-unit amplitudes; velocity channels multiply these by their race-scale units.
         noise: 0.05,
         observationClip: 100,
         fall: { up: 0.85, height: 0.21 * f.length },

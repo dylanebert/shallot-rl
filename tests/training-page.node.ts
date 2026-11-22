@@ -10,8 +10,9 @@ import { frameBytes, HEADER_BYTES, parseHeader } from "../src/record";
 import { curvePoints, series, trainingPoints } from "../web/curves";
 
 const dir = mkdtempSync(join(tmpdir(), "training-page-"));
-const scale = process.argv[3] === "ant-scaled" ? 0.585 : undefined;
-const task = scale === undefined ? process.argv[3] : "ant";
+const fixture = process.argv[3];
+const scale = fixture === "ant-scaled" ? 0.585 : fixture === "op3-183" ? 1.83 : undefined;
+const task = fixture === "ant-scaled" ? "ant" : fixture === "op3-183" ? "op3" : fixture;
 const humanoid = task === "humanoid",
     go1 = task === "go1",
     op3 = task === "op3",
@@ -152,11 +153,13 @@ try {
     const count = ant
         ? (replay.length - HEADER_BYTES) / frameBytes(parseHeader(replay))
         : go1 || op3 || berkeley
-          ? 1200
+          ? scale
+              ? 1623
+              : 1200
           : humanoid
             ? 1500
             : 600;
-    if (scale !== undefined) {
+    if (ant && scale !== undefined) {
         const header = parseHeader(replay);
         assert.equal(header.scale, scale);
         assert.equal(count, 2295, "Scaled Ant fixture reaches its episode horizon");
@@ -174,6 +177,13 @@ try {
         const header = JSON.parse(replay.subarray(0, start).toString());
         assert.deepEqual(header.shape, op3 ? [147, 20, 22] : [48, 12, 14]);
         assert.equal(header.seed, 17);
+        assert.equal(header.scale, scale);
+        if (scale) {
+            const trunkY = replay.readFloatLE(
+                start + (header.bodyStride + header.position + 1) * 4,
+            );
+            assert.ok(trunkY > 0.45, `scaled trunk starts at ${trunkY} m`);
+        }
         const bodyBytes = header.shape[2] * header.bodyStride * 4;
         const stride = bodyBytes + header.shape[1] * 4 + header.resultBytes;
         assert.equal(replay.length, start + count * stride);

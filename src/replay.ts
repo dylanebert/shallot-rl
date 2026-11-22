@@ -124,11 +124,11 @@ export class ReplayScene {
                 Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
             const span = this.ant
-                ? this.antScale * Math.max(2.8, (1.95 * tileWidth) / tileHeight)
+                ? this.scale * Math.max(2.8, (1.95 * tileWidth) / tileHeight)
                 : this.berkeley
                   ? Math.max(1.5, (1.15 * tileWidth) / tileHeight)
                   : this.op3
-                    ? Math.max(0.9, (0.68 * tileWidth) / tileHeight)
+                    ? this.scale * Math.max(0.9, (0.68 * tileWidth) / tileHeight)
                     : this.go1
                       ? Math.max(2.1, (1.25 * tileWidth) / tileHeight)
                       : this.humanoid
@@ -158,7 +158,7 @@ export class ReplayScene {
         readonly op3 = false,
         readonly ant = false,
         readonly berkeley = false,
-        readonly antScale = 1,
+        readonly scale = 1,
     ) {
         // MuJoCo trackcom keeps the camera's qpos0 world-space offset from subtree COM.
         const bodies = this.model.bodies.slice(1);
@@ -423,8 +423,8 @@ export class ReplayScene {
         ground: MaterialHandle,
     ): void {
         const berkeley = this.berkeley ? berkeleyModel() : undefined;
-        const op3 = this.op3 ? op3Model() : undefined;
-        const scale = this.antScale;
+        const scale = this.scale;
+        const op3 = this.op3 ? op3Model(scale) : undefined;
         const ant = this.ant ? antModel(scale) : undefined;
         const model = go1Model();
         const meshes = world.resource(Meshes);
@@ -443,16 +443,18 @@ export class ReplayScene {
                 position: end.map((x, axis) => x / 2 - body.center[axis]),
             };
         });
-        const op3Joint = op3 && meshes.add({ name: "OP3 joint", ...jointCylinder() });
+        const op3Joint =
+            op3 &&
+            meshes.add({ name: "OP3 joint", ...jointCylinder(0.019 * scale, 0.017 * scale) });
         const op3Segments = op3?.flatMap((body, i) => {
             if (!/(sho_roll|el_link|hip_pitch|knee_link)/.test(body.name)) return [];
             const end = op3.find((b) => b.parent === i)?.offset ?? [
                 0,
-                body.name.startsWith("l_") ? 0.079 : -0.079,
+                (body.name.startsWith("l_") ? 0.079 : -0.079) * scale,
                 0,
             ];
             const length = Math.hypot(...end);
-            const radius = /hip|knee/.test(body.name) ? 0.022 : 0.018;
+            const radius = (/hip|knee/.test(body.name) ? 0.022 : 0.018) * scale;
             return [
                 {
                     body: i + 1,
@@ -664,14 +666,22 @@ export class ReplayScene {
                     });
                 };
                 const identity = [0, 0, 0, 1];
-                attach(1, trunk, [-0.011, 0, 0.064], identity, undefined, [0.081, 0.109, 0.136]);
+                const scaled = (v: number[]) => v.map((x) => x * scale);
+                attach(
+                    1,
+                    trunk,
+                    scaled([-0.011, 0, 0.064]),
+                    identity,
+                    undefined,
+                    scaled([0.081, 0.109, 0.136]),
+                );
                 attach(
                     3,
                     trunk,
-                    [0.002, -0.018, 0.029],
+                    scaled([0.002, -0.018, 0.029]),
                     identity,
                     undefined,
-                    [0.071, 0.086, 0.067],
+                    scaled([0.071, 0.086, 0.067]),
                 );
                 op3.forEach((body, i) => {
                     if (body.axis)
@@ -789,21 +799,33 @@ export class ReplayScene {
                     this.cameras[w],
                     origin +
                         x +
-                        (this.ant ? 1.5 * this.antScale : this.berkeley ? 1 : this.op3 ? 0.7 : 0),
-                    this.ant ? 2 * this.antScale : this.berkeley ? 1.05 : this.op3 ? 0.69 : 1.12,
+                        (this.ant
+                            ? 1.5 * this.scale
+                            : this.berkeley
+                              ? 1
+                              : this.op3
+                                ? 0.7 * this.scale
+                                : 0),
+                    this.ant
+                        ? 2 * this.scale
+                        : this.berkeley
+                          ? 1.05
+                          : this.op3
+                            ? 0.69 * this.scale
+                            : 1.12,
                     z +
                         (this.ant
-                            ? 1.8 * this.antScale
+                            ? 1.8 * this.scale
                             : this.berkeley
                               ? 1.25
                               : this.op3
-                                ? 0.8
+                                ? 0.8 * this.scale
                                 : 1.55),
                 );
                 transforms.translation.set(
                     this.lights[w],
                     origin + x - 0.75,
-                    this.op3 ? 0.95 : 1.6,
+                    this.op3 ? 0.95 * this.scale : 1.6,
                     z + 0.8,
                 );
                 // Keep world-aligned floor marks in view even on a long rollout.
@@ -832,7 +854,7 @@ export class ReplayScene {
                 const angle = heading - Math.atan2(left, forward);
                 const length = 0.25 * Math.hypot(forward, left);
                 const ax = origin + x,
-                    ay = y + (this.op3 ? 0.24 : 0.2),
+                    ay = y + (this.op3 ? 0.24 * this.scale : 0.2),
                     az = z;
                 const bar = (
                     entity: number,

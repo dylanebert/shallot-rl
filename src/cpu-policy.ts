@@ -10,6 +10,7 @@ export class CPUPolicy {
         values: Float32Array,
         readonly scale = 1,
     ) {
+        if (!Number.isFinite(scale) || scale <= 0) throw new Error("Invalid checkpoint scale");
         if (
             !Number.isSafeInteger(shape.observations) ||
             shape.observations < 1 ||

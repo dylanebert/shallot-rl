@@ -3,6 +3,7 @@ import os from "node:os";
 import { antTask } from "./ant-task";
 import { assertFiniteEvaluation, assertFiniteTrainingState } from "./checkpoint";
 import { evaluationProgress } from "./evaluation-progress";
+import { op3Task } from "./op3-task";
 import { PPO_DEFAULTS, ppoLayout } from "./ppo";
 import { headerBytes } from "./record";
 import { BERKELEY, CARTPOLE, GO1, HUMANOID, OP3, type Task } from "./task";
@@ -12,7 +13,7 @@ import {
     BERKELEY_SCHEDULE,
     GO1_SCHEDULE,
     LEGACY_SCHEDULE,
-    OP3_SCHEDULE,
+    op3Schedule,
     type TrainingSchedule,
 } from "./training-schedule";
 
@@ -213,6 +214,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             "Expected a training task: cartpole, humanoid, go1, op3, ant or berkeley-humanoid",
         );
     const options = new Map<string, string>();
+    const supportsScale = target === "ant" || target === "op3";
     for (let i = 0; i < flags.length; i += 2) {
         const [name, value] = [flags[i], flags[i + 1]];
         if (
@@ -220,7 +222,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             name !== "--out" &&
             name !== "--threshold" &&
             name !== "--iterations" &&
-            !(name === "--scale" && target === "ant")
+            !(name === "--scale" && supportsScale)
         )
             throw new Error(`Unknown training option: ${name}`);
         if (!value || value.startsWith("--")) throw new Error(`Missing ${name} value`);
@@ -243,15 +245,16 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
     )
         throw new Error("Threshold must be between zero and one");
-    const scale = target === "ant" ? Number(flag("scale", "1")) : undefined;
-    const ant = antTask(scale);
+    const scale = supportsScale ? Number(flag("scale", "1")) : undefined;
+    const ant = antTask(target === "ant" ? scale : undefined);
+    const op3EpisodeLength = target === "op3" ? op3Task(scale).episodeSteps : OP3.episodeLength;
     const schedule =
         target === "berkeley-humanoid"
             ? BERKELEY_SCHEDULE
             : target === "ant"
               ? antSchedule(scale, ant.episodeSteps)
               : target === "op3"
-                ? OP3_SCHEDULE
+                ? op3Schedule(scale, op3EpisodeLength)
                 : target === "go1"
                   ? GO1_SCHEDULE
                   : LEGACY_SCHEDULE;
@@ -268,7 +271,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
                     episodeLength: ant.episodeSteps,
                 }
               : target === "op3"
-                ? OP3
+                ? { ...OP3, episodeLength: op3EpisodeLength }
                 : target === "go1"
                   ? GO1
                   : target === "humanoid"
