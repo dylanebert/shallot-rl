@@ -97,6 +97,22 @@ try:
         sys.modules["mediapy"] = types.ModuleType("mediapy")
         from learning import train_jax_ppo as cli
 
+        if os.environ.get("BENCH_ASSERT_BERKELEY_WARP_MASK") == "1":
+            from mujoco_warp import OverflowType
+
+            load_environment = cli.registry.load
+
+            def checked_load(*args, **kwargs):
+                env = load_environment(*args, **kwargs)
+                mask = env.mjx_model.opt._impl.warn_overflow
+                iteration_bits = OverflowType.ITERATIONS | OverflowType.LS_ITERATIONS
+                if int(mask) != 2559 or mask & iteration_bits:
+                    raise RuntimeError(f"Expected stock Berkeley Warp warning mask 2559, got {mask}")
+                print(json.dumps(dict(warnOverflow=int(mask))), flush=True)
+                return env
+
+            cli.registry.load = checked_load
+
         cli.run()
 except Finished:
     pass
