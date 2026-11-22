@@ -47,6 +47,7 @@ export async function runStandardAnt(
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
+    deployment = false,
 ) {
     const p = antTask(),
         model = antModel();
@@ -170,6 +171,7 @@ export async function runStandardAnt(
         };
         const returns: number[] = [];
         for (let episode = 0; episode < episodes; episode++) {
+            if (deployment) rng = hash(seed ^ hash(episode));
             let state = reset();
             let steps = 0,
                 total = 0;
@@ -211,7 +213,7 @@ export async function runStandardAnt(
                 total += reward;
                 if (ended) break;
             }
-            returns.push(total / steps);
+            returns.push(total / (deployment ? p.episodeSteps : steps));
         }
         return returns;
     } finally {
