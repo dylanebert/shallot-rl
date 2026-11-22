@@ -33,7 +33,9 @@ export const ANT_PPO_SHAPE = {
     policy: [32, 32, 32, 32],
     value: [256, 256, 256, 256, 256],
     learningRate: 3e-4,
-    discounting: 0.97,
+    // Preserve Brax's time horizons: three 60 Hz steps per Brax control step.
+    discounting: 0.9899,
+    gaeLambda: 0.98305,
     rewardScaling: 10,
 } as const satisfies PPOShape;
 

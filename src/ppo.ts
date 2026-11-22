@@ -77,6 +77,7 @@ export interface PPOShape {
     value: readonly number[];
     learningRate?: number;
     discounting?: number;
+    gaeLambda?: number;
     rewardScaling?: number;
     maxGradNorm?: number;
     clippingEpsilon?: number;

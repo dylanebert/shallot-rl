@@ -112,7 +112,7 @@ __global__ void normalize(const float* rollout, int rows, int stride, float* mea
 
 struct Shape {
     int o, a, t, trajectories, minibatches, epochs, n, b, row, v;
-    float learningRate, discounting, rewardScaling, maxGradNorm, clippingEpsilon, entropyCost;
+    float learningRate, discounting, gaeLambda, rewardScaling, maxGradNorm, clippingEpsilon, entropyCost;
 };
 
 // Minibatch rows [0,n) are samples, [n,n+b) the bootstrap observations of its trajectories.
@@ -224,7 +224,7 @@ __global__ void gae(Shape s, const float* rollout, const unsigned* perm, int epo
         float reward = s.rewardScaling * r[1], mask = 1.0f - r[3];
         float continuation = 1.0f - (1.0f - r[2]) * mask, v = value[sample];
         float delta = (reward + s.discounting * continuation * nextValue - v) * mask;
-        carry = delta + s.discounting * continuation * mask * 0.95f * carry;
+        carry = delta + s.discounting * continuation * mask * s.gaeLambda * carry;
         float result = carry + v;
         returns[sample] = result;
         advantage[sample] = (reward + s.discounting * continuation * nextReturn - v) * mask;
@@ -880,6 +880,7 @@ static napi_value Create(napi_env env, napi_callback_info info) {
         };
         s.learningRate = coefficient("learningRate", 0.001f);
         s.discounting = coefficient("discounting", 0.995f);
+        s.gaeLambda = coefficient("gaeLambda", 0.95f);
         s.rewardScaling = coefficient("rewardScaling", 10.0f);
         s.maxGradNorm = coefficient("maxGradNorm", 0.0f);
         s.clippingEpsilon = coefficient("clippingEpsilon", 0.3f);

@@ -133,6 +133,7 @@ export function referenceMinibatch(
     {
         learningRate = 0.001,
         discounting = 0.995,
+        gaeLambda = 0.95,
         rewardScaling = 10,
         maxGradNorm,
         clippingEpsilon = 0.3,
@@ -176,7 +177,7 @@ export function referenceMinibatch(
                     discounting * (1 - termination) * next -
                     baseline[t]) *
                 mask;
-            carry = delta + discounting * (1 - termination) * mask * 0.95 * carry;
+            carry = delta + discounting * (1 - termination) * mask * gaeLambda * carry;
             returns[t] = baseline[t] + carry;
         }
         for (let t = 0; t < steps; t++) {
@@ -335,6 +336,7 @@ export function networkState(parameters: Dense[]): NetworkState {
 interface PPOCoefficients {
     learningRate?: number;
     discounting?: number;
+    gaeLambda?: number;
     rewardScaling?: number;
     maxGradNorm?: number;
     clippingEpsilon?: number;
