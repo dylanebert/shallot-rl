@@ -17,7 +17,7 @@ if (
 )
     throw new Error("Usage: bun cuda/bench/ant-deployment.ts checkpoint seed [episodes]");
 
-const { shape, layout, values } = await loadPolicy(checkpoint);
+const { shape, layout, values, scale } = await loadPolicy(checkpoint);
 const n = shape.observations;
 const learner = new CUDALearner(
     { ...shape, trajectories: episodes, steps: 1, minibatches: 1, epochs: 1 },
@@ -29,13 +29,13 @@ const learner = new CUDALearner(
         counters: new Uint32Array(3),
     },
 );
-const task = new CudaAntTask(episodes);
+const task = new CudaAntTask(episodes, scale);
 const evaluator = createEvaluator(task, seed, true);
 try {
     const horizon = task.episodeSteps;
     evaluator.reset(0);
     const exits = new Array<Exit | undefined>(episodes);
-    const { maxHeight } = antTask();
+    const { maxHeight } = antTask(scale);
     for (let step = 0; step < horizon; step++) {
         evaluator.step(learner, 0, step, () => {
             const rows = task.readResults();

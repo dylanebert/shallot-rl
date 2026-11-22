@@ -42,6 +42,7 @@ export interface RecordHeader {
     /** Observation, action and body counts for task records. */
     shape?: [number, number, number];
     complete?: boolean;
+    scale?: number;
     /** Environment steps per saved frame; legacy training records use 2048. */
     stepsPerFrame?: number;
     worlds: number;
@@ -125,6 +126,8 @@ export function parseHeader(bytes: Uint8Array): RecordHeader {
                 header.shape.some((n) => !Number.isSafeInteger(n) || n < 1))) ||
         (header.stepsPerFrame !== undefined &&
             (!Number.isSafeInteger(header.stepsPerFrame) || header.stepsPerFrame < 1)) ||
+        (header.scale !== undefined &&
+            (!isAntRecord(header) || !Number.isFinite(header.scale) || header.scale <= 0)) ||
         !Number.isInteger(header.worlds) ||
         header.worlds < 1 ||
         header.hz !== 60 ||

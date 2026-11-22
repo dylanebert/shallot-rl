@@ -22,11 +22,12 @@ if (
         "Usage: bun bench/ant-deployment.ts checkpoint seed port-reward-per-step [episodes]",
     );
 
-const { actions, episodeSteps, maxHeight } = antTask();
-const result = (antModel().bodies.length + 1) * BODY_LAYOUT.stride + actions;
+const policy = await loadPolicy(checkpoint);
+const { actions, episodeSteps, maxHeight } = antTask(policy.scale);
+const result = (antModel(policy.scale).bodies.length + 1) * BODY_LAYOUT.stride + actions;
 const exits: Exit[] = [];
 const returns = await runStandardAnt(
-    await loadPolicy(checkpoint),
+    policy,
     episodes,
     seed,
     (frame) => {

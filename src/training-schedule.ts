@@ -1,4 +1,4 @@
-import { ANT_PPO_SHAPE } from "./ant-task";
+import { ANT_PPO_SHAPE, antTask } from "./ant-task";
 import { BERKELEY_TASK } from "./berkeley-task";
 import { OP3_EPISODE_STEPS } from "./op3-task";
 import { BERKELEY_PPO_SHAPE, GO1_PPO_SHAPE, OP3_PPO_SHAPE, type PPOShape } from "./ppo";
@@ -45,13 +45,21 @@ function joystickSchedule<
     return { ...config, updatesPerReset, iterations: resets * updatesPerReset };
 }
 
-export const ANT_SCHEDULE = joystickSchedule({
-    worlds: 4096,
-    requestedSteps: 50_000_000,
-    numEvals: 10,
-    resetsPerEval: 1,
-    shape: ANT_PPO_SHAPE,
-});
+export function antSchedule(scale = 1, rewardHorizon = antTask(scale).episodeSteps) {
+    const time = Math.sqrt(scale);
+    return joystickSchedule({
+        worlds: 4096,
+        requestedSteps: Math.round(50_000_000 * Math.max(1, time)),
+        numEvals: 10,
+        resetsPerEval: 1,
+        rewardHorizon,
+        shape: {
+            ...ANT_PPO_SHAPE,
+            discounting: ANT_PPO_SHAPE.discounting ** (1 / time),
+            gaeLambda: ANT_PPO_SHAPE.gaeLambda ** (1 / time),
+        },
+    });
+}
 
 export const BERKELEY_SCHEDULE = joystickSchedule({
     worlds: BERKELEY_PPO_SHAPE.trajectories,

@@ -8,7 +8,7 @@ import { headerBytes } from "./record";
 import { BERKELEY, CARTPOLE, GO1, HUMANOID, OP3, type Task } from "./task";
 import type { TrainingBackendFactory } from "./training-backend";
 import {
-    ANT_SCHEDULE,
+    antSchedule,
     BERKELEY_SCHEDULE,
     GO1_SCHEDULE,
     LEGACY_SCHEDULE,
@@ -23,7 +23,7 @@ export async function train(
     task: Task,
     iterations: number,
     schedule: TrainingSchedule,
-    factory: { taskName: string; create: TrainingBackendFactory },
+    factory: { taskName: string; create: TrainingBackendFactory; scale?: number },
 ) {
     const shape = schedule.shape ?? {
         ...PPO_DEFAULTS,
@@ -35,7 +35,17 @@ export async function train(
     const updatesPerEval = schedule.updatesPerReset * schedule.resetsPerEval;
     const start = performance.now();
     mkdirSync(out, { recursive: true });
-    const backend = await factory.create({ seed, schedule, shape, task: factory.taskName });
+    const backend = await factory.create({
+        seed,
+        schedule,
+        shape,
+        task: factory.taskName,
+        scale: factory.scale,
+    });
+    const header = {
+        ...backend.recordHeader,
+        ...(factory.scale !== undefined && factory.scale !== 1 ? { scale: factory.scale } : {}),
+    };
     const layout = ppoLayout(shape);
     console.log(
         JSON.stringify({
@@ -60,7 +70,7 @@ export async function train(
         }),
     );
     const fd = openSync(`${out}/train.slrl`, "wx");
-    writeSync(fd, headerBytes({ ...backend.recordHeader, complete: false }));
+    writeSync(fd, headerBytes({ ...header, complete: false }));
     const metrics = openSync(`${out}/evaluations.jsonl`, "wx");
     const trainingMetrics = openSync(`${out}/metrics.jsonl`, "wx");
     let trainingWalltime = 0;
@@ -81,6 +91,7 @@ export async function train(
                     seed,
                     shape,
                     episodeLength: task.episodeLength,
+                    scale: factory.scale,
                     layout,
                     bytes: snapshotBytes,
                     countersOffset: snapshotBytes,
@@ -172,7 +183,7 @@ export async function train(
                 reset?.();
             }
         }
-        writeSync(fd, headerBytes({ ...backend.recordHeader, complete: true }), 0, 256, 0);
+        writeSync(fd, headerBytes({ ...header, complete: true }), 0, 256, 0);
         console.log(
             JSON.stringify({
                 firstThreshold,
@@ -208,7 +219,8 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             name !== "--seed" &&
             name !== "--out" &&
             name !== "--threshold" &&
-            name !== "--iterations"
+            name !== "--iterations" &&
+            !(name === "--scale" && target === "ant")
         )
             throw new Error(`Unknown training option: ${name}`);
         if (!value || value.startsWith("--")) throw new Error(`Missing ${name} value`);
@@ -231,11 +243,13 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
     )
         throw new Error("Threshold must be between zero and one");
+    const scale = target === "ant" ? Number(flag("scale", "1")) : undefined;
+    const ant = antTask(scale);
     const schedule =
         target === "berkeley-humanoid"
             ? BERKELEY_SCHEDULE
             : target === "ant"
-              ? ANT_SCHEDULE
+              ? antSchedule(scale, ant.episodeSteps)
               : target === "op3"
                 ? OP3_SCHEDULE
                 : target === "go1"
@@ -244,7 +258,6 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
     const iterations = integer("iterations", schedule.iterations);
     if (iterations > schedule.iterations)
         throw new Error(`Iterations must be at most ${schedule.iterations}`);
-    const ant = antTask();
     const task =
         target === "berkeley-humanoid"
             ? BERKELEY
@@ -268,7 +281,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         task,
         iterations,
         schedule,
-        { taskName: target, create: createBackend },
+        { taskName: target, create: createBackend, scale },
     );
 }
 

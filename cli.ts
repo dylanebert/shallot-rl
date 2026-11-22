@@ -74,6 +74,7 @@ if (
     const header = {
         format: shape ? ("shallot-task-1" as const) : ("shallot-cartpole-1" as const),
         ...(shape ? { shape } : {}),
+        ...(target === "ant" && policy.scale !== 1 ? { scale: policy.scale } : {}),
         ...(target === "go1" ||
         target === "op3" ||
         target === "ant" ||

@@ -4,13 +4,14 @@ import { once } from "node:events";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ANT_PPO_SHAPE } from "../src/ant-task";
+import { ANT_PPO_SHAPE, ANT_RESULT_LAYOUT } from "../src/ant-task";
 import { ppoLayout } from "../src/ppo";
 import { frameBytes, HEADER_BYTES, parseHeader } from "../src/record";
 import { curvePoints, series, trainingPoints } from "../web/curves";
 
 const dir = mkdtempSync(join(tmpdir(), "training-page-"));
-const task = process.argv[3];
+const scale = process.argv[3] === "ant-scaled" ? 0.585 : undefined;
+const task = scale === undefined ? process.argv[3] : "ant";
 const humanoid = task === "humanoid",
     go1 = task === "go1",
     op3 = task === "op3",
@@ -56,7 +57,7 @@ if (berkeley) {
 writeFileSync(join(dir, "checkpoint-0.bin"), new Uint8Array(values.buffer));
 writeFileSync(
     join(dir, "checkpoint-0.json"),
-    JSON.stringify({ format: "shallot-ppo-1", shape, bytes: (values.length - 4) * 4 }),
+    JSON.stringify({ format: "shallot-ppo-1", shape, scale, bytes: (values.length - 4) * 4 }),
 );
 const records = [10, 20, 30].map((steps) =>
     Object.fromEntries([
@@ -155,6 +156,19 @@ try {
           : humanoid
             ? 1500
             : 600;
+    if (scale !== undefined) {
+        const header = parseHeader(replay);
+        assert.equal(header.scale, scale);
+        assert.equal(count, 2295, "Scaled Ant fixture reaches its episode horizon");
+        assert.equal(parseHeader(standard).scale, scale);
+        const result = HEADER_BYTES + frameBytes(header) - header.resultBytes;
+        const height = replay.readFloatLE(result + 4 * ANT_RESULT_LAYOUT.observation);
+        assert.ok(height > 0.24 && height < 0.4, `Scaled Ant initial height: ${height}`);
+        const firstHingeRate = replay.readFloatLE(
+            result + 4 * (shape.observations - shape.actions),
+        );
+        assert.ok(Math.abs(firstHingeRate) < 5, `Scaled Ant first hinge rate: ${firstHingeRate}`);
+    }
     if (go1 || op3) {
         const start = 256;
         const header = JSON.parse(replay.subarray(0, start).toString());

@@ -49,15 +49,15 @@ export async function runStandardAnt(
     record: (frame: Uint8Array) => void,
     deployment = false,
 ) {
-    const p = antTask(),
-        model = antModel();
+    const p = antTask(policy.scale),
+        model = antModel(policy.scale);
     let entities: number[] = [];
     const app = await createApp({
         defaults: false,
         plugins: [StandardPhysicsPlugin, AntPlugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
-            entities = spawnAnt(world);
+            entities = spawnAnt(world, policy.scale);
         },
     });
     const world = app.world;
@@ -177,7 +177,7 @@ export async function runStandardAnt(
                 total = 0;
             while (steps < p.episodeSteps) {
                 const action = policy.actions(observe(state));
-                applyAntActions(world, entities, action);
+                applyAntActions(world, entities, action, policy.scale);
                 world.tick();
                 const now = sample();
                 const [x, y] = now[1].origin;

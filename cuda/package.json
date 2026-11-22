@@ -40,6 +40,6 @@
         "node-api-headers": "1.9.0"
     },
     "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#e9515ba32ba54102be2a996805fc64ea9b002641"
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#b302f9ce41f2c023a9571242e9c33f525bd36a41"
     }
 }

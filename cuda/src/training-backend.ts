@@ -151,7 +151,13 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
     };
 }
 
-export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shape, schedule }) => {
+export const createTrainingBackend: TrainingBackendFactory = ({
+    task,
+    seed,
+    shape,
+    schedule,
+    scale,
+}) => {
     if (
         task !== "go1" &&
         task !== "cartpole" &&
@@ -186,6 +192,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
     }
     const description = {
         backend: "cuda",
+        scale,
         ...device,
         driver,
         cudaDriverApi,
@@ -201,8 +208,10 @@ export const createTrainingBackend: TrainingBackendFactory = ({ task, seed, shap
         humanoid: CudaHumanoidTask,
         "berkeley-humanoid": CudaBerkeleyTask,
     }[task];
-    const env = new Environment(worlds);
-    const evalTask = new Environment(128);
+    const environment = (count: number) =>
+        task === "ant" ? new CudaAntTask(count, scale) : new Environment(count);
+    const env = environment(worlds);
+    const evalTask = environment(128);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);
     const recorder = createRecorder(env, steps * chunks, seed);
     const R = env.resultLayout;

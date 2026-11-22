@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { trainCommand } from "../src/train";
 import { GO1_SCHEDULE, LEGACY_SCHEDULE } from "../src/training-schedule";
 
@@ -55,6 +56,26 @@ for (const [task, observations, actions, schedule] of [
         }
     });
 }
+
+test("Ant training uses the race scale and the body's own time", async () => {
+    const out = await mkdtemp(join(tmpdir(), "train-ant-scale-"));
+    const stop = new Error("stop after backend creation");
+    try {
+        await expect(
+            trainCommand(["ant", "--scale", "0.585", "--out", out], (options) => {
+                const time = Math.sqrt(0.585);
+                expect(options.scale).toBe(0.585);
+                expect(options.schedule.rewardHorizon).toBe(2295);
+                expect(options.schedule.requestedSteps).toBe(50_000_000);
+                expect(options.shape.discounting).toBe(ANT_PPO_SHAPE.discounting ** (1 / time));
+                expect(options.shape.gaeLambda).toBe(ANT_PPO_SHAPE.gaeLambda ** (1 / time));
+                throw stop;
+            }),
+        ).rejects.toBe(stop);
+    } finally {
+        await rm(out, { recursive: true, force: true });
+    }
+});
 
 test("train command rejects unknown tasks, removed options and invalid flags before backend creation", async () => {
     for (const [args, message] of [

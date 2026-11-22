@@ -8,6 +8,7 @@ export class CPUPolicy {
     constructor(
         readonly shape: PPOShape,
         values: Float32Array,
+        readonly scale = 1,
     ) {
         if (
             !Number.isSafeInteger(shape.observations) ||
@@ -70,5 +71,5 @@ export async function loadPolicy(path: string): Promise<CPUPolicy> {
     if (metadata.format !== "shallot-ppo-1") throw new Error("Unsupported checkpoint");
     const bytes = await Bun.file(`${base}.bin`).arrayBuffer();
     if (bytes.byteLength !== metadata.bytes + 16) throw new Error("Checkpoint size mismatch");
-    return new CPUPolicy(metadata.shape, new Float32Array(bytes));
+    return new CPUPolicy(metadata.shape, new Float32Array(bytes), metadata.scale);
 }

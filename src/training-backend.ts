@@ -5,6 +5,7 @@ import type { TrainingSchedule } from "./training-schedule";
 export interface TrainingBackendOptions {
     seed: number;
     task: string;
+    scale?: number;
     schedule: TrainingSchedule;
     shape: PPOShape;
 }

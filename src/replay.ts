@@ -103,6 +103,7 @@ export class ReplayScene {
             isOp3Record(header),
             isAntRecord(header),
             isBerkeleyRecord(header),
+            header.scale,
         );
     }
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
@@ -123,7 +124,7 @@ export class ReplayScene {
                 Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
             const span = this.ant
-                ? Math.max(2.8, (1.95 * tileWidth) / tileHeight)
+                ? this.antScale * Math.max(2.8, (1.95 * tileWidth) / tileHeight)
                 : this.berkeley
                   ? Math.max(1.5, (1.15 * tileWidth) / tileHeight)
                   : this.op3
@@ -157,6 +158,7 @@ export class ReplayScene {
         readonly op3 = false,
         readonly ant = false,
         readonly berkeley = false,
+        readonly antScale = 1,
     ) {
         // MuJoCo trackcom keeps the camera's qpos0 world-space offset from subtree COM.
         const bodies = this.model.bodies.slice(1);
@@ -422,7 +424,8 @@ export class ReplayScene {
     ): void {
         const berkeley = this.berkeley ? berkeleyModel() : undefined;
         const op3 = this.op3 ? op3Model() : undefined;
-        const ant = this.ant ? antModel() : undefined;
+        const scale = this.antScale;
+        const ant = this.ant ? antModel(scale) : undefined;
         const model = go1Model();
         const meshes = world.resource(Meshes);
         const materials = world.resource(Materials);
@@ -485,8 +488,10 @@ export class ReplayScene {
                 },
             ];
         });
-        const antJoint = ant && meshes.add({ name: "Ant hinge", ...jointCylinder(0.09, 0.075) });
-        const antFoot = ant && meshes.add({ name: "Ant foot", ...capsule(ant.radius, 0.03, 8, 4) });
+        const antJoint =
+            ant && meshes.add({ name: "Ant hinge", ...jointCylinder(0.09 * scale, 0.075 * scale) });
+        const antFoot =
+            ant && meshes.add({ name: "Ant foot", ...capsule(ant.radius, 0.03 * scale, 8, 4) });
         const antLinks = ant?.bodies.slice(1).map((body) => {
             const length = Math.hypot(...body.center);
             return {
@@ -555,7 +560,7 @@ export class ReplayScene {
                     return entity;
                 };
                 const shell = attach(1, trunk, [0, 0, 0], identity);
-                t.scale.set(shell, 0.46, 0.46, 0.26);
+                t.scale.set(shell, 0.46 * scale, 0.46 * scale, 0.26 * scale);
                 for (const [i, joint] of ant.joints.entries()) {
                     const body = ant.bodies[joint.b - 1];
                     const { mesh, rotation } = antLinks[i];
@@ -782,9 +787,18 @@ export class ReplayScene {
                 const origin = this.offset(w);
                 transforms.translation.set(
                     this.cameras[w],
-                    origin + x + (this.ant ? 1.5 : this.berkeley ? 1 : this.op3 ? 0.7 : 0),
-                    this.ant ? 2 : this.berkeley ? 1.05 : this.op3 ? 0.69 : 1.12,
-                    z + (this.ant ? 1.8 : this.berkeley ? 1.25 : this.op3 ? 0.8 : 1.55),
+                    origin +
+                        x +
+                        (this.ant ? 1.5 * this.antScale : this.berkeley ? 1 : this.op3 ? 0.7 : 0),
+                    this.ant ? 2 * this.antScale : this.berkeley ? 1.05 : this.op3 ? 0.69 : 1.12,
+                    z +
+                        (this.ant
+                            ? 1.8 * this.antScale
+                            : this.berkeley
+                              ? 1.25
+                              : this.op3
+                                ? 0.8
+                                : 1.55),
                 );
                 transforms.translation.set(
                     this.lights[w],
