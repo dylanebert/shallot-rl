@@ -40,6 +40,7 @@ export async function runStandardOp3(
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
+    firstEpisodeOnly = false,
 ) {
     const p = op3Task(),
         model = op3Model(),
@@ -239,7 +240,7 @@ export async function runStandardOp3(
                 const reward = Math.fround(Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)));
                 const final = observe(now, observation);
                 const scoredCommand = command;
-                if (ended || truncated) ({ state, observation } = reset());
+                if (!firstEpisodeOnly && (ended || truncated)) ({ state, observation } = reset());
                 else {
                     state = now;
                     observation = final;
@@ -271,6 +272,7 @@ export async function runStandardOp3(
                 out.set(scoredCommand, result + R.command);
                 record(new Uint8Array(out.buffer));
                 total += reward;
+                if (firstEpisodeOnly && (ended || truncated)) break;
             }
             returns.push(total / p.episodeSteps);
         }
