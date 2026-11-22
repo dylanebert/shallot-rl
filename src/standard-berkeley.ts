@@ -51,6 +51,7 @@ export async function runStandardBerkeley(
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
+    firstEpisodeOnly = false,
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -371,7 +372,7 @@ export async function runStandardBerkeley(
                     phase[i] =
                         ((phase[i] + 2 * Math.PI * frequency * p.dt + Math.PI) % (2 * Math.PI)) -
                         Math.PI;
-                if (ended || truncated) live = reset();
+                if (!firstEpisodeOnly && (ended || truncated)) live = reset();
                 else {
                     live = { s, ...final };
                     last = action;
@@ -402,6 +403,7 @@ export async function runStandardBerkeley(
                 out.set(raw, at + R.rawTerms);
                 record(new Uint8Array(out.buffer));
                 total += reward;
+                if (firstEpisodeOnly && (ended || truncated)) break;
             }
             returns.push(total / p.episodeSteps);
         }
