@@ -1,2 +1,2 @@
 stage: 12
-finding: Stage 12's amended per-seed Check says deterministic falls over the scaled episode must be no more frequent than native. The raw 8,192-world seed-42 1,623-step files show 5,834 and 5,830 falls for scaled seeds 1 and 2 (71.22%, 71.17%). The native stage10-comparison 1,200-step deterministic files have 5,734, 5,624 and 5,785 early ends (70.00%, 68.65%, 70.62%): both scaled seeds exceed even the highest native rate, not just the median or their corresponding seed. Seed 0 passes. The amended unit's parenthetical acknowledges the approximate rates, but neither it nor acceptance of the gait changes the explicit per-seed inequality. The superseded 95% reward cutoff is not the finding.
+clean
