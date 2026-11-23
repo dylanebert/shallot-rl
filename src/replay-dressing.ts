@@ -187,23 +187,27 @@ export function replayDressing(
     }
     const model = go1Model();
     add(1, box(vec([0.38, 0.13, 0.11], scale)), vec(model[0].center, -scale));
-    add(
-        1,
-        box(vec([0.08, 0.084, 0.076], scale)),
-        vec(sub([0.214, 0, 0], model[0].center), scale),
-        true,
-    );
+    add(1, box(vec([0.08, 0.084, 0.076], scale)), vec(sub([0.214, 0, 0], model[0].center), scale));
     for (let i = 1; i < model.length; i++) {
+        const { center, hinge, foot } = model[i];
         const end = model[i + 1]?.parent === i ? model[i + 1].offset : [0, 0, -0.213];
         const length = Math.hypot(...end);
         const radius = i % 3 === 1 ? 0.038 : i % 3 === 2 ? 0.024 : 0.017;
         add(
             i + 1,
             capsule(radius * scale, length * scale, 32, 16),
-            vec(sub(vec(end, 0.5), model[i].center), scale),
-            true,
+            vec(sub(vec(end, 0.5), center), scale),
+            false,
             along(end, length),
         );
+        if (hinge)
+            add(
+                i + 1,
+                cylinder(0.046 * scale, (foot ? 0.031 : 0.02) * scale),
+                vec(center, -scale),
+                true,
+                segmentRotation(...hinge.axis),
+            );
     }
     return { bodyCount: model.length + 1, parts };
 }

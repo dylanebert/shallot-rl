@@ -74,8 +74,8 @@ try {
         assert.equal(scene.tiles.length, header.worlds);
         assert.equal(
             scene.geometry.length,
-            header.worlds * 14,
-            "trunk, nose and twelve links per dog",
+            header.worlds * 26,
+            "trunk, nose, twelve links and twelve hinge rings per dog",
         );
     } else if (!op3 && !ant && !berkeley)
         console.log(

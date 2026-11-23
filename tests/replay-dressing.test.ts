@@ -11,6 +11,7 @@ import {
     Transform,
 } from "@dylanebert/shallot";
 import { setupGlobals } from "@dylanebert/shallot/webgpu";
+import { go1Model, rotate } from "@dylanebert/shallot-gpu-physics/rows";
 import { replayDressing } from "@dylanebert/shallot-rl";
 import { ReplayScene } from "../src/replay";
 
@@ -90,6 +91,30 @@ async function dressingFrame(body: (typeof cast)[number][0], scale: number) {
         app.dispose();
     }
 }
+
+test("Go1 has exactly one dark cylinder centered on each hinge and aligned to its axis", () => {
+    const scale = 1.5;
+    const { parts } = replayDressing("go1", scale);
+    const rings = parts.filter((part) => part.dark && part.form === "cylinder");
+    expect(rings).toHaveLength(12);
+    for (const [i, { center, hinge, foot }] of go1Model().entries()) {
+        if (!hinge) continue;
+        const matches = rings.filter((part) => part.body === i + 1);
+        expect(matches).toHaveLength(1);
+        const [ring] = matches;
+        expect(ring.size).toEqual([0.046 * scale, (foot ? 0.031 : 0.02) * scale]);
+        const axis = rotate(ring.rotation, [0, 1, 0]);
+        for (const j of [0, 1, 2] as const) {
+            expect(ring.offset[j]).toBeCloseTo(-center[j] * scale, 12);
+            expect(axis[j]).toBeCloseTo(hinge.axis[j], 12);
+        }
+    }
+});
+
+test("Go1's body and leg shapes take the body color", () => {
+    const { parts } = replayDressing("go1");
+    expect(parts.filter((part) => part.form !== "cylinder" && part.dark)).toEqual([]);
+});
 
 for (const [body, scale] of cast) {
     test(`${body} replay dressing matches the fixed-frame golden`, async () => {
