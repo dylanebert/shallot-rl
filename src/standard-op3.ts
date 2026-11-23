@@ -41,6 +41,7 @@ export async function runStandardOp3(
     seed: number,
     record: (frame: Uint8Array) => void,
     firstEpisodeOnly = false,
+    heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
 ) {
     const { scale } = policy;
     const p = op3Task(scale),
@@ -110,7 +111,8 @@ export async function runStandardOp3(
                 const c = p.command.lower.map(
                     (lo, k) => lo + uniform() * (p.command.upper[k] - lo),
                 );
-                return uniform() < p.command.zeroProbability ? zero : c;
+                const sampled = uniform() < p.command.zeroProbability ? zero : c;
+                return heldCommand ?? sampled;
             };
             let command: readonly number[] = zero;
             let age = 0,

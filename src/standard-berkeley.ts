@@ -52,6 +52,7 @@ export async function runStandardBerkeley(
     seed: number,
     record: (frame: Uint8Array) => void,
     firstEpisodeOnly = false,
+    heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -156,9 +157,10 @@ export async function runStandardBerkeley(
             };
             const draw = () => {
                 const c = p.command.range.map((x) => uniform(-x, x));
-                return uniform(0, 1) < p.command.zeroProbability ? [0, 0, 0] : c;
+                const sampled = uniform(0, 1) < p.command.zeroProbability ? [0, 0, 0] : c;
+                return heldCommand ?? sampled;
             };
-            let cmd = [0, 0, 0],
+            let cmd: readonly number[] = [0, 0, 0],
                 age = 0,
                 step = 0,
                 total = 0;

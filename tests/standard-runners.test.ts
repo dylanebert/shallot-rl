@@ -1,0 +1,150 @@
+import { expect, test } from "bun:test";
+import { ANT_PPO_SHAPE } from "../src/ant-task";
+import { BERKELEY_RESULT, BERKELEY_TASK } from "../src/berkeley-task";
+import type { CPUPolicy } from "../src/cpu-policy";
+import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
+import { runStandardAnt, runStandardBerkeley, runStandardGo1, runStandardOp3 } from "../src/index";
+import { OP3_ACTIONS, OP3_FRAME, OP3_RESULT, op3Task } from "../src/op3-task";
+
+function zeroPolicy(actions: number, scale: number): CPUPolicy {
+    const zero = new Float32Array(actions);
+    return { actions: () => zero, scale } as CPUPolicy;
+}
+
+// SHA-256 of concatenated record bytes at 88aa78a: one episode, seed 42, zero actions.
+for (const [run, policy, frames, golden] of [
+    [
+        runStandardGo1,
+        zeroPolicy(12, 1),
+        1200,
+        "4a11473fe604395e688cb678966d1dc6c4390ab8031dbd70eb48ae0e6c8a27a6",
+    ],
+    [
+        runStandardOp3,
+        zeroPolicy(OP3_ACTIONS, 1.83),
+        1623,
+        "756ae28fcf0d185df3c5d4cb9bc221c777c5a838e121cb353a51d70107f70e8a",
+    ],
+    [
+        runStandardBerkeley,
+        zeroPolicy(BERKELEY_TASK.joints.length, 1),
+        1200,
+        "781c4b3fab6cc53af153555b5057b72c2b8c8aee27a781d6ad53140667d7c9d5",
+    ],
+    [
+        runStandardAnt,
+        zeroPolicy(ANT_PPO_SHAPE.actions, 0.585),
+        2295,
+        "900febe0adacf5f2b73e02325889cabceeb6169af60c2d2f00ba0ec3431285a1",
+    ],
+] as const) {
+    test(`${run.name} is a root export and preserves its default seeded record`, async () => {
+        const digest = new Bun.CryptoHasher("sha256");
+        let count = 0;
+        await run(policy, 1, 42, (frame) => {
+            digest.update(frame);
+            count++;
+        });
+        expect(count).toBe(frames);
+        expect(digest.digest("hex")).toBe(golden);
+    });
+}
+
+const command = [0.75, -0.375, 0.125] as const;
+const go1 = GO1_RESULT_LAYOUT;
+const berkeley = BERKELEY_RESULT;
+for (const [run, policy, stride, observations, offset] of [
+    [
+        runStandardGo1,
+        zeroPolicy(12, 1),
+        go1.stride,
+        [go1.observation, go1.finalObservation, go1.valueObservation, go1.finalValueObservation],
+        go1.observations - 3,
+    ],
+    [
+        runStandardBerkeley,
+        zeroPolicy(BERKELEY_TASK.joints.length, 1),
+        berkeley.stride,
+        [
+            berkeley.observation,
+            berkeley.finalObservation,
+            berkeley.valueObservation,
+            berkeley.finalValueObservation,
+        ],
+        9,
+    ],
+] as const) {
+    test(`${run.name} holds the command in every recorded observation`, async () => {
+        let count = 0;
+        await run(
+            policy,
+            1,
+            42,
+            (frame) => {
+                const words = new Float32Array(
+                    frame.buffer,
+                    frame.byteOffset,
+                    frame.byteLength / 4,
+                );
+                for (const observation of observations) {
+                    // Go1 and Berkeley do not add noise to command entries.
+                    const start = words.length - stride + observation + offset;
+                    expect(Array.from(words.subarray(start, start + 3))).toEqual([...command]);
+                }
+                count++;
+            },
+            false,
+            command,
+        );
+        expect(count).toBeGreaterThan(0);
+    });
+}
+
+test("runStandardOp3 holds the command within training noise and rolls zero-padded history", async () => {
+    const policy = zeroPolicy(OP3_ACTIONS, 1.83);
+    const task = op3Task(policy.scale);
+    const layout = OP3_RESULT;
+    const zero = [0, 0, 0];
+    let previous: number[][] | undefined;
+    let count = 0;
+    const expectNoisyCommand = (entries: number[]) => {
+        expect(entries).not.toEqual([...command]);
+        for (const [i, value] of entries.entries()) {
+            const noise = task.noise * task.reward.commandUnits[i];
+            expect(value).toBeGreaterThanOrEqual(Math.fround(command[i] - noise));
+            expect(value).toBeLessThanOrEqual(Math.fround(command[i] + noise));
+        }
+    };
+    await runStandardOp3(
+        policy,
+        1,
+        42,
+        (frame) => {
+            const words = new Float32Array(frame.buffer, frame.byteOffset, frame.byteLength / 4);
+            const flags = new Uint32Array(frame.buffer, frame.byteOffset, words.length);
+            const base = words.length - layout.stride;
+            const history = (observation: number) =>
+                [0, 1, 2].map((i) => {
+                    const start = base + observation + i * OP3_FRAME + 6;
+                    return Array.from(words.subarray(start, start + 3));
+                });
+            const final = history(layout.finalObservation);
+            expectNoisyCommand(final[0]);
+            if (previous) expect(final.slice(1)).toEqual(previous.slice(0, 2));
+            else {
+                expectNoisyCommand(final[1]);
+                expect(final[2]).toEqual(zero);
+            }
+            const live = history(layout.observation);
+            if (flags[base + layout.terminated] || flags[base + layout.truncated]) {
+                expectNoisyCommand(live[0]);
+                expect(live.slice(1)).toEqual([zero, zero]);
+            } else expect(live).toEqual(final);
+            previous = live;
+            count++;
+        },
+        false,
+        command,
+    );
+    expect(count).toBeGreaterThan(0);
+});

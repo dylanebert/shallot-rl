@@ -115,6 +115,7 @@ export async function runStandardGo1(
     seed: number,
     record: (frame: Uint8Array) => void,
     stopOnFall = false,
+    heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -210,8 +211,9 @@ export async function runStandardGo1(
                     setAngularVelocity(world, entity, xyz(spin));
                 });
             };
-            let wait = timer(),
-                command = sampleCommand();
+            let wait = timer();
+            const sampled = sampleCommand();
+            let command = heldCommand ?? sampled;
             let last: Float32Array = new Float32Array(12);
             let contact = [0, 0, 0, 0],
                 air = [0, 0, 0, 0],
@@ -392,9 +394,10 @@ export async function runStandardGo1(
                     const candidate = sampleCommand().map((x, i) =>
                         uniform() < task.command.nonzeroProbability[i] ? x : 0,
                     );
-                    command = command.map((x, i) =>
+                    const next = command.map((x, i) =>
                         uniform() < task.command.replaceProbability ? candidate[i] : x,
                     );
+                    command = heldCommand ?? next;
                 }
                 if (due || done) wait = timer();
                 if (done || truncated) {
