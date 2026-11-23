@@ -20,16 +20,7 @@ import {
 } from "@dylanebert/shallot";
 import { CameraViewport, RenderLayers } from "@dylanebert/shallot/rendering";
 import type { MaterialHandle } from "@dylanebert/shallot/standard/rendering";
-import {
-    antModel,
-    berkeleyFootHalfExtents,
-    berkeleyModel,
-    conjugate,
-    go1Model,
-    humanoidModel,
-    op3Model,
-    rotate,
-} from "@dylanebert/shallot-gpu-physics/rows";
+import { humanoidModel } from "@dylanebert/shallot-gpu-physics/rows";
 import {
     isAntRecord,
     isBerkeleyRecord,
@@ -39,13 +30,10 @@ import {
     type RecordHeader,
 } from "./record";
 
-function segmentRotation(x: number, y: number, z: number): [number, number, number, number] {
-    const norm = Math.hypot(z, -x, 1 + y);
-    return norm > 1e-8 ? [z / norm, 0, -x / norm, (1 + y) / norm] : [1, 0, 0, 0];
-}
+import { replayDressing, segmentRotation } from "./replay-dressing";
 
 // Flat side and cap normals keep the OP3 actuators visibly faceted.
-function jointCylinder(radius = 0.019, halfLength = 0.017) {
+function jointCylinder(radius: number, halfLength: number) {
     const vertices: number[] = [],
         indices: number[] = [];
     const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => {
@@ -422,91 +410,33 @@ export class ReplayScene {
         leg: MaterialHandle,
         ground: MaterialHandle,
     ): void {
-        const berkeley = this.berkeley ? berkeleyModel() : undefined;
-        const scale = this.scale;
-        const op3 = this.op3 ? op3Model(scale) : undefined;
-        const ant = this.ant ? antModel(scale) : undefined;
-        const model = go1Model();
+        const kind = this.ant ? "ant" : this.berkeley ? "berkeley" : this.op3 ? "op3" : "go1";
+        const { bodyCount, parts } = replayDressing(kind, this.ant || this.op3 ? this.scale : 1);
         const meshes = world.resource(Meshes);
         const materials = world.resource(Materials);
         const grid = materials.add(StandardMaterial({ baseColor: [0.12, 0.105, 0.09, 1] }));
         const command = materials.add(
             StandardMaterial({ baseColor: [0.66, 0.31, 0.1, 1], emissive: [0.22, 0.09, 0.02] }),
         );
-        const legs = (op3 || ant || berkeley ? [] : model.slice(1)).map((body, i) => {
-            const end = model[i + 2]?.parent === i + 1 ? model[i + 2].offset : [0, 0, -0.213];
-            const length = Math.hypot(...end);
-            const radius = i % 3 === 0 ? 0.038 : i % 3 === 1 ? 0.024 : 0.017;
-            return {
-                mesh: meshes.add({ name: body.name, ...capsule(radius, length) }),
-                rotation: segmentRotation(end[0] / length, end[1] / length, end[2] / length),
-                position: end.map((x, axis) => x / 2 - body.center[axis]),
-            };
-        });
-        const op3Joint =
-            op3 &&
-            meshes.add({ name: "OP3 joint", ...jointCylinder(0.019 * scale, 0.017 * scale) });
-        const op3Segments = op3?.flatMap((body, i) => {
-            if (!/(sho_roll|el_link|hip_pitch|knee_link)/.test(body.name)) return [];
-            const end = op3.find((b) => b.parent === i)?.offset ?? [
-                0,
-                (body.name.startsWith("l_") ? 0.079 : -0.079) * scale,
-                0,
-            ];
-            const length = Math.hypot(...end);
-            const radius = (/hip|knee/.test(body.name) ? 0.022 : 0.018) * scale;
-            return [
-                {
-                    body: i + 1,
-                    mesh: meshes.add({
-                        name: body.name,
-                        ...capsule(radius, Math.max(0, length - radius * 1.6), 8, 4),
-                    }),
-                    rotation: segmentRotation(end[0] / length, end[1] / length, end[2] / length),
-                    position: end.map((x) => x / 2),
-                },
-            ];
-        });
-        const berkeleyJoint =
-            berkeley && meshes.add({ name: "Berkeley hinge", ...jointCylinder(0.033, 0.034) });
-        const berkeleyFoot =
-            berkeley &&
-            meshes.add({ name: "Berkeley foot cylinder", ...jointCylinder(0.027, 0.0325) });
-        const berkeleyLinks = berkeley?.flatMap((body, i) => {
-            if (i === 0) return [];
-            const end = berkeley.find((b) => b.parent === i)?.offset;
-            if (!end) return [];
-            const length = Math.hypot(...end);
-            const radius = length > 0.1 ? 0.028 : 0.021;
-            return [
-                {
-                    body: i + 1,
-                    mesh: meshes.add({
-                        name: body.name,
-                        ...capsule(radius, Math.max(0, length - radius), 8, 4),
-                    }),
-                    rotation: segmentRotation(end[0] / length, end[1] / length, end[2] / length),
-                    position: end.map((x) => x / 2),
-                },
-            ];
-        });
-        const antJoint =
-            ant && meshes.add({ name: "Ant hinge", ...jointCylinder(0.09 * scale, 0.075 * scale) });
-        const antFoot =
-            ant && meshes.add({ name: "Ant foot", ...capsule(ant.radius, 0.03 * scale, 8, 4) });
-        const antLinks = ant?.bodies.slice(1).map((body) => {
-            const length = Math.hypot(...body.center);
-            return {
-                mesh: meshes.add({
-                    name: "Ant link",
-                    ...capsule(ant.radius * 0.83, 2 * length, 8, 4),
-                }),
-                rotation: segmentRotation(
-                    body.center[0] / length,
-                    body.center[1] / length,
-                    body.center[2] / length,
-                ),
-            };
+        const meshCache = new Map<string, MeshHandle>();
+        const partMeshes = parts.map((part) => {
+            if (part.form === "box") return undefined;
+            const args =
+                part.form === "capsule"
+                    ? ([...part.size, part.segments, part.rings] as const)
+                    : part.size;
+            const key = `${part.form}:${args.join(",")}`;
+            let mesh = meshCache.get(key);
+            if (mesh === undefined) {
+                mesh = meshes.add({
+                    name: part.form,
+                    ...(part.form === "capsule"
+                        ? capsule(...part.size, part.segments, part.rings)
+                        : jointCylinder(...part.size)),
+                });
+                meshCache.set(key, mesh);
+            }
+            return mesh;
         });
         for (let w = 0; w < this.worlds; w++) {
             const meshEntity = (material: MaterialHandle, mesh?: MeshHandle) => {
@@ -518,7 +448,7 @@ export class ReplayScene {
                 return e;
             };
             this.entities.push(
-                Array.from({ length: (ant?.bodies ?? berkeley ?? op3 ?? model).length + 1 }, () => {
+                Array.from({ length: bodyCount }, () => {
                     const e = world.create();
                     world.add(e, Transform);
                     return e;
@@ -548,190 +478,17 @@ export class ReplayScene {
                 shadowNormalBias: 0.1,
             });
             world.add(light, RenderLayers, { mask: this.layer(w) });
-            if (ant && antLinks) {
-                const identity = [0, 0, 0, 1];
-                const attach = (
-                    body: number,
-                    material: MaterialHandle,
-                    position: number[],
-                    rotation: number[],
-                    mesh?: MeshHandle,
-                ) => {
-                    const entity = meshEntity(material, mesh);
-                    this.geometry.push({ entity, body, world: w, position, rotation });
-                    return entity;
-                };
-                const shell = attach(1, trunk, [0, 0, 0], identity);
-                t.scale.set(shell, 0.46 * scale, 0.46 * scale, 0.26 * scale);
-                for (const [i, joint] of ant.joints.entries()) {
-                    const body = ant.bodies[joint.b - 1];
-                    const { mesh, rotation } = antLinks[i];
-                    if (joint.a === 1)
-                        attach(
-                            1,
-                            trunk,
-                            joint.anchorA.map((x) => x / 2),
-                            rotation,
-                            mesh,
-                        );
-                    attach(joint.b, trunk, [0, 0, 0], rotation, mesh);
-                    attach(
-                        joint.b,
-                        leg,
-                        body.center.map((x) => -x),
-                        segmentRotation(...joint.axis),
-                        antJoint,
-                    );
-                    if (body.foot)
-                        attach(
-                            joint.b,
-                            leg,
-                            body.foot.map((x, k) => x - body.center[k]),
-                            rotation,
-                            antFoot,
-                        );
-                }
-                continue;
-            }
-            this.arrows.push([meshEntity(command), meshEntity(command), meshEntity(command)]);
-            if (berkeley) {
-                const attach = (
-                    body: number,
-                    material: MaterialHandle,
-                    position: number[],
-                    rotation: number[],
-                    mesh?: MeshHandle,
-                    size?: number[],
-                ) => {
-                    const entity = meshEntity(material, mesh);
-                    if (size) t.scale.set(entity, size[0], size[1], size[2]);
-                    this.geometry.push({
-                        entity,
-                        body,
-                        world: w,
-                        position: position.map((x, axis) => x - berkeley[body - 1].center[axis]),
-                        rotation,
-                    });
-                };
-                const identity = [0, 0, 0, 1];
-                attach(1, trunk, [0.01, 0, 0.11], identity, undefined, [0.21, 0.22, 0.29]);
-                for (const [i, body] of berkeley.entries()) {
-                    if (body.hinge)
-                        attach(
-                            i + 1,
-                            leg,
-                            body.anchor,
-                            segmentRotation(...rotate(conjugate(body.localFrame), [0, 0, 1])),
-                            berkeleyJoint,
-                        );
-                    if (body.foot) {
-                        attach(
-                            i + 1,
-                            leg,
-                            [0, 0, 0],
-                            identity,
-                            undefined,
-                            berkeleyFootHalfExtents.map((x) => 2 * x),
-                        );
-                        attach(
-                            i + 1,
-                            leg,
-                            rotate(conjugate(body.localFrame), [0, 0.0430961687, 0.0255]),
-                            segmentRotation(...rotate(conjugate(body.localFrame), [0, 0, 1])),
-                            berkeleyFoot,
-                        );
-                    }
-                }
-                for (const link of berkeleyLinks!)
-                    attach(link.body, trunk, link.position, link.rotation, link.mesh);
-                continue;
-            }
-            if (op3) {
-                const attach = (
-                    body: number,
-                    material: MaterialHandle,
-                    position: number[],
-                    rotation: number[],
-                    mesh?: MeshHandle,
-                    size?: number[],
-                ) => {
-                    const e = meshEntity(material, mesh);
-                    if (size) t.scale.set(e, size[0], size[1], size[2]);
-                    this.geometry.push({
-                        entity: e,
-                        body,
-                        world: w,
-                        position: position.map((x, k) => x - op3[body - 1].center[k]),
-                        rotation,
-                    });
-                };
-                const identity = [0, 0, 0, 1];
-                const scaled = (v: number[]) => v.map((x) => x * scale);
-                attach(
-                    1,
-                    trunk,
-                    scaled([-0.011, 0, 0.064]),
-                    identity,
-                    undefined,
-                    scaled([0.081, 0.109, 0.136]),
-                );
-                attach(
-                    3,
-                    trunk,
-                    scaled([0.002, -0.018, 0.029]),
-                    identity,
-                    undefined,
-                    scaled([0.071, 0.086, 0.067]),
-                );
-                op3.forEach((body, i) => {
-                    if (body.axis)
-                        attach(
-                            i + 1,
-                            leg,
-                            [0, 0, 0],
-                            segmentRotation(body.axis[0], body.axis[1], body.axis[2]),
-                            op3Joint,
-                        );
-                    for (const foot of body.feet)
-                        attach(
-                            i + 1,
-                            leg,
-                            foot.center,
-                            identity,
-                            undefined,
-                            foot.halfExtents.map((x) => 2 * x),
-                        );
-                });
-                for (const segment of op3Segments!)
-                    attach(segment.body, trunk, segment.position, segment.rotation, segment.mesh);
-                continue;
-            }
-            const shell = meshEntity(trunk);
-            t.scale.set(shell, 0.38, 0.13, 0.11);
-            this.geometry.push({
-                entity: shell,
-                body: 1,
-                world: w,
-                position: model[0].center.map((x) => -x),
-                rotation: [0, 0, 0, 1],
-            });
-            const nose = meshEntity(leg);
-            t.scale.set(nose, 0.08, 0.084, 0.076);
-            this.geometry.push({
-                entity: nose,
-                body: 1,
-                world: w,
-                position: [0.214 - model[0].center[0], -model[0].center[1], -model[0].center[2]],
-                rotation: [0, 0, 0, 1],
-            });
-            for (const [i, segment] of legs.entries()) {
-                const e = meshEntity(leg, segment.mesh);
+            if (!this.ant)
+                this.arrows.push([meshEntity(command), meshEntity(command), meshEntity(command)]);
+            for (const [i, part] of parts.entries()) {
+                const entity = meshEntity(part.dark ? leg : trunk, partMeshes[i]);
+                if (part.form === "box") t.scale.set(entity, ...part.size);
                 this.geometry.push({
-                    entity: e,
-                    body: i + 2,
+                    entity,
+                    body: part.body,
                     world: w,
-                    position: segment.position,
-                    rotation: segment.rotation,
+                    position: part.offset,
+                    rotation: part.rotation,
                 });
             }
         }
