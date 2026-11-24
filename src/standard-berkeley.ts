@@ -15,6 +15,7 @@ import {
 import {
     applyBerkeleyHumanoidTargets,
     BerkeleyHumanoidPlugin,
+    enableBerkeleyHumanoidLimpContacts,
     releaseBerkeleyHumanoidArmature,
     spawnBerkeleyHumanoid,
 } from "@dylanebert/shallot-gpu-physics";
@@ -435,6 +436,7 @@ export function* controlStandardBerkeley(
             out.set(raw, at + R.rawTerms);
             if (!passive && options.continuous && options.passiveOnTermination && ended) {
                 releaseBerkeleyHumanoidArmature(world, entities);
+                enableBerkeleyHumanoidLimpContacts(world, entities);
                 passive = true;
             }
             yield new Uint8Array(out.buffer);

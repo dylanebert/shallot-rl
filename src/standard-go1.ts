@@ -18,6 +18,7 @@ import {
     GO1_HOME,
     Go1Plugin,
     go1Model,
+    enableGo1LimpContacts,
     releaseGo1Armature,
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
@@ -335,6 +336,7 @@ export function* controlStandardGo1(
             const done = now.up[2] < 0;
             if (!passive && options.continuous && options.passiveOnTermination && done) {
                 releaseGo1Armature(world, entities);
+                enableGo1LimpContacts(world, entities);
                 passive = true;
             }
             steps++;
