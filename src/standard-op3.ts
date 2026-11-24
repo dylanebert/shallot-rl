@@ -10,7 +10,12 @@ import {
     SyncPhysicsConstraintsSystem,
     setTransform,
 } from "@dylanebert/shallot/standard/physics";
-import { applyOp3Targets, Op3Plugin, spawnOp3 } from "@dylanebert/shallot-gpu-physics";
+import {
+    applyOp3Targets,
+    Op3Plugin,
+    releaseOp3Armature,
+    spawnOp3,
+} from "@dylanebert/shallot-gpu-physics";
 import {
     conjugate,
     op3Model,
@@ -327,7 +332,10 @@ export function* controlStandardOp3(
             out.set(scaled, result + R.scaledTerms);
             out.set(raw, result + R.rawTerms);
             out.set(scoredCommand, result + R.command);
-            passive ||= Boolean(options.continuous && options.passiveOnTermination && ended);
+            if (!passive && options.continuous && options.passiveOnTermination && ended) {
+                releaseOp3Armature(world, entities, scale);
+                passive = true;
+            }
             yield new Uint8Array(out.buffer);
             total += reward;
             if (!options.continuous && firstEpisodeOnly && (ended || truncated)) break;

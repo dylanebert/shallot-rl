@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
+import { createApp } from "@dylanebert/shallot";
+import { getMassData, StandardPhysicsPlugin } from "@dylanebert/shallot/standard/physics";
+import { Op3Plugin, op3Model } from "@dylanebert/shallot-gpu-physics";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { BERKELEY_RESULT, BERKELEY_TASK } from "../src/berkeley-task";
 import type { CPUPolicy } from "../src/cpu-policy";
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
-import { runStandardAnt, runStandardBerkeley, runStandardGo1, runStandardOp3 } from "../src/index";
+import {
+    controlStandardOp3,
+    runStandardAnt,
+    runStandardBerkeley,
+    runStandardGo1,
+    runStandardOp3,
+    spawnStandardOp3,
+} from "../src/index";
 import { OP3_ACTIONS, OP3_FRAME, OP3_RESULT, op3Task } from "../src/op3-task";
 
 function zeroPolicy(actions: number, scale: number): CPUPolicy {
@@ -147,4 +157,55 @@ test("runStandardOp3 holds the command within training noise and rolls zero-padd
         command,
     );
     expect(count).toBeGreaterThan(0);
+});
+
+test("an OP3 controller releases armature on passive termination", async () => {
+    const scale = 1.83;
+    const policy = zeroPolicy(OP3_ACTIONS, scale);
+    let entities: number[] = [];
+    const app = await createApp({
+        defaults: false,
+        plugins: [StandardPhysicsPlugin, Op3Plugin],
+        setup(world) {
+            entities = spawnStandardOp3(world, scale);
+            world.destroy(entities[0]);
+        },
+    });
+    try {
+        const { world } = app;
+        const actor = controlStandardOp3(world, entities, policy, 1, 0, {
+            continuous: true,
+            passiveOnTermination: true,
+        });
+        const withArmature = op3Model(scale);
+        const withoutArmature = op3Model(scale, false);
+        function checkInertia(model: typeof withArmature) {
+            for (const [i, body] of model.entries()) {
+                const { mass, center, inertia } = getMassData(world, entities[i + 1])!;
+                expect(mass).toBeCloseTo(body.mass, 6);
+                expect([center.x, center.y, center.z]).toEqual(body.center.map(Math.fround));
+                for (const [col, axis] of (["cx", "cy", "cz"] as const).entries()) {
+                    for (const [row, component] of (["x", "y", "z"] as const).entries()) {
+                        expect(inertia[axis][component]).toBeCloseTo(body.inertia[col][row], 6);
+                    }
+                }
+            }
+        }
+        for (let step = 1; step <= 180; step++) {
+            expect(actor.next().value).toBeUndefined();
+            world.tick();
+            const frame = actor.next().value as Uint8Array;
+            const flags = new Uint32Array(frame.buffer, frame.byteOffset, frame.byteLength / 4);
+            const terminated = flags[flags.length - OP3_RESULT.stride + OP3_RESULT.terminated];
+            if (terminated) {
+                expect(step).toBeGreaterThan(1);
+                checkInertia(withoutArmature);
+                return;
+            }
+            if (step === 1) checkInertia(withArmature);
+        }
+        throw new Error("OP3 did not terminate");
+    } finally {
+        app.dispose();
+    }
 });

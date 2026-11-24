@@ -18,6 +18,7 @@ import {
     GO1_HOME,
     Go1Plugin,
     go1Model,
+    releaseGo1Armature,
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
 import type { CPUPolicy } from "./cpu-policy";
@@ -332,7 +333,10 @@ export function* controlStandardGo1(
             );
             const final = observe(now, force, acceleration);
             const done = now.up[2] < 0;
-            passive ||= Boolean(options.continuous && options.passiveOnTermination && done);
+            if (!passive && options.continuous && options.passiveOnTermination && done) {
+                releaseGo1Armature(world, entities);
+                passive = true;
+            }
             steps++;
             const truncated = steps === task.episodeSteps && !done;
             const norm = Math.hypot(...command);
