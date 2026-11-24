@@ -209,9 +209,11 @@ export function* controlStandardAnt(
         let state = reset();
         let steps = 0,
             total = 0;
+        let passive = false;
+        const idle = new Float32Array(policy.shape.actions);
         while (options.continuous || steps < p.episodeSteps) {
-            const action = policy.actions(observe(state));
-            applyAntActions(world, entities, action, policy.scale);
+            const action = passive ? idle : policy.actions(observe(state));
+            if (!passive) applyAntActions(world, entities, action, policy.scale);
             yield;
             const now = sample();
             const [x, y] = now[1].origin;
@@ -219,6 +221,7 @@ export function* controlStandardAnt(
             const control = -p.controlWeight * action.reduce((sum, a) => sum + a * a, 0);
             const reward = forward + p.surviveReward + control + p.contactReward;
             const ended = y < p.minHeight || y > p.maxHeight;
+            passive ||= Boolean(options.continuous && options.passiveOnTermination && ended);
             const truncated = ++steps === p.episodeSteps && !ended;
             const result = entities.length * B.stride + p.actions;
             const out = new Float32Array(result + R.stride);

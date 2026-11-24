@@ -285,8 +285,10 @@ export function* controlStandardBerkeley(
             return { s, ...observe(s, accel, Array(n).fill(0)) };
         };
         let live = reset(true);
+        let passive = false;
+        const idle = new Float32Array(policy.shape.actions);
         for (let frame = 0; options.continuous || frame < p.episodeSteps; frame++) {
-            const action = policy.actions(live.obs);
+            const action = passive ? idle : policy.actions(live.obs);
             const angle = uniform(0, 2 * Math.PI);
             const magnitude = uniform(p.pushes.magnitude[0], p.pushes.magnitude[1]);
             if (++pushStep === pushInterval) {
@@ -312,7 +314,7 @@ export function* controlStandardBerkeley(
                     j.maxForce,
                 ),
             );
-            applyBerkeleyHumanoidTargets(world, entities, target);
+            if (!passive) applyBerkeleyHumanoidTargets(world, entities, target);
             yield;
             const state = sample();
             const s = sensors(state);
@@ -430,6 +432,7 @@ export function* controlStandardBerkeley(
             );
             out.set(scaled, at + R.scaledTerms);
             out.set(raw, at + R.rawTerms);
+            passive ||= Boolean(options.continuous && options.passiveOnTermination && ended);
             yield new Uint8Array(out.buffer);
             total += reward;
             if (!options.continuous && firstEpisodeOnly && (ended || truncated)) break;

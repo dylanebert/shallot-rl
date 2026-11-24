@@ -301,8 +301,10 @@ export function* controlStandardGo1(
         let observation = first,
             total = 0,
             steps = 0;
+        let passive = false;
+        const idle = new Float32Array(policy.shape.actions);
         for (let step = 0; options.continuous || step < task.episodeSteps; step++) {
-            const action = policy.actions(observation.actor);
+            const action = passive ? idle : policy.actions(observation.actor);
             const target = GO1_HOME.map((x, i) =>
                 Math.fround(Math.fround(x) + task.actionScale * action[i]),
             );
@@ -314,7 +316,7 @@ export function* controlStandardGo1(
                     maxForce,
                 );
             });
-            applyGo1Targets(world, entities, target);
+            if (!passive) applyGo1Targets(world, entities, target);
             yield;
             const body = rows();
             const now = sensors(body);
@@ -330,6 +332,7 @@ export function* controlStandardGo1(
             );
             const final = observe(now, force, acceleration);
             const done = now.up[2] < 0;
+            passive ||= Boolean(options.continuous && options.passiveOnTermination && done);
             steps++;
             const truncated = steps === task.episodeSteps && !done;
             const norm = Math.hypot(...command);

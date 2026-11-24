@@ -204,8 +204,10 @@ export function* controlStandardOp3(
         };
         let { state, observation } = reset();
         let total = 0;
+        let passive = false;
+        const idle = new Float32Array(policy.shape.actions);
         for (let frame = 0; options.continuous || frame < p.episodeSteps; ++frame) {
-            const action = policy.actions(observation);
+            const action = passive ? idle : policy.actions(observation);
             const target = Float32Array.from(action, (a, i) =>
                 clamp(
                     Math.fround(
@@ -216,7 +218,7 @@ export function* controlStandardOp3(
             );
             const before = twists(state);
             const force = p.joints.map((j, i) => clamp(j.kp * (target[i] - before[i]), j.maxForce));
-            applyOp3Targets(world, entities, target, scale);
+            if (!passive) applyOp3Targets(world, entities, target, scale);
             yield;
             const now = sample();
             angles = twists(now).map(
@@ -325,6 +327,7 @@ export function* controlStandardOp3(
             out.set(scaled, result + R.scaledTerms);
             out.set(raw, result + R.rawTerms);
             out.set(scoredCommand, result + R.command);
+            passive ||= Boolean(options.continuous && options.passiveOnTermination && ended);
             yield new Uint8Array(out.buffer);
             total += reward;
             if (!options.continuous && firstEpisodeOnly && (ended || truncated)) break;

@@ -9,6 +9,8 @@ export type ControllerOptions = {
     heading?: number;
     /** Continue emitting transitions without resetting after termination or truncation. */
     continuous?: boolean;
+    /** In continuous mode, keep observing but apply no joint drive after task termination. */
+    passiveOnTermination?: boolean;
     /** Restore a world snapshot on reset; only for controllers owning the world. */
     restore?: boolean;
 };
