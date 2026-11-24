@@ -3,6 +3,7 @@ import os from "node:os";
 import { antTask } from "./ant-task";
 import { assertFiniteEvaluation, assertFiniteTrainingState } from "./checkpoint";
 import { evaluationProgress } from "./evaluation-progress";
+import type { ForwardReward } from "./forward-reward";
 import { op3Task } from "./op3-task";
 import { PPO_DEFAULTS, ppoLayout } from "./ppo";
 import { headerBytes } from "./record";
@@ -24,7 +25,12 @@ export async function train(
     task: Task,
     iterations: number,
     schedule: TrainingSchedule,
-    factory: { taskName: string; create: TrainingBackendFactory; scale?: number },
+    factory: {
+        taskName: string;
+        create: TrainingBackendFactory;
+        scale?: number;
+        forwardReward?: ForwardReward;
+    },
 ) {
     const shape = schedule.shape ?? {
         ...PPO_DEFAULTS,
@@ -42,6 +48,7 @@ export async function train(
         shape,
         task: factory.taskName,
         scale: factory.scale,
+        ...(factory.forwardReward === undefined ? {} : { forwardReward: factory.forwardReward }),
     });
     const header = {
         ...backend.recordHeader,
@@ -93,6 +100,7 @@ export async function train(
                     shape,
                     episodeLength: task.episodeLength,
                     scale: factory.scale,
+                    forwardReward: factory.forwardReward,
                     layout,
                     bytes: snapshotBytes,
                     countersOffset: snapshotBytes,
@@ -215,6 +223,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         );
     const options = new Map<string, string>();
     const supportsScale = target === "ant" || target === "op3";
+    const supportsForward = target === "go1" || target === "op3" || target === "berkeley-humanoid";
     for (let i = 0; i < flags.length; i += 2) {
         const [name, value] = [flags[i], flags[i + 1]];
         if (
@@ -222,7 +231,8 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             name !== "--out" &&
             name !== "--threshold" &&
             name !== "--iterations" &&
-            !(name === "--scale" && supportsScale)
+            !(name === "--scale" && supportsScale) &&
+            !(supportsForward && (name === "--reward" || name === "--lateral-bound"))
         )
             throw new Error(`Unknown training option: ${name}`);
         if (!value || value.startsWith("--")) throw new Error(`Missing ${name} value`);
@@ -245,6 +255,16 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)
     )
         throw new Error("Threshold must be between zero and one");
+    const reward = options.get("--reward");
+    const bound = options.get("--lateral-bound");
+    if (reward !== undefined && reward !== "forward") throw new Error("Expected --reward forward");
+    const lateralBound = bound === undefined ? undefined : Number(bound);
+    if (
+        lateralBound !== undefined &&
+        (reward !== "forward" || !Number.isFinite(lateralBound) || lateralBound < 0)
+    )
+        throw new Error("--lateral-bound requires --reward forward and a nonnegative distance");
+    const forwardReward = reward === "forward" ? { lateralBound } : undefined;
     const scale = supportsScale ? Number(flag("scale", "1")) : undefined;
     const ant = antTask(target === "ant" ? scale : undefined);
     const op3EpisodeLength = target === "op3" ? op3Task(scale).episodeSteps : OP3.episodeLength;
@@ -284,7 +304,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         task,
         iterations,
         schedule,
-        { taskName: target, create: createBackend, scale },
+        { taskName: target, create: createBackend, scale, forwardReward },
     );
 }
 

@@ -8,6 +8,7 @@ struct Joint { double parent, child, frame[4], home, kp, cap; };
 struct Box { double center[3], extent[3]; };
 struct Foot { double body, site[3]; Box boxes[2]; };
 struct Params {
+    ForwardReward forward;
     double dt, episode, actionScale, bound, lower[3], upper[3], zero, hold;
     double kickWait[2], kickDuration[2], kickVelocity[2], noise, clip, fallUp, fallHeight, floor, floorDepth;
     double rewardDt, cap, linearSigma, angularSigma, threshold, units[3], terminationAge, clearance;
@@ -24,6 +25,7 @@ struct History {
     uint32_t rng, episode, age;
     double command[3], kicks[3], angle[actions], twist[actions], force[actions];
     float last[actions], previous[actions];
+    double startX, startZ;
 };
 struct Buffers {
     unsigned worlds;
@@ -92,12 +94,31 @@ __device__ void reset(Buffers b,unsigned i,History& h,const Params& p) {
     h.kicks[2]=uniform(h,p.kickVelocity[0],p.kickVelocity[1]);
     for (int k=0; k<actions; ++k) h.angle[k]=p.joints[k].home;
     for (int k=0; k<4*(bodies-1); ++k) b.reset[i*4*(bodies-1)+k]=b.home[k];
+    if (p.forward.enabled) {
+        const double half = (uniform(h, -p.forward.yawNoise, p.forward.yawNoise) - p.forward.heading) * .5;
+        const float4 yaw{0, float(sin(half)), 0, float(cos(half))};
+        auto* states = b.reset + i * 4 * (bodies - 1);
+        for (int k=0; k<bodies-1; ++k) {
+            const auto pos = rotate(yaw, xyz<float>(states[4*k]));
+            states[4*k] = word(pos);
+            states[4*k+1] = multiply(yaw, states[4*k+1]);
+        }
+        h.startX = states[0].x; h.startZ = states[0].z;
+    }
     b.mask[i]=1;
 }
 __device__ V gravity(World w) { return zup(rotateQ(w.q(1),V{0,0,1})); }
 __device__ V gyro(World w) { return rotateQ(humanoid::inverse(w.q(1)),w.spin(1)); }
 __device__ void observe(World w,History& h,float* out,const float* history) {
     const auto g=gyro(w), up=gravity(w);
+    double course[3];
+    if (w.p.forward.enabled) {
+        const auto facing = rotateQ(w.q(1), V{1,0,0});
+        const auto pos = w.point(1,V{});
+        const double heading = atan2(facing.z,facing.x) - w.p.forward.heading;
+        course[0] = cos(heading); course[1] = sin(heading);
+        course[2] = w.p.forward.sideways(pos.x,pos.z,h.startX,h.startZ);
+    }
     float frameValues[frame];
     for (int k=0; k<frame; ++k) {
         double v;
@@ -107,7 +128,8 @@ __device__ void observe(World w,History& h,float* out,const float* history) {
         else if (k<9+actions) v=h.angle[k-9]-w.p.joints[k-9].home;
         else v=h.last[k-9-actions];
         const double unit = k<3 ? w.p.units[2] : k>=6 && k<9 ? w.p.units[k-6] : 1;
-        frameValues[k]=float(clip(v,w.p.clip*unit)+w.p.noise*unit*uniform(h,-1,1));
+        const double noise = uniform(h,-1,1);
+        frameValues[k]=float(w.p.forward.enabled && k>=6 && k<9 ? course[k-6] : clip(v,w.p.clip*unit)+w.p.noise*unit*noise);
     }
     for(int k=0;k<2*frame;++k) out[frame+k]=history ? history[k] : 0;
     for(int k=0;k<frame;++k) out[k]=frameValues[k];
@@ -118,7 +140,9 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     const auto local=rotateQ(humanoid::inverse(w.q(1)),v), spin=w.spin(1);
     const auto cmd=vec<double>(h.command);
     for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
-    bool done=up.z<p.fallUp || w.point(1,V{}).y<p.fallHeight;
+    const auto pos = w.point(1,V{});
+    const bool fallen=up.z<p.fallUp || pos.y<p.fallHeight;
+    bool done=fallen || p.forward.outside(p.forward.sideways(pos.x,pos.z,h.startX,h.startZ));
     double t[terms]{}, force2=0, effort=0;
     t[0]=exp(-(sq(cmd.x-local.x)+sq(cmd.y-local.y))/p.linearSigma);
     t[1]=exp(-sq(cmd.z-g.z)/p.angularSigma);
@@ -145,13 +169,14 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
         t[10]+=sq(w.point(int(f.body),vec<double>(f.site)).y-p.clearance)*sqrt(sqrt(speed2));
     }
     observe(w,h,out.finalObservation,out.observation);
+    if (p.forward.enabled) for (int k=0; k<3; ++k) out.command[k] = out.finalObservation[6+k];
     double total=0;
     for(int k=0;k<terms;++k) {
         out.rawTerms[k]=float(t[k]);
         const double scaled=t[k]*p.weights[k];
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
-    out.reward=float(fmin(p.cap,fmax(0.,total*p.rewardDt)));
+    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
     out.steps=++h.episode;
     out.terminated=done; out.truncated=!done && h.episode>=p.episode;
     if(out.terminated || out.truncated) reset(b,i,h,p);
@@ -202,6 +227,7 @@ napi_value create(napi_env env,napi_callback_info info) {
     field(env,a[3],"stride",sizeof(Params)/8);
 #define P(k) field(env,a[3],#k,offsetof(Params,k)/8)
     P(dt); P(episode); P(actionScale); P(bound); P(lower); P(upper); P(zero); P(hold);
+    P(forward);
     P(kickWait); P(kickDuration); P(kickVelocity); P(noise); P(clip); P(fallUp); P(fallHeight); P(floor); P(floorDepth);
     P(rewardDt); P(cap); P(linearSigma); P(angularSigma); P(threshold); P(units); P(terminationAge);
     P(clearance); P(weights); P(centers); P(joints); P(feet);

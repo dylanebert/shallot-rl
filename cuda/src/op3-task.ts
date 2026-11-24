@@ -1,12 +1,19 @@
 import { createRequire } from "node:module";
 import { CudaOp3Batch } from "@dylanebert/shallot-gpu-physics/cuda";
 import { op3Model } from "@dylanebert/shallot-gpu-physics/rows";
-import { OP3_ACTIONS, OP3_RESULT, op3Task } from "@dylanebert/shallot-rl/tasks";
+import {
+    type ForwardReward,
+    forwardParameters,
+    OP3_ACTIONS,
+    OP3_RESULT,
+    op3Task,
+} from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
 function parameters(p: ReturnType<typeof op3Task>) {
     const r = p.reward;
     const fields = {
+        forward: forwardParameters(p.forwardReward),
         dt: p.dt,
         episode: p.episodeSteps,
         actionScale: p.actionScale,
@@ -82,9 +89,10 @@ export class CudaOp3Task {
     constructor(
         readonly worlds: number,
         scale = 1,
+        forward?: ForwardReward,
     ) {
         this.addon = require(new URL("../build/go1.node", import.meta.url).pathname);
-        this.params = op3Task(scale);
+        this.params = op3Task(scale, forward);
         this.physics = new CudaOp3Batch(worlds, scale);
         try {
             this.actions = native.actorTestBuffer(worlds * OP3_ACTIONS);

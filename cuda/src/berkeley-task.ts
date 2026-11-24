@@ -1,10 +1,17 @@
 import { createRequire } from "node:module";
 import { CudaBerkeleyHumanoidBatch } from "@dylanebert/shallot-gpu-physics/cuda";
-import { BERKELEY_RESULT, BERKELEY_TASK as T } from "@dylanebert/shallot-rl/tasks";
+import {
+    BERKELEY_RESULT,
+    berkeleyTask,
+    type ForwardReward,
+    forwardParameters,
+    BERKELEY_TASK as T,
+} from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
-function parameters() {
+function parameters(forward?: ForwardReward) {
     const fields = {
+        forward: forwardParameters(berkeleyTask(forward).forwardReward),
         dt: T.dt,
         episodeSteps: T.episodeSteps,
         actionScale: T.actionScale,
@@ -99,13 +106,16 @@ export class CudaBerkeleyTask {
     private handle?: object;
     private disposed = false;
 
-    constructor(readonly worlds: number) {
+    constructor(
+        readonly worlds: number,
+        forward?: ForwardReward,
+    ) {
         this.addon = require(new URL("../build/go1.node", import.meta.url).pathname);
         this.physics = new CudaBerkeleyHumanoidBatch(worlds);
         try {
             this.actions = native.actorTestBuffer(worlds * this.actionWidth);
             this.results = native.deviceBuffer(worlds * BERKELEY_RESULT.stride);
-            const { row, layout } = parameters();
+            const { row, layout } = parameters(forward);
             this.handle = this.addon.createBerkeley(
                 { worlds, ...this.physics.devicePointers(), ...this.devicePointers() },
                 row,

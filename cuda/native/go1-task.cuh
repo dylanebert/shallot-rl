@@ -24,6 +24,7 @@ struct Foot {
     double body, lever[3];
 };
 struct Params {
+    ForwardReward forward;
     double commandRange[3], nonzero[3], replace, meanWait;
     double translation, halfYaw, linear, angular, pivot;
     double noise[33], actionScale, driveGain, imuLever[3];
@@ -172,7 +173,9 @@ __global__ void initialize(TaskBuffers b, uint32_t seed) {
     h.rng = hash(seed ^ hash(i));
     const Vec<float> translation{float(p.translation) * signedDraw(h), 0,
                                  float(p.translation) * signedDraw(h)};
-    const float half = float(p.halfYaw) * signedDraw(h);
+    const float half = p.forward.enabled
+        ? float((p.forward.yawNoise * signedDraw(h) - p.forward.heading) * .5)
+        : float(p.halfYaw) * signedDraw(h);
     const float4 yaw{0, sinf(half), 0, cosf(half)};
     const auto linear = float(p.linear) * signed3(h);
     const auto &root = p.pose[int(p.torso) - 1].rotation;
@@ -189,6 +192,7 @@ __global__ void initialize(TaskBuffers b, uint32_t seed) {
         const auto &q = pose.rotation;
         const auto pos = translation + rotate(yaw, vec<float>(pose.position));
         const auto rot = multiply(yaw, {float(q[0]), float(q[1]), float(q[2]), float(q[3])});
+        if (p.forward.enabled && k + 1 == int(p.torso)) { h.command[3] = pos.x; h.pad = pos.z; }
         const auto center = pos + rotate(rot, vec<float>(pose.center));
         states[resetVec4s * k] = word(pos);
         states[resetVec4s * k + 1] = rot;
@@ -254,6 +258,14 @@ __device__ void observe(World w, History &h, const float *angles, const float *r
         value[57 + k] = local[k];
         value[60 + k] = spin[k];
     }
+    if (w.p.forward.enabled) {
+        const auto facing = rotate(w.q(torso), Vec<double>{1, 0, 0});
+        const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(w.q(torso), vec<double>(w.p.pose[torso - 1].center));
+        const double heading = atan2(facing.z, facing.x) - w.p.forward.heading;
+        policy[45] = float(cos(heading));
+        policy[46] = float(sin(heading));
+        policy[47] = float(w.p.forward.sideways(pos.x, pos.z, h.command[3], h.pad));
+    }
     for (int k = 0; k < targetCount; k++) {
         policy[9 + k] = value[63 + k] = angles[k] - float(w.p.joint[k].home);
         policy[21 + k] = value[75 + k] = rates[k];
@@ -312,7 +324,9 @@ __global__ void transition(TaskBuffers b) {
     const auto gyro = rotate(inverse(q), w.omega<float>(torso));
     const Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
     const float length = sqrtf(dot(cmd, cmd));
-    const bool done = up.z < 0;
+    const bool fallen = up.z < 0;
+    const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
+    const bool done = fallen || p.forward.outside(p.forward.sideways(pos.x, pos.z, h.command[3], h.pad));
     const bool moving = length > float(p.moving);
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;
@@ -361,6 +375,12 @@ __global__ void transition(TaskBuffers b) {
         reward += out.terms[k];
     }
     out.reward = clamp(reward, 0, float(p.rewardCap));
+    if (p.forward.enabled) {
+        const auto velocity = xyz<double>(w.body(torso, bodyLinear)) - cross(w.omega<double>(torso), rotate(q, vec<double>(p.pose[torso - 1].center)));
+        double effort = 0;
+        for (float a : h.action) effort += double(a) * a;
+        out.reward = float(p.forward.score(velocity.x, velocity.z, !fallen, effort));
+    }
     out.steps = ++h.steps;
     out.terminated = done;
     const bool truncated = h.steps >= uint32_t(p.episodeSteps) && !done;

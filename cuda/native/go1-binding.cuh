@@ -45,6 +45,7 @@ void layouts(napi_env env, napi_value result, napi_value history, napi_value par
 #undef WORD
 #define PARAM(name) field(env, params, #name, offsetof(Params, name) / 8)
     field(env, params, "stride", sizeof(Params) / 8);
+    PARAM(forward);
     PARAM(commandRange);
     PARAM(nonzero);
     PARAM(replace);

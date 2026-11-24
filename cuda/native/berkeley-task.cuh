@@ -8,6 +8,7 @@ struct Joint {
     double midpoint, lower, upper, gain, cap, home, hip, knee, pose;
 };
 struct Params {
+    ForwardReward forward;
     double dt, episodeSteps, actionScale, commandRange[3], zeroProbability, commandSteps;
     double pushInterval[2], pushMagnitude[2], translation, halfYaw, poseScale[2], velocity;
     double initialPhase[2], frequency[2], noise[33], floorExtent, floorBottom, floorTop;
@@ -21,6 +22,7 @@ struct History {
     uint32_t renewals, pushes, resets;
     bool fresh, contact[2];
     double command[3], phase[2], frequency, air[2], peak[2];
+    double startX, startZ;
     V previousImu;
     float action[actions], force[actions];
 };
@@ -105,7 +107,9 @@ __device__ void reset(Buffers b, unsigned i, History& h, const Params& p, bool a
     float4 rotation[bodies - 1];
     origin[0] = vec<double>(p.root) + V{uniform(h, -p.translation, p.translation), 0,
         uniform(h, -p.translation, p.translation)};
-    rotation[0] = multiply(quaternion(p.rootRotation), yaw(uniform(h, -p.halfYaw, p.halfYaw)));
+    const double half = p.forward.enabled ? (uniform(h, -p.forward.yawNoise, p.forward.yawNoise) - p.forward.heading) * .5 : uniform(h, -p.halfYaw, p.halfYaw);
+    rotation[0] = multiply(quaternion(p.rootRotation), yaw(half));
+    h.startX = float(origin[0].x); h.startZ = float(origin[0].z);
     for (int k = 0; k < actions; ++k) {
         const auto& j = p.joints[k];
         const int a = int(j.parent) - 1, c = int(j.child) - 1;
@@ -137,7 +141,7 @@ __device__ void reset(Buffers b, unsigned i, History& h, const Params& p, bool a
     b.mask[i] = 1;
 }
 struct Sample {
-    V imu, local, gyro, gravity, spin, footVelocity[2];
+    V imu, local, gyro, gravity, spin, footVelocity[2], origin;
     double height, angle[actions], rate[actions], footHeight[2];
     bool contact[2];
 };
@@ -149,7 +153,8 @@ __device__ Sample sample(World w) {
     s.gyro = rotateSample(q, w.spin(1));
     s.gravity = rotateSample(q, V{0, -1, 0});
     s.spin = zup(w.spin(1));
-    s.height = w.site(1).y;
+    s.origin = w.site(1);
+    s.height = s.origin.y;
     for (int k = 0; k < actions; ++k) {
         const auto& j = w.p.joints[k];
         s.angle[k] = w.angle(j);
@@ -180,6 +185,13 @@ __device__ void observe(const Sample& s, History& h, const Params& p, float4 q, 
         v[58+k] = float(s.gravity[k]);
         v[61+k] = float(s.local[k]);
         v[64+k] = float(s.spin[k]);
+    }
+    if (p.forward.enabled) {
+        const auto facing = rotateSample(q, V{1, 0, 0});
+        const double heading = atan2(facing.z, facing.x) - p.forward.heading;
+        o[9] = float(cos(heading));
+        o[10] = float(sin(heading));
+        o[11] = float(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ));
     }
     for (int k = 0; k < actions; ++k) {
         const auto e = s.angle[k] - p.joints[k].home;
@@ -217,7 +229,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     const double norm = sqrt(dot(cmd, cmd));
     const bool moving = norm > p.threshold;
     bool done = s.gravity.z > 0 || isnan(s.height) || !finite(s.gravity) || !finite(s.imu) || !finite(s.spin);
-    double term[terms]{};
+    double term[terms]{}, effort = 0;
     term[0] = exp(-(sq(cmd.x - s.local.x) + sq(cmd.y - s.local.y)) / p.sigma);
     term[1] = exp(-sq(cmd.z - s.gyro.z) / p.sigma);
     term[2] = sq(s.imu.y);
@@ -230,6 +242,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         const double a = b.actions[i*actions+k], force = h.force[k], e = s.angle[k] - j.home;
         const double half = (j.upper - j.lower) * .5 * p.softLimitFactor;
         done |= isnan(s.angle[k]) || isnan(s.rate[k]);
+        effort += sq(a);
         term[6] += fabs(force);
         term[7] += sq(a - h.action[k]);
         term[8] += fabs(s.rate[k] * force);
@@ -239,6 +252,8 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         term[19] += fmax(0., fabs(s.angle[k] - j.midpoint) - half);
         term[20] += sq(e) * j.pose;
     }
+    const bool healthy = !done;
+    done |= p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ));
     term[15] = done;
     for (int k = 0; k < 2; ++k) {
         const bool first = h.air[k] > 0 && (s.contact[k] || h.contact[k]);
@@ -259,7 +274,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         out.rawTerms[k] = float(term[k]);
         total += weighted;
     }
-    out.reward = float(bound(total, 0, p.rewardCap));
+    out.reward = float(p.forward.enabled ? p.forward.score(s.imu.x,s.imu.z,healthy,effort) : bound(total, 0, p.rewardCap));
     out.steps = ++h.steps;
     out.terminated = done;
     out.truncated = !done && h.steps >= unsigned(p.episodeSteps);
@@ -362,6 +377,7 @@ napi_value create(napi_env env, napi_callback_info info) {
 #undef RESULT
     field(env, a[3], "stride", sizeof(Params)/8);
 #define P(fieldName) field(env, a[3], #fieldName, offsetof(Params, fieldName)/8)
+    P(forward);
     P(dt); P(episodeSteps); P(actionScale); P(commandRange); P(zeroProbability); P(commandSteps);
     P(pushInterval); P(pushMagnitude); P(translation); P(halfYaw); P(poseScale); P(velocity);
     P(initialPhase); P(frequency); P(noise); P(floorExtent); P(floorBottom); P(floorTop); P(footExtent);

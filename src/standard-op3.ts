@@ -25,6 +25,15 @@ import {
     twistAngle,
 } from "@dylanebert/shallot-gpu-physics/rows";
 import type { CPUPolicy } from "./cpu-policy";
+import {
+    courseCommand,
+    forwardAxis,
+    forwardProjection,
+    forwardReward,
+    forwardYawNoise,
+    outsideLateralBound,
+    sidewaysProjection,
+} from "./forward-reward";
 import { OP3_ACTIONS, OP3_FRAME, OP3_OBSERVATIONS, op3Task, OP3_RESULT as R } from "./op3-task";
 import type { ControllerOptions, StandardWorld } from "./standard-controller";
 
@@ -162,11 +171,25 @@ export function* controlStandardOp3(
         let last: Float32Array = new Float32Array(OP3_ACTIONS),
             previous = last;
         let angles: number[] = [];
+        const forward = policy.forwardReward;
+        const courseHeading = options.heading ?? forward?.heading ?? 0;
+        const courseAxis = forward && forwardAxis({ heading: courseHeading });
+        let start: V = [0, 0, 0];
+        const sideways = (s: Sample) =>
+            courseAxis
+                ? sidewaysProjection(
+                      courseAxis,
+                      s[1].origin[0] - start[0],
+                      s[1].origin[2] - start[2],
+                  )
+                : 0;
         const observe = (s: Sample, history?: Float32Array) => {
+            const course =
+                forward && courseCommand(rotate(s[1].q, [1, 0, 0]), courseHeading, sideways(s));
             const values = [
                 ...gyro(s),
                 ...up(s),
-                ...command,
+                ...(course ?? command),
                 ...angles.map((q, i) => q - p.joints[i].home),
                 ...last,
             ];
@@ -174,6 +197,10 @@ export function* controlStandardOp3(
             obs.set(
                 values.map((x, i) => {
                     const units = p.reward.commandUnits;
+                    if (forward && i >= 6 && i < 9) {
+                        uniform();
+                        return x;
+                    }
                     const unit = i < 3 ? units[2] : i >= 6 && i < 9 ? units[i - 6] : 1;
                     return (
                         clamp(x, p.observationClip * unit) + p.noise * unit * (2 * uniform() - 1)
@@ -185,8 +212,9 @@ export function* controlStandardOp3(
         };
         const reset = () => {
             if (snapshot) world.restore(snapshot);
-            if (options.point || options.heading !== undefined) {
-                const half = -(options.heading ?? 0) / 2;
+            if (forward || options.point || options.heading !== undefined) {
+                const half =
+                    (-courseHeading + (forward ? forwardYawNoise * (2 * uniform() - 1) : 0)) / 2;
                 const yaw: Q = [0, Math.sin(half), 0, Math.cos(half)];
                 const [x, z] = options.point ?? [0, 0];
                 sample()
@@ -206,6 +234,7 @@ export function* controlStandardOp3(
             last = previous = new Float32Array(OP3_ACTIONS);
             angles = p.joints.map((j) => j.home);
             const state = sample();
+            start = state[1].origin;
             return { state, observation: observe(state) };
         };
         let { state, observation } = reset();
@@ -235,10 +264,11 @@ export function* controlStandardOp3(
             const root = now[1];
             const v = sub(root.v, cross(root.w, root.center));
             const local = rotate(conjugate(root.q), v);
+            const fallen = gravity[2] < p.fall.up || root.origin[1] < p.fall.height;
             const ended =
-                gravity[2] < p.fall.up ||
-                root.origin[1] < p.fall.height ||
-                angles.some((q) => Math.abs(q) > p.controlBound);
+                fallen ||
+                angles.some((q) => Math.abs(q) > p.controlBound) ||
+                outsideLateralBound(forward, sideways(now));
             const step = ++steps;
             const truncated = !ended && steps === p.episodeSteps;
             const sq = (x: number) => x * x;
@@ -299,7 +329,11 @@ export function* controlStandardOp3(
                 ),
             ];
             const scaled = Object.values(r.weights).map((weight, i) => weight * raw[i]);
-            const reward = Math.fround(Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)));
+            const reward = Math.fround(
+                courseAxis
+                    ? forwardReward(forwardProjection(courseAxis, v[0], v[2]), !fallen, action)
+                    : Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)),
+            );
             const final = observe(now, observation);
             const scoredCommand = command;
             if (!options.continuous && !firstEpisodeOnly && (ended || truncated))
@@ -332,7 +366,7 @@ export function* controlStandardOp3(
             );
             out.set(scaled, result + R.scaledTerms);
             out.set(raw, result + R.rawTerms);
-            out.set(scoredCommand, result + R.command);
+            out.set(forward ? final.subarray(6, 9) : scoredCommand, result + R.command);
             if (!passive && options.continuous && options.passiveOnTermination && ended) {
                 releaseOp3Armature(world, entities, scale);
                 enableOp3LimpContacts(world, entities, scale);

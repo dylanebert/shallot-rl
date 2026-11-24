@@ -15,14 +15,23 @@ import {
 import {
     applyGo1Targets,
     BODY_LAYOUT,
+    enableGo1LimpContacts,
     GO1_HOME,
     Go1Plugin,
     go1Model,
-    enableGo1LimpContacts,
     releaseGo1Armature,
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
 import type { CPUPolicy } from "./cpu-policy";
+import {
+    courseCommand,
+    forwardAxis,
+    forwardProjection,
+    forwardReward,
+    forwardYawNoise,
+    outsideLateralBound,
+    sidewaysProjection,
+} from "./forward-reward";
 import { GO1_RESULT_LAYOUT as R } from "./go1-layout";
 import { GO1_TASK as task } from "./go1-task";
 import type { ControllerOptions, StandardWorld } from "./standard-controller";
@@ -96,6 +105,9 @@ function sensors(rows: Float32Array) {
     });
     return {
         imu,
+        position: add(read(1, BODY_LAYOUT.position), lever(1, [0, 0, 0])),
+        heading: rotate(q(1), [1, 0, 0]),
+        originVelocity: velocity(1, lever(1, [0, 0, 0])),
         local,
         feet,
         joints,
@@ -211,8 +223,15 @@ export function* controlStandardGo1(
         const z = task.reset.translation * signed();
         const [tx, tz] = options.point ?? [x, z];
         const translation = [tx, 0, tz];
-        const sampledHalf = task.reset.halfYaw * signed();
-        const half = options.heading === undefined ? sampledHalf : -options.heading / 2,
+        const forward = policy.forwardReward;
+        const courseHeading = options.heading ?? forward?.heading ?? 0;
+        const axis = forward && forwardAxis({ heading: courseHeading });
+        const sampledHalf = (forward ? forwardYawNoise / 2 : task.reset.halfYaw) * signed();
+        const half = forward
+                ? sampledHalf - courseHeading / 2
+                : options.heading === undefined
+                  ? sampledHalf
+                  : -options.heading / 2,
             s = Math.sin(half),
             c = Math.cos(half);
         const yaw = [0, s, 0, c];
@@ -253,6 +272,9 @@ export function* controlStandardGo1(
         let contact = [0, 0, 0, 0],
             air = [0, 0, 0, 0],
             peak = [0, 0, 0, 0];
+        let start = [tx, 0, tz];
+        const sideways = (s: Sensors) =>
+            axis ? sidewaysProjection(axis, s.position[0] - start[0], s.position[2] - start[2]) : 0;
         const observe = (s: Sensors, force: number[], acceleration: number[]) => {
             const clean = [...s.linear, ...s.gyro, ...s.gravity, ...s.error, ...s.rates];
             const actor = Float32Array.from([
@@ -271,7 +293,7 @@ export function* controlStandardGo1(
                             signed(),
                 ),
                 ...last,
-                ...command,
+                ...(forward ? courseCommand(s.heading, courseHeading, sideways(s)) : command),
             ]);
             const critic = Float32Array.from([
                 ...actor,
@@ -295,6 +317,7 @@ export function* controlStandardGo1(
         };
         reset();
         let before = sensors(rows());
+        start = before.position;
         const first = observe(
             before,
             Array(12).fill(0),
@@ -333,7 +356,8 @@ export function* controlStandardGo1(
                 ),
             );
             const final = observe(now, force, acceleration);
-            const done = now.up[2] < 0;
+            const fallen = now.up[2] < 0;
+            const done = fallen || outsideLateralBound(forward, sideways(now));
             if (!passive && options.continuous && options.passiveOnTermination && done) {
                 releaseGo1Armature(world, entities);
                 enableGo1LimpContacts(world, entities);
@@ -399,7 +423,13 @@ export function* controlStandardGo1(
                         }),
                     ),
             ].map((x) => scoring.dt * x);
-            const reward = clamp(sum(terms), 0, scoring.cap);
+            const reward = axis
+                ? forwardReward(
+                      forwardProjection(axis, now.originVelocity[0], now.originVelocity[2]),
+                      !fallen,
+                      action,
+                  )
+                : clamp(sum(terms), 0, scoring.cap);
             observation = done || truncated ? first : final;
             const base = body.length + action.length;
             const frame = new Float32Array(base + R.stride);

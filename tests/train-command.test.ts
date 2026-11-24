@@ -57,6 +57,25 @@ for (const [task, observations, actions, schedule] of [
     });
 }
 
+test("forward training passes its lateral bound to the task without changing its schedule", async () => {
+    const out = await mkdtemp(join(tmpdir(), "train-forward-"));
+    const stop = new Error("stop after backend creation");
+    try {
+        await expect(
+            trainCommand(
+                ["go1", "--reward", "forward", "--lateral-bound", "0.72", "--out", out],
+                (options) => {
+                    expect(options.forwardReward).toEqual({ lateralBound: 0.72 });
+                    expect(options.schedule).toBe(GO1_SCHEDULE);
+                    throw stop;
+                },
+            ),
+        ).rejects.toBe(stop);
+    } finally {
+        await rm(out, { recursive: true, force: true });
+    }
+});
+
 test("Ant training uses the race scale and the body's own time", async () => {
     const out = await mkdtemp(join(tmpdir(), "train-ant-scale-"));
     const stop = new Error("stop after backend creation");

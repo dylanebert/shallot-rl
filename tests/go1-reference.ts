@@ -2,6 +2,9 @@
 // at d59156e0. Use the translated geometry but do not run a CPU physics step.
 import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics";
 
+import type { ForwardReward } from "../src/forward-reward";
+import { forwardReference } from "./forward-reference";
+
 const model = go1Model();
 const home = [0.1, 0.9, -1.8, -0.1, 0.9, -1.8, 0.1, 0.9, -1.8, -0.1, 0.9, -1.8];
 type Vec = ArrayLike<number>;
@@ -39,7 +42,12 @@ export class JoystickReference {
     private contact = [0, 0, 0, 0];
     private last = Array<number>(12).fill(0);
     private steps = 0;
-    constructor(seed: number, world: number) {
+    private start?: number[];
+    constructor(
+        seed: number,
+        world: number,
+        private readonly forward?: ForwardReward,
+    ) {
         this.rng = hash(seed ^ hash(world));
     }
     private uniform() {
@@ -61,11 +69,12 @@ export class JoystickReference {
         this.contact.fill(0);
         this.last.fill(0);
         this.steps = 0;
+        this.start = undefined;
         for (let i = 0; i < 33; i++) this.uniform(); // initial observation
     }
     step(before: Float32Array, after: Float32Array, action: number[], elapsed = this.steps) {
-        const pre = sensors(before),
-            now = sensors(after);
+        const pre = go1Sensors(before),
+            now = go1Sensors(after);
         const contacts = now.sites.map(([x, y, z]) =>
             Number(
                 Math.hypot(
@@ -104,12 +113,25 @@ export class JoystickReference {
         const relative = sub(now.angle, home);
         const clean = [...now.local, ...now.gyro, ...now.gravity, ...relative, ...now.speed];
         const scales = [0.1, 0.2, 0.05, 0.03, 1.5];
+        this.start ??= pre.origin;
+        const fallen = now.up[2] < 0;
+        const course =
+            this.forward &&
+            forwardReference(
+                this.forward,
+                this.start,
+                now.origin,
+                rotate(now.quat, [1, 0, 0]),
+                now.originVelocity,
+                !fallen,
+                action,
+            );
         const policy = [
             ...clean.map(
                 (x, i) => x + scales[i < 9 ? Math.floor(i / 3) : i < 21 ? 3 : 4] * this.signed(),
             ),
             ...this.last,
-            ...this.command,
+            ...(course?.command ?? this.command),
         ];
         const value = [
             ...policy,
@@ -129,7 +151,7 @@ export class JoystickReference {
             0,
             0,
         ];
-        const terminated = Number(now.up[2] < 0);
+        const terminated = Number(fallen || course?.outside === true);
         this.steps = elapsed + 1;
         const truncated = Number(this.steps >= 1200 && !terminated);
         const cmdNorm = Math.hypot(...this.command);
@@ -175,11 +197,18 @@ export class JoystickReference {
         }
         if (due || terminated) this.wait = this.timer();
         if (terminated || truncated) this.steps = 0;
-        return { policy, value, terms, reward: limit(sum(terms), 0, 10000), terminated, truncated };
+        return {
+            policy,
+            value,
+            terms,
+            reward: course?.reward ?? limit(sum(terms), 0, 10000),
+            terminated,
+            truncated,
+        };
     }
 }
 
-function sensors(rows: Float32Array) {
+export function go1Sensors(rows: Float32Array) {
     const read = (b: number, l: number, n = 3) =>
         rows.subarray(b * BODY_LAYOUT.stride + l, b * BODY_LAYOUT.stride + l + n);
     const q = (b: number) => read(b, BODY_LAYOUT.rotation, 4);
@@ -214,6 +243,9 @@ function sensors(rows: Float32Array) {
     const sites = calves.map((b) => add(read(b, BODY_LAYOUT.position), lever(b, foot)));
     return {
         quat,
+        facing: rotate(quat, [1, 0, 0]),
+        origin: add(read(1, BODY_LAYOUT.position), lever(1, [0, 0, 0])),
+        originVelocity: velocity(1, [0, 0, 0]),
         imuVelocity,
         angle,
         speed,

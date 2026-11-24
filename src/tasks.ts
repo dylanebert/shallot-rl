@@ -1,8 +1,9 @@
 export { ANT_PPO_SHAPE, ANT_RESULT_LAYOUT, antTask } from "./ant-task";
-export { BERKELEY_RESULT, BERKELEY_TASK } from "./berkeley-task";
+export { BERKELEY_RESULT, BERKELEY_TASK, berkeleyTask } from "./berkeley-task";
 export { CARTPOLE_RANDOM, CARTPOLE_RESULT_LAYOUT, CARTPOLE_TASK } from "./cartpole-task";
+export { type ForwardReward, forwardParameters } from "./forward-reward";
 export { GO1_HISTORY_LAYOUT, GO1_RESULT_LAYOUT } from "./go1-layout";
-export { GO1_TASK } from "./go1-task";
+export { GO1_TASK, go1Task } from "./go1-task";
 export { HUMANOID_RESULT, HUMANOID_TASK } from "./humanoid-task";
 export * from "./op3-task";
 export {

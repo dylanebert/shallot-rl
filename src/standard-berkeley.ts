@@ -29,6 +29,15 @@ import {
 } from "@dylanebert/shallot-gpu-physics/rows";
 import { BERKELEY_TASK as p, BERKELEY_RESULT as R } from "./berkeley-task";
 import type { CPUPolicy } from "./cpu-policy";
+import {
+    courseCommand,
+    forwardAxis,
+    forwardProjection,
+    forwardReward,
+    forwardYawNoise,
+    outsideLateralBound,
+    sidewaysProjection,
+} from "./forward-reward";
 import type { ControllerOptions, StandardWorld } from "./standard-controller";
 
 type V = [number, number, number];
@@ -175,6 +184,9 @@ export function* controlStandardBerkeley(
             gravity: rotate(inverse, [0, -1, 0]),
             spin: zup(root.w),
             height: root.origin[1],
+            origin: root.origin,
+            facing: rotate(root.q, [1, 0, 0]),
+            originVelocity: sub(root.v, cross(root.w, root.center)),
             angles,
             rates,
             feet,
@@ -205,6 +217,12 @@ export function* controlStandardBerkeley(
             air = [0, 0],
             peak = [0, 0],
             contact = [false, false];
+        const forward = policy.forwardReward;
+        const courseHeading = options.heading ?? forward?.heading ?? 0;
+        const axis = forward && forwardAxis({ heading: courseHeading });
+        let start: V = [0, 0, 0];
+        const sideways = (s: ReturnType<typeof sensors>) =>
+            axis ? sidewaysProjection(axis, s.origin[0] - start[0], s.origin[2] - start[2]) : 0;
         const observe = (s: ReturnType<typeof sensors>, accel: V, force: number[]) => {
             const noisy = (xs: readonly number[], range: number) =>
                 xs.map((x) => x + uniform(-range, range));
@@ -213,7 +231,7 @@ export function* controlStandardBerkeley(
                 ...noisy(s.local, p.noise.linear),
                 ...noisy(s.gyro, p.noise.gyro),
                 ...noisy(s.gravity, p.noise.gravity),
-                ...cmd,
+                ...(forward ? courseCommand(s.facing, courseHeading, sideways(s)) : cmd),
                 ...error.map((x, i) => x + uniform(-p.noise.angle[i % 6], p.noise.angle[i % 6])),
                 ...noisy(s.rates, p.noise.rate),
                 ...last,
@@ -244,10 +262,15 @@ export function* controlStandardBerkeley(
             const z = uniform(-translation, translation);
             const [tx, tz] = options.point ?? [x, z];
             const origin = add(p.root, [tx, 0, tz]);
-            const yaw = 2 * uniform(-halfYaw, halfYaw);
+            const yaw = forward
+                ? uniform(-forwardYawNoise, forwardYawNoise) - courseHeading
+                : 2 * uniform(-halfYaw, halfYaw);
             const root = qmul(
                 p.rootRotation,
-                axisAngle([0, 0, 1], options.heading === undefined ? yaw : -options.heading),
+                axisAngle(
+                    [0, 0, 1],
+                    forward || options.heading === undefined ? yaw : -options.heading,
+                ),
             );
             const model = berkeleyModel(
                 p.joints.map((j) => j.home * uniform(poseScale[0], poseScale[1])),
@@ -283,6 +306,7 @@ export function* controlStandardBerkeley(
             step = 0;
             const state = sample();
             const s = sensors(state);
+            start = s.origin;
             const accel = rotate(conjugate(state[1].q), [0, l.gravity, 0]);
             return { s, ...observe(s, accel, Array(n).fill(0)) };
         };
@@ -320,11 +344,12 @@ export function* controlStandardBerkeley(
             yield;
             const state = sample();
             const s = sensors(state);
-            const ended =
+            const fallen =
                 s.gravity[2] > 0 ||
                 ![s.height, ...s.angles, ...s.rates, ...s.spin, ...s.imu, ...s.gravity].every(
                     Number.isFinite,
                 );
+            const ended = fallen || outsideLateralBound(forward, sideways(s));
             const frameStep = ++step;
             const truncated = !ended && step === p.episodeSteps;
             const r = p.reward;
@@ -390,7 +415,15 @@ export function* controlStandardBerkeley(
             const scaled = Object.values(r.weights).map((w, i) =>
                 w === 0 ? 0 : w * raw[i] * r.dt,
             );
-            const reward = Math.fround(clamp(sum(scaled), 0, r.cap));
+            const reward = Math.fround(
+                axis
+                    ? forwardReward(
+                          forwardProjection(axis, s.originVelocity[0], s.originVelocity[2]),
+                          !fallen,
+                          action,
+                      )
+                    : clamp(sum(scaled), 0, r.cap),
+            );
             const accel = rotate(
                 conjugate(state[1].q),
                 add([0, l.gravity, 0], sub(s.imu, live.s.imu).map((x) => x / p.dt) as V),

@@ -30,7 +30,9 @@ export const OP3_RESULT = {
 } as const;
 
 /** Playground Op3Joystick at d59156e0, with the port's 60 Hz step. */
-export function op3Task(scale = 1) {
+import type { ForwardReward } from "./forward-reward";
+
+export function op3Task(scale = 1, forwardReward?: ForwardReward) {
     const f = op3Scale(scale);
     const model = op3Model(scale);
     const hz = 60;
@@ -55,6 +57,7 @@ export function op3Task(scale = 1) {
         // Native-unit amplitudes; velocity channels multiply these by their race-scale units.
         noise: 0.05,
         observationClip: 100,
+        ...(forwardReward === undefined ? {} : { forwardReward }),
         fall: { up: 0.85, height: 0.21 * f.length },
         floor: { halfExtent: OP3_GROUND_HALF_EXTENT * f.length, bottomDepth: 2 * f.length },
         physics: { ...BODY_LAYOUT, bodyCount: model.length + 1 },

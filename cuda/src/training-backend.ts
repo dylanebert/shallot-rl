@@ -157,6 +157,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({
     shape,
     schedule,
     scale,
+    forwardReward,
 }) => {
     if (
         task !== "go1" &&
@@ -209,7 +210,15 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         "berkeley-humanoid": CudaBerkeleyTask,
     }[task];
     const environment = (count: number) =>
-        task === "ant" || task === "op3" ? new Environment(count, scale) : new Environment(count);
+        task === "op3"
+            ? new CudaOp3Task(count, scale, forwardReward)
+            : task === "go1"
+              ? new CudaGo1Task(count, 0, forwardReward)
+              : task === "berkeley-humanoid"
+                ? new CudaBerkeleyTask(count, forwardReward)
+                : task === "ant"
+                  ? new CudaAntTask(count, scale)
+                  : new Environment(count);
     const env = environment(worlds);
     const evalTask = environment(128);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);

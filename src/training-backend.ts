@@ -6,6 +6,7 @@ export interface TrainingBackendOptions {
     seed: number;
     task: string;
     scale?: number;
+    forwardReward?: import("./forward-reward").ForwardReward;
     schedule: TrainingSchedule;
     shape: PPOShape;
 }

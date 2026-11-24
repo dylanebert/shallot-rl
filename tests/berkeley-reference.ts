@@ -60,6 +60,9 @@ export function berkeleyPushDue(step: number, interval: number) {
     return step % interval === 0;
 }
 
+import type { ForwardReward } from "../src/forward-reward";
+import { forwardReference } from "./forward-reference";
+
 const home = [
     -0.071, 0.103, -0.463, 0.983, -0.35, 0.126, 0.071, -0.103, -0.463, 0.983, -0.35, -0.126,
 ];
@@ -101,7 +104,7 @@ export function berkeleySensors(
     rows: Float32Array,
     previousImu: Vec | undefined,
     forces: readonly number[],
-): BerkeleySample & { imu: Vec } {
+): BerkeleySample & { imu: Vec; origin: Vec; facing: Vec } {
     const row = (body: number, offset: number) => body * BODY_LAYOUT.stride + offset;
     const vector = (body: number, lane: number): Vec => {
         const i = row(body, lane);
@@ -120,6 +123,8 @@ export function berkeleySensors(
     const footBodies = [7, 13];
     return {
         imu,
+        origin: add(com(1), lever(1)),
+        facing: rotate(rotation(1), [1, 0, 0]),
         localVelocity: rotate(q, imu),
         gyro: rotate(q, angular(1)),
         gravity: rotate(q, [0, -1, 0]),
@@ -179,12 +184,35 @@ function desiredHeight(phase: number) {
 
 /** Noise is in observation order: one signed unit draw per noisy lane. */
 export function berkeleyReference(
-    s: BerkeleySample,
+    s: BerkeleySample & { origin?: Vec; facing?: Vec },
     h: BerkeleyHistory,
     action: readonly number[],
     noise: readonly number[],
     steps: number,
+    forward?: ForwardReward,
+    start?: Vec,
 ) {
+    const fallen =
+        s.gravity[2] > 0 ||
+        [
+            ...s.angles,
+            ...s.rates,
+            s.height,
+            ...s.globalVelocity,
+            ...s.globalAngularVelocity,
+            ...s.gravity,
+        ].some(Number.isNaN);
+    const course =
+        forward &&
+        forwardReference(
+            forward,
+            start!,
+            s.origin!,
+            s.facing!,
+            [s.globalVelocity[0], s.globalVelocity[2], -s.globalVelocity[1]],
+            !fallen,
+            action,
+        );
     const air = feet((k) => h.air[k] + 1 / 60);
     const peak = feet((k) => Math.max(h.peak[k], s.footHeight[k]));
     const first = feet((k) => h.air[k] > 0 && (s.contact[k] || h.contact[k]));
@@ -193,7 +221,7 @@ export function berkeleyReference(
         ...s.localVelocity.map((x, i) => x + noise[i] * 0.1),
         ...s.gyro.map((x, i) => x + noise[3 + i] * 0.2),
         ...s.gravity.map((x, i) => x + noise[6 + i] * 0.05),
-        ...h.command,
+        ...(course?.command ?? h.command),
         ...error.map((x, i) => x + noise[9 + i] * noiseScale[i % 6]),
         ...s.rates.map((x, i) => x + noise[21 + i] * 1.5),
         ...h.lastAction,
@@ -215,16 +243,7 @@ export function berkeleyReference(
         ...s.footVelocity.flat(),
         ...air,
     ];
-    const done =
-        s.gravity[2] > 0 ||
-        [
-            ...s.angles,
-            ...s.rates,
-            s.height,
-            ...s.globalVelocity,
-            ...s.globalAngularVelocity,
-            ...s.gravity,
-        ].some(Number.isNaN);
+    const done = fallen || course?.outside === true;
     const commandLength = Math.hypot(...h.command);
     const raw = [
         Math.exp(-square(h.command.slice(0, 2).map((x, i) => x - s.localVelocity[i])) / 0.5),
@@ -273,7 +292,7 @@ export function berkeleyReference(
         raw,
         terms,
         // Unlike Playground's clip, CUDA's fmin/fmax clamp maps a NaN total to zero.
-        reward: Number.isNaN(total) ? 0 : clamp(total, 0, 10000),
+        reward: course?.reward ?? (Number.isNaN(total) ? 0 : clamp(total, 0, 10000)),
         terminated: done,
         truncated: !done && steps === 1200,
         nextAir: feet((k) => (s.contact[k] ? 0 : air[k])),

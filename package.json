@@ -32,7 +32,8 @@
         "tests/reference.ts",
         "tests/go1-backend.ts",
         "tests/go1-distribution.ts",
-        "tests/go1-reference.ts"
+        "tests/go1-reference.ts",
+        "tests/forward-reference.ts"
     ],
     "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test" },
     "peerDependencies": { "@dylanebert/shallot": "^0.10.3" },

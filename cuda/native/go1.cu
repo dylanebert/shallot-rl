@@ -103,6 +103,7 @@ napi_value writeTargets(napi_env env, napi_callback_info info) {
     check(cudaGetLastError());
     return args[1];
 }
+#include "forward-reward.cuh"
 #include "go1-task.cuh"
 #include "go1-binding.cuh"
 #include "cartpole-task.cuh"

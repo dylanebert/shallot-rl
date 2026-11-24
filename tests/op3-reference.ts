@@ -1,6 +1,8 @@
 import { conjugate, qmul, rotate, twistAngle } from "@dylanebert/shallot-gpu-physics/rows";
 import { OP3_FRAME, type op3Task } from "../src/op3-task";
 
+import { forwardReference } from "./forward-reference";
+
 type Task = ReturnType<typeof op3Task>;
 type V = readonly number[];
 export interface Op3Sample {
@@ -11,6 +13,8 @@ export interface Op3Sample {
     globalVelocity: V;
     globalSpin: V;
     height: number;
+    origin?: V;
+    facing?: V;
     angles: V;
     rates: V;
     forces: V;
@@ -23,6 +27,7 @@ export interface Op3History {
     observation: V;
     commandAge: number;
     episodeAge: number;
+    start?: V;
 }
 const sq = (x: number) => x * x;
 const sum = (x: V) => x.reduce((a, b) => a + b, 0);
@@ -62,6 +67,8 @@ export function op3BodySample(p: Task, rows: Float32Array) {
                 gyro: rotate(conjugate(q(1)), spin(1) as Triple),
                 gravity: zup(rotate(q(1), [0, 0, 1])),
                 height: point(1, [0, 0, 0])[1],
+                origin: point(1, [0, 0, 0]),
+                facing: rotate(q(1), [1, 0, 0]),
                 localVelocity: rotate(conjugate(q(1)), v),
                 globalVelocity: zup(v),
                 globalSpin: zup(spin(1)),
@@ -97,15 +104,28 @@ export function op3BodySample(p: Task, rows: Float32Array) {
 
 /** Float64 transcription of Op3Joystick._get_obs, _get_reward and _get_termination. */
 export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, uniformNoise: V) {
+    const fallen = s.height < p.fall.height || s.gravity[2] < p.fall.up;
+    const course =
+        p.forwardReward &&
+        forwardReference(
+            p.forwardReward,
+            h.start!,
+            s.origin!,
+            s.facing!,
+            [s.globalVelocity[0], s.globalVelocity[2], -s.globalVelocity[1]],
+            !fallen,
+            action,
+        );
     const frame = [
         ...s.gyro,
         ...s.gravity,
-        ...h.command,
+        ...(course?.command ?? h.command),
         ...s.angles.map((q, i) => q - p.joints[i].home),
         ...h.last,
     ];
     const observation = [
         ...frame.map((v, i) => {
+            if (course && i >= 6 && i < 9) return v;
             const [linear, , angular] = p.reward.commandUnits;
             const units = [angular, angular, angular, 1, 1, 1, linear, linear, angular];
             const unit = units[i] ?? 1;
@@ -115,8 +135,8 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
         ...h.observation.slice(0, 2 * OP3_FRAME),
     ];
     const terminated =
-        s.height < p.fall.height ||
-        s.gravity[2] < p.fall.up ||
+        fallen ||
+        course?.outside === true ||
         s.angles.some((q) => q < -p.controlBound || q > p.controlBound);
     const r = p.reward;
     const raw = {
@@ -154,7 +174,7 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
         observation,
         raw,
         scaled,
-        reward: Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)),
+        reward: course?.reward ?? Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)),
         terminated,
         truncated: h.episodeAge + 1 >= p.episodeSteps && !terminated,
     };

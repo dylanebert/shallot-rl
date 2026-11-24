@@ -1,3 +1,4 @@
+import type { ForwardReward } from "./forward-reward";
 import { saturatedTanh, swishProductCPU } from "./math";
 import { type PPOShape, ppoLayout } from "./ppo";
 
@@ -9,6 +10,7 @@ export class CPUPolicy {
         readonly shape: PPOShape,
         values: Float32Array,
         readonly scale = 1,
+        readonly forwardReward?: ForwardReward,
     ) {
         if (!Number.isFinite(scale) || scale <= 0) throw new Error("Invalid checkpoint scale");
         if (
@@ -72,5 +74,10 @@ export async function loadPolicy(path: string): Promise<CPUPolicy> {
     if (metadata.format !== "shallot-ppo-1") throw new Error("Unsupported checkpoint");
     const bytes = await Bun.file(`${base}.bin`).arrayBuffer();
     if (bytes.byteLength !== metadata.bytes + 16) throw new Error("Checkpoint size mismatch");
-    return new CPUPolicy(metadata.shape, new Float32Array(bytes), metadata.scale);
+    return new CPUPolicy(
+        metadata.shape,
+        new Float32Array(bytes),
+        metadata.scale,
+        metadata.forwardReward,
+    );
 }

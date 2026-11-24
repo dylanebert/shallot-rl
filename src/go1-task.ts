@@ -9,6 +9,12 @@ const model = go1Model();
 const controlHz = 60;
 
 /** Parameters of the flat Go1 joystick task, in the translated y-up scene. */
+import type { ForwardReward } from "./forward-reward";
+
+export function go1Task(forwardReward?: ForwardReward) {
+    return { ...GO1_TASK, ...(forwardReward === undefined ? {} : { forwardReward }) };
+}
+
 export const GO1_TASK = {
     command: {
         range: [1.5, 0.8, 1.2],

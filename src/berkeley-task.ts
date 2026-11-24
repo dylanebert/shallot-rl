@@ -32,6 +32,12 @@ export const BERKELEY_RESULT = {
 } as const;
 
 /** Flat-terrain joystick parameters from Playground d59156e0, at native scale. */
+import type { ForwardReward } from "./forward-reward";
+
+export function berkeleyTask(forwardReward?: ForwardReward) {
+    return { ...BERKELEY_TASK, ...(forwardReward === undefined ? {} : { forwardReward }) };
+}
+
 export const BERKELEY_TASK = {
     hz,
     dt: 1 / hz,
