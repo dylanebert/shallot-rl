@@ -27,8 +27,12 @@ export function forwardParameters(options?: ForwardReward) {
 export function forwardReward(speed: number, healthy: boolean, action: ArrayLike<number>) {
     let effort = 0;
     for (let i = 0; i < action.length; i++) effort += action[i] ** 2;
+    // A failed sensor may leave no measurable velocity on the terminal frame.
+    const measured = Number.isFinite(speed) ? speed : 0;
     return (
-        speed * ant.surviveReward + Number(healthy) * ant.surviveReward - ant.controlWeight * effort
+        measured * ant.surviveReward +
+        Number(healthy) * ant.surviveReward -
+        ant.controlWeight * effort
     );
 }
 

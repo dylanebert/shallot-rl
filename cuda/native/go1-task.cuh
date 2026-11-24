@@ -11,7 +11,7 @@ constexpr int cachedWords = observations + valueObservations;
 
 struct History {
     uint32_t rng, wait, steps, fresh;
-    float command[4], previousVelocity[4], previousResidual[3], action[12], force[12], pad;
+    float command[3], startX, previousVelocity[4], previousResidual[3], action[12], force[12], startZ;
     float contact[4], air[4], peak[4];
 };
 struct ResetPose {
@@ -192,7 +192,7 @@ __global__ void initialize(TaskBuffers b, uint32_t seed) {
         const auto &q = pose.rotation;
         const auto pos = translation + rotate(yaw, vec<float>(pose.position));
         const auto rot = multiply(yaw, {float(q[0]), float(q[1]), float(q[2]), float(q[3])});
-        if (p.forward.enabled && k + 1 == int(p.torso)) { h.command[3] = pos.x; h.pad = pos.z; }
+        if (p.forward.enabled && k + 1 == int(p.torso)) { h.startX = pos.x; h.startZ = pos.z; }
         const auto center = pos + rotate(rot, vec<float>(pose.center));
         states[resetVec4s * k] = word(pos);
         states[resetVec4s * k + 1] = rot;
@@ -264,7 +264,7 @@ __device__ void observe(World w, History &h, const float *angles, const float *r
         const double heading = atan2(facing.z, facing.x) - w.p.forward.heading;
         policy[45] = float(cos(heading));
         policy[46] = float(sin(heading));
-        policy[47] = float(w.p.forward.sideways(pos.x, pos.z, h.command[3], h.pad));
+        policy[47] = float(w.p.forward.sideways(pos.x, pos.z, h.startX, h.startZ));
     }
     for (int k = 0; k < targetCount; k++) {
         policy[9 + k] = value[63 + k] = angles[k] - float(w.p.joint[k].home);
@@ -326,7 +326,7 @@ __global__ void transition(TaskBuffers b) {
     const float length = sqrtf(dot(cmd, cmd));
     const bool fallen = up.z < 0;
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
-    const bool done = fallen || p.forward.outside(p.forward.sideways(pos.x, pos.z, h.command[3], h.pad));
+    const bool done = fallen || p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ));
     const bool moving = length > float(p.moving);
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;

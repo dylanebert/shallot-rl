@@ -14,11 +14,11 @@ export function forwardReference(
         z = Math.sin(axis);
     const lateral = (origin[2] - start[2]) * x - (origin[0] - start[0]) * z;
     const relative = Math.atan2(facing[2], facing[0]) - axis;
+    const forward = velocity[0] * x + velocity[2] * z;
     return {
         command: [Math.cos(relative), Math.sin(relative), lateral],
         reward:
-            (velocity[0] * x +
-                velocity[2] * z +
+            ((Number.isFinite(forward) ? forward : 0) +
                 Number(healthy) -
                 0.5 * action.reduce((s, a) => s + a * a, 0)) /
             3,

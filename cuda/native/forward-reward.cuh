@@ -7,6 +7,7 @@ struct ForwardReward {
     }
     __device__ bool outside(double offset) const { return enabled && bound >= 0 && fabs(offset) > bound; }
     __device__ double score(double x, double z, bool healthy, double effort) const {
-        return weight * (axisX * x + axisZ * z + double(healthy)) - controlWeight * effort;
+        const double speed = axisX * x + axisZ * z;
+        return weight * ((isfinite(speed) ? speed : 0) + double(healthy)) - controlWeight * effort;
     }
 };

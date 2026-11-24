@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { berkeleyReference, berkeleySensors } from "../../tests/berkeley-reference";
 import { go1Sensors, JoystickReference } from "../../tests/go1-reference";
 import { op3BodySample, op3Reference } from "../../tests/op3-reference";
@@ -7,6 +8,27 @@ import { CudaGo1Task } from "../src/go1-task";
 import { CudaOp3Task } from "../src/op3-task";
 
 const forward = { heading: 0.7, lateralBound: 0 };
+
+test("Berkeley's forward reward drops the bonus and invalid speed on a sensor failure", () => {
+    const task = new CudaBerkeleyTask(1, {});
+    try {
+        task.reset(42);
+        const action = new Float32Array(task.actionWidth);
+        action[0] = 0.5;
+        task.setActions(action);
+        task.physics.writeBodies(
+            BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity,
+            Float32Array.of(NaN),
+        );
+        task.evaluateBodies();
+        const words = task.readResults();
+        const values = new Float32Array(words.buffer, words.byteOffset, words.length);
+        expect(words[task.resultLayout.terminated]).toBe(1);
+        expect(values[task.resultLayout.reward]).toBeCloseTo(-0.25 / 6, 7);
+    } finally {
+        task.dispose();
+    }
+});
 
 test.each(["go1", "op3", "berkeley"] as const)(
     "%s CUDA forward transition agrees with the float64 course reference",
@@ -34,7 +56,10 @@ test.each(["go1", "op3", "berkeley"] as const)(
             const s = berkeleySensors(rows, undefined, []);
             return { origin: s.origin, facing: s.facing, healthy: s.gravity[2] <= 0 };
         };
-        const read = () => (task instanceof CudaGo1Task ? task.readResult() : task.readResults());
+        const read = () => {
+            const words = task instanceof CudaGo1Task ? task.readResult() : task.readResults();
+            return new Float32Array(words.buffer, words.byteOffset, words.length);
+        };
         try {
             task.reset(42);
             const before = task.readBodies();

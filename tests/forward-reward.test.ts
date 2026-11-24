@@ -36,6 +36,10 @@ test("forward score subtracts squared actions without clamping", () => {
     expect(forwardReward(0, false, [0.5, -0.75])).toBeCloseTo(-0.8125 / 6, 12);
 });
 
+test("invalid velocity on a fallen body cannot send a NaN reward to the learner", () => {
+    expect(forwardReward(Number.NaN, false, [0.5])).toBeCloseTo(-0.25 / 6, 12);
+});
+
 test("course command encodes relative heading and signed lateral world meters", () => {
     const lateral = sidewaysProjection(axis, 2, -1);
     const command = courseCommand([0, 0, 1], heading, lateral);
