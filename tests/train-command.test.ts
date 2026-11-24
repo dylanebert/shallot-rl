@@ -132,6 +132,7 @@ test("train command rejects unknown tasks, removed options and invalid flags bef
         [["go1", "--seed", "-1"], "Invalid --seed"],
         [["go1", "--seed", "4294967296"], "Seed must fit u32"],
         [["cartpole", "--iterations", "91"], "Iterations must be at most 90"],
+        [["go1", "--checkpoint-every", "0"], "Invalid --checkpoint-every"],
         [["go1", "--threshold", "NaN"], "Threshold must be between zero and one"],
     ] as const) {
         await expect(

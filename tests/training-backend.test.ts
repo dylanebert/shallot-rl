@@ -10,7 +10,7 @@ import { CARTPOLE } from "../src/task";
 import { train } from "../src/train";
 import type { TrainingBackend } from "../src/training-backend";
 
-async function checkTrainingBackend(forwardReward?: ForwardReward) {
+async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEvery?: number) {
     const out = await mkdtemp(join(tmpdir(), "training-backend-"));
     const events: string[] = [];
     let time = 0;
@@ -52,6 +52,7 @@ async function checkTrainingBackend(forwardReward?: ForwardReward) {
     }
     try {
         await train(3, out, 1, CARTPOLE, 3, schedule, {
+            checkpointEvery,
             taskName: forwardReward ? "go1" : "cartpole",
             forwardReward,
             create(options): TrainingBackend {
@@ -113,14 +114,10 @@ async function checkTrainingBackend(forwardReward?: ForwardReward) {
             "evaluate:0",
             "synchronize",
             "now",
-            "now",
-            "rollout",
-            "learn",
-            "now",
-            "losses",
-            "drain",
-            reset(1),
-            ...[2, 3].flatMap((epoch) => [
+            ...(checkpointEvery === undefined
+                ? ["now", "rollout", "learn", "now", "losses", "drain", reset(1)]
+                : []),
+            ...(checkpointEvery === undefined ? [2, 3] : [1, 2, 3]).flatMap((epoch) => [
                 "now",
                 "rollout",
                 "learn",
@@ -130,7 +127,7 @@ async function checkTrainingBackend(forwardReward?: ForwardReward) {
                 reset(epoch),
                 "checkpoint",
                 "now",
-                `evaluate:${epoch - 1}`,
+                `evaluate:${checkpointEvery === undefined ? epoch - 1 : epoch}`,
                 "synchronize",
                 "now",
             ]),
@@ -152,16 +149,30 @@ async function checkTrainingBackend(forwardReward?: ForwardReward) {
                 .split("\n")
                 .map((line) => JSON.parse(line));
         const evaluations = await rows("evaluations.jsonl");
-        expect(evaluations.map(({ steps, wallSeconds }) => [steps, wallSeconds])).toEqual([
-            [0, 1],
-            [8, 2.02],
-            [12, 3.03],
-        ]);
-        expect((await rows("metrics.jsonl")).map(({ loss }) => loss)).toEqual([1, 2, 2]);
+        expect(evaluations.map(({ steps, wallSeconds }) => [steps, wallSeconds])).toEqual(
+            checkpointEvery === undefined
+                ? [
+                      [0, 1],
+                      [8, 2.02],
+                      [12, 3.03],
+                  ]
+                : [
+                      [0, 1],
+                      [4, 2.01],
+                      [8, 3.02],
+                      [12, 4.03],
+                  ],
+        );
+        expect(await Bun.file(join(out, "checkpoint-4.bin")).exists()).toBe(
+            checkpointEvery !== undefined,
+        );
+        expect((await rows("metrics.jsonl")).map(({ loss }) => loss)).toEqual(
+            checkpointEvery === undefined ? [1, 2, 2] : [2, 2, 2],
+        );
         expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toEqual({
             firstThreshold: evaluations[1],
             endSteps: 12,
-            wallSeconds: 3.03,
+            wallSeconds: checkpointEvery === undefined ? 3.03 : 4.03,
         });
     } finally {
         log.mockRestore();
@@ -172,5 +183,8 @@ async function checkTrainingBackend(forwardReward?: ForwardReward) {
 
 test.each([undefined, { lateralBound: 0.72 }])(
     "train owns evaluation timing and file formats (forward: %j)",
-    checkTrainingBackend,
+    (forwardReward) => checkTrainingBackend(forwardReward),
 );
+
+test("step-based checkpoints evaluate without moving training resets", () =>
+    checkTrainingBackend(undefined, 3));

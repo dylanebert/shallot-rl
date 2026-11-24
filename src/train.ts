@@ -30,8 +30,10 @@ export async function train(
         create: TrainingBackendFactory;
         scale?: number;
         forwardReward?: ForwardReward;
+        checkpointEvery?: number;
     },
 ) {
+    const { checkpointEvery } = factory;
     const shape = schedule.shape ?? {
         ...PPO_DEFAULTS,
         observations: task.observations,
@@ -67,7 +69,14 @@ export async function train(
             configuration: {
                 ...shape,
                 numEnvs: schedule.worlds,
-                numEvals: 1 + Math.ceil(iterations / updatesPerEval),
+                numEvals:
+                    checkpointEvery === undefined
+                        ? 1 + Math.ceil(iterations / updatesPerEval)
+                        : 2 +
+                          Math.floor(
+                              ((iterations - 1) * samples) / Math.max(samples, checkpointEvery),
+                          ),
+                checkpointEvery,
                 numResetsPerEval: schedule.resetsPerEval,
                 requestedSteps: schedule.requestedSteps,
                 actualSteps: iterations * samples,
@@ -114,6 +123,7 @@ export async function train(
         writeSync(fd, await backend.drain());
     }
     let finalEvaluationWall = 0;
+    let evaluationIndex = 0;
     async function evaluate(index: number, reset?: () => void) {
         const trained = index !== 0;
         const { reward, wallSeconds, preparationSeconds } = await evaluationProgress({
@@ -156,7 +166,12 @@ export async function train(
             steps += samples;
             let losses: Record<string, number>;
             let evaluation: Record<string, number> = {};
-            const evaluating = update % updatesPerEval === 0 || update === iterations;
+            const evaluating =
+                update === iterations ||
+                (checkpointEvery === undefined
+                    ? update % updatesPerEval === 0
+                    : Math.floor(steps / checkpointEvery) >
+                      Math.floor((steps - samples) / checkpointEvery));
             // Reset after each Brax training epoch, keeping learner state.
             const reset =
                 update % schedule.updatesPerReset === 0
@@ -167,7 +182,7 @@ export async function train(
                           )
                     : undefined;
             if (evaluating) {
-                const reward = await evaluate(Math.ceil(update / updatesPerEval), reset);
+                const reward = await evaluate(++evaluationIndex, reset);
                 losses = reward.losses;
                 evaluation = {
                     "eval/episode_reward": reward.episodeReward,
@@ -231,6 +246,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             name !== "--out" &&
             name !== "--threshold" &&
             name !== "--iterations" &&
+            name !== "--checkpoint-every" &&
             !(name === "--scale" && supportsScale) &&
             !(supportsForward && (name === "--reward" || name === "--lateral-bound"))
         )
@@ -279,6 +295,9 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
                   ? GO1_SCHEDULE
                   : LEGACY_SCHEDULE;
     const iterations = integer("iterations", schedule.iterations);
+    const checkpointEvery = options.has("--checkpoint-every")
+        ? integer("checkpoint-every", 0)
+        : undefined;
     if (iterations > schedule.iterations)
         throw new Error(`Iterations must be at most ${schedule.iterations}`);
     const task =
@@ -304,7 +323,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         task,
         iterations,
         schedule,
-        { taskName: target, create: createBackend, scale, forwardReward },
+        { taskName: target, create: createBackend, scale, forwardReward, checkpointEvery },
     );
 }
 
