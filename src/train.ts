@@ -12,6 +12,7 @@ import type { TrainingBackendFactory } from "./training-backend";
 import {
     antSchedule,
     BERKELEY_SCHEDULE,
+    forwardSchedule,
     GO1_SCHEDULE,
     LEGACY_SCHEDULE,
     op3Schedule,
@@ -322,7 +323,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         Number.isNaN(threshold) ? undefined : threshold,
         task,
         iterations,
-        schedule,
+        forwardReward && "shape" in schedule ? forwardSchedule(schedule, scale) : schedule,
         { taskName: target, create: createBackend, scale, forwardReward, checkpointEvery },
     );
 }

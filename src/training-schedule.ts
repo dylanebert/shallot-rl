@@ -45,6 +45,15 @@ function joystickSchedule<
     return { ...config, updatesPerReset, iterations: resets * updatesPerReset };
 }
 
+function raceHorizon(scale: number, shape: { discounting: number; gaeLambda: number }) {
+    const power = 1 / Math.sqrt(scale);
+    return { discounting: shape.discounting ** power, gaeLambda: shape.gaeLambda ** power };
+}
+
+export function forwardSchedule(schedule: TrainingSchedule & { shape: PPOShape }, scale = 1) {
+    return { ...schedule, shape: { ...schedule.shape, ...raceHorizon(scale, ANT_PPO_SHAPE) } };
+}
+
 function raceSchedule(
     scale: number,
     config: {
@@ -62,8 +71,7 @@ function raceSchedule(
         requestedSteps: Math.round(config.requestedSteps * Math.max(1, time)),
         shape: {
             ...config.shape,
-            discounting: config.shape.discounting ** (1 / time),
-            gaeLambda: config.shape.gaeLambda ** (1 / time),
+            ...raceHorizon(scale, config.shape),
         },
     });
 }

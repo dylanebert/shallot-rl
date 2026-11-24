@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { trainCommand } from "../src/train";
-import { GO1_SCHEDULE, LEGACY_SCHEDULE, op3Schedule } from "../src/training-schedule";
+import {
+    BERKELEY_SCHEDULE,
+    GO1_SCHEDULE,
+    LEGACY_SCHEDULE,
+    op3Schedule,
+} from "../src/training-schedule";
 
 for (const [task, observations, actions, schedule] of [
     ["cartpole", 5, 1, LEGACY_SCHEDULE],
@@ -57,24 +62,45 @@ for (const [task, observations, actions, schedule] of [
     });
 }
 
-test("forward training passes its lateral bound to the task without changing its schedule", async () => {
-    const out = await mkdtemp(join(tmpdir(), "train-forward-"));
-    const stop = new Error("stop after backend creation");
-    try {
-        await expect(
-            trainCommand(
-                ["go1", "--reward", "forward", "--lateral-bound", "0.72", "--out", out],
-                (options) => {
-                    expect(options.forwardReward).toEqual({ lateralBound: 0.72 });
-                    expect(options.schedule).toBe(GO1_SCHEDULE);
-                    throw stop;
-                },
-            ),
-        ).rejects.toBe(stop);
-    } finally {
-        await rm(out, { recursive: true, force: true });
-    }
-});
+for (const [task, scale, schedule] of [
+    ["go1", 1, GO1_SCHEDULE],
+    ["op3", 1.83, op3Schedule(1.83, 1623)],
+    ["berkeley-humanoid", 1, BERKELEY_SCHEDULE],
+] as const) {
+    test(`${task} forward training uses Ant's horizon in body time`, async () => {
+        const out = await mkdtemp(join(tmpdir(), "train-forward-"));
+        const stop = new Error("stop after backend creation");
+        try {
+            await expect(
+                trainCommand(
+                    [
+                        task,
+                        ...(scale === 1 ? [] : ["--scale", String(scale)]),
+                        "--reward",
+                        "forward",
+                        "--lateral-bound",
+                        "0.72",
+                        "--out",
+                        out,
+                    ],
+                    (options) => {
+                        expect(options.forwardReward).toEqual({ lateralBound: 0.72 });
+                        const shape = {
+                            ...schedule.shape,
+                            discounting: 0.9899 ** (1 / Math.sqrt(scale)),
+                            gaeLambda: 0.98305 ** (1 / Math.sqrt(scale)),
+                        };
+                        expect(options.schedule).toEqual({ ...schedule, shape });
+                        expect(options.shape).toEqual(shape);
+                        throw stop;
+                    },
+                ),
+            ).rejects.toBe(stop);
+        } finally {
+            await rm(out, { recursive: true, force: true });
+        }
+    });
+}
 
 test("Ant training uses the race scale and the body's own time", async () => {
     const out = await mkdtemp(join(tmpdir(), "train-ant-scale-"));
