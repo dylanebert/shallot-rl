@@ -210,7 +210,7 @@ export function* controlStandardAnt(
         let steps = 0,
             total = 0;
         let passive = false;
-        const idle = new Float32Array(policy.shape.actions);
+        const idle = new Float32Array(p.actions);
         while (options.continuous || steps < p.episodeSteps) {
             const action = passive ? idle : policy.actions(observe(state));
             if (!passive) applyAntActions(world, entities, action, policy.scale);

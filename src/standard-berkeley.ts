@@ -286,7 +286,7 @@ export function* controlStandardBerkeley(
         };
         let live = reset(true);
         let passive = false;
-        const idle = new Float32Array(policy.shape.actions);
+        const idle = new Float32Array(n);
         for (let frame = 0; options.continuous || frame < p.episodeSteps; frame++) {
             const action = passive ? idle : policy.actions(live.obs);
             const angle = uniform(0, 2 * Math.PI);

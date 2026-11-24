@@ -205,7 +205,7 @@ export function* controlStandardOp3(
         let { state, observation } = reset();
         let total = 0;
         let passive = false;
-        const idle = new Float32Array(policy.shape.actions);
+        const idle = new Float32Array(OP3_ACTIONS);
         for (let frame = 0; options.continuous || frame < p.episodeSteps; ++frame) {
             const action = passive ? idle : policy.actions(observation);
             const target = Float32Array.from(action, (a, i) =>

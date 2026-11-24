@@ -302,7 +302,7 @@ export function* controlStandardGo1(
             total = 0,
             steps = 0;
         let passive = false;
-        const idle = new Float32Array(policy.shape.actions);
+        const idle = new Float32Array(model.length - 1);
         for (let step = 0; options.continuous || step < task.episodeSteps; step++) {
             const action = passive ? idle : policy.actions(observation.actor);
             const target = GO1_HOME.map((x, i) =>
