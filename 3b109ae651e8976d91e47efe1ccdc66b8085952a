@@ -1,0 +1,2 @@
+stage: 6
+finding: src/standard-go1.ts:305, src/standard-ant.ts:213, src/standard-op3.ts:208, src/standard-berkeley.ts:289: Unconditional policy.shape.actions access breaks the existing default runner record fixtures even with passiveOnTermination off. bun test tests/standard-runners.test.ts: 0 pass / 7 fail, including all four seeded byte-hash checks. Use the existing body/task action counts (or allocate from the actual action vector only when latching passive) and rerun those unchanged goldens.
