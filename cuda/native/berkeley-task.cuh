@@ -221,14 +221,19 @@ __device__ double desired(double phase, double height) {
     const double bezier = t*t*(3-2*t);
     return height * (x <= 0.5 ? bezier : 1-bezier);
 }
-__device__ bool finite(V v) { return !isnan(v.x) && !isnan(v.y) && !isnan(v.z); }
+__device__ bool invalid(double v, bool forward) { return forward ? !isfinite(v) : isnan(v); }
+__device__ bool invalid(V v, bool forward) {
+    return invalid(v.x, forward) || invalid(v.y, forward) || invalid(v.z, forward);
+}
 __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& out) {
     const auto s = sample(w);
     const auto& p = w.p;
     const V cmd = vec<double>(h.command);
     const double norm = sqrt(dot(cmd, cmd));
     const bool moving = norm > p.threshold;
-    bool done = s.gravity.z > 0 || isnan(s.height) || !finite(s.gravity) || !finite(s.imu) || !finite(s.spin);
+    const bool forward = p.forward.enabled;
+    bool done = s.gravity.z > 0 || invalid(s.height, forward) || invalid(s.gravity, forward) ||
+        invalid(s.imu, forward) || invalid(s.spin, forward);
     double term[terms]{}, effort = 0;
     term[0] = exp(-(sq(cmd.x - s.local.x) + sq(cmd.y - s.local.y)) / p.sigma);
     term[1] = exp(-sq(cmd.z - s.gyro.z) / p.sigma);
@@ -241,7 +246,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         const auto& j = p.joints[k];
         const double a = b.actions[i*actions+k], force = h.force[k], e = s.angle[k] - j.home;
         const double half = (j.upper - j.lower) * .5 * p.softLimitFactor;
-        done |= isnan(s.angle[k]) || isnan(s.rate[k]);
+        done |= invalid(s.angle[k], forward) || invalid(s.rate[k], forward);
         effort += sq(a);
         term[6] += fabs(force);
         term[7] += sq(a - h.action[k]);

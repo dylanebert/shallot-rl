@@ -9,6 +9,21 @@ import { CudaOp3Task } from "../src/op3-task";
 
 const forward = { heading: 0.7, lateralBound: 0 };
 
+function op3Noise(seed: number) {
+    const hash = (value: number) => {
+        value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
+        value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
+        return (value ^ (value >>> 16)) >>> 0;
+    };
+    let key = hash(seed);
+    const draw = () => {
+        key = (key + 0x9e3779b9) >>> 0;
+        return (2 * (hash(key) >>> 8)) / 2 ** 24 - 1;
+    };
+    for (let k = 0; k < 8; k++) draw(); // command, perturbations, and yaw
+    return () => Array.from({ length: 49 }, draw);
+}
+
 test("Berkeley's forward reward drops the bonus and invalid speed on a sensor failure", () => {
     const task = new CudaBerkeleyTask(1, {});
     try {
@@ -25,6 +40,50 @@ test("Berkeley's forward reward drops the bonus and invalid speed on a sensor fa
         const values = new Float32Array(words.buffer, words.byteOffset, words.length);
         expect(words[task.resultLayout.terminated]).toBe(1);
         expect(values[task.resultLayout.reward]).toBeCloseTo(-0.25 / 6, 7);
+    } finally {
+        task.dispose();
+    }
+});
+
+test("Berkeley drops the forward healthy bonus on an infinite joint rate", () => {
+    const task = new CudaBerkeleyTask(1, {});
+    try {
+        task.reset(42);
+        // First joint has a nonzero X axis; corrupt its child, not the torso velocity.
+        task.physics.writeBodies(
+            2 * BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity,
+            Float32Array.of(Infinity),
+        );
+        const s = berkeleySensors(task.readBodies(), undefined, []);
+        expect(Math.abs(s.rates[0])).toBe(Infinity);
+        task.evaluateBodies();
+        const words = task.readResults();
+        const values = new Float32Array(words.buffer, words.byteOffset, words.length);
+        expect(words[task.resultLayout.terminated]).toBe(1);
+        expect(values[task.resultLayout.reward]).toBeCloseTo(s.imu[0] / 3, 7);
+    } finally {
+        task.dispose();
+    }
+});
+
+test("scaled CUDA OP3 clips lateral offset before adding command noise", () => {
+    const task = new CudaOp3Task(1, 1.83, {});
+    try {
+        task.reset(42);
+        task.physics.writeBodies(
+            BODY_LAYOUT.stride + BODY_LAYOUT.position + 2,
+            Float32Array.of(1000),
+        );
+        task.evaluateBodies();
+        const p = task.params;
+        const noise = op3Noise(42);
+        noise(); // reset observation
+        const unit = p.reward.commandUnits[2];
+        const offset = task.readResults()[task.resultLayout.finalObservation + 8];
+        expect(offset).toBeCloseTo(
+            Math.fround((p.observationClip + p.noise * noise()[8]) * unit),
+            5,
+        );
     } finally {
         task.dispose();
     }
@@ -70,9 +129,16 @@ test.each(["go1", "op3", "berkeley"] as const)(
             const yaw = Math.atan2(start.facing[2], start.facing[0]) - forward.heading;
             expect(Math.abs(yaw)).toBeGreaterThan(1e-4);
             expect(Math.abs(yaw)).toBeLessThanOrEqual(0.1);
-            expect(initial[0]).toBeCloseTo(Math.cos(yaw), 6);
-            expect(initial[1]).toBeCloseTo(Math.sin(yaw), 6);
-            expect(initial[2]).toBeCloseTo(0, 6);
+            const noise = op3Noise(42);
+            const firstNoise = noise();
+            const command = [Math.cos(yaw), Math.sin(yaw), 0];
+            for (let k = 0; k < 3; k++) {
+                const jitter =
+                    task instanceof CudaOp3Task
+                        ? firstNoise[6 + k] * task.params.noise * task.params.reward.commandUnits[k]
+                        : 0;
+                expect(initial[k]).toBeCloseTo(command[k] + jitter, 6);
+            }
             const action = Float32Array.from({ length: task.actionWidth }, (_, i) =>
                 i % 2 ? 0.3 : -0.2,
             );
@@ -105,7 +171,7 @@ test.each(["go1", "op3", "berkeley"] as const)(
                                 episodeAge: 0,
                             },
                             actions,
-                            Array(49).fill(0),
+                            noise(),
                         );
                         return { ...ref, policy: ref.observation };
                     }

@@ -201,7 +201,7 @@ export function berkeleyReference(
             ...s.globalVelocity,
             ...s.globalAngularVelocity,
             ...s.gravity,
-        ].some(Number.isNaN);
+        ].some((value) => (forward ? !Number.isFinite(value) : Number.isNaN(value)));
     const course =
         forward &&
         forwardReference(

@@ -12,13 +12,67 @@ import {
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
 import { runStandardBerkeley, runStandardGo1, runStandardOp3 } from "../src/index";
 import { OP3_ACTIONS, OP3_RESULT, op3Task } from "../src/op3-task";
-import { berkeleySensors } from "./berkeley-reference";
+import { berkeleyReference, berkeleySensors } from "./berkeley-reference";
 import { forwardReference } from "./forward-reference";
 import { go1Sensors } from "./go1-reference";
-import { op3BodySample } from "./op3-reference";
+import { op3BodySample, op3Reference } from "./op3-reference";
 
 const heading = 0.7;
 const axis = forwardAxis({ heading });
+
+test("scaled OP3 clips then noises forward command slots in command units", () => {
+    const p = op3Task(1.83, {});
+    const zero = Array(OP3_ACTIONS).fill(0);
+    const sample = op3BodySample(
+        p,
+        new Float32Array(p.physics.bodyCount * p.physics.stride),
+    ).sensors(zero, zero);
+    const noise = Array(49).fill(0.5);
+    const { observation } = op3Reference(
+        p,
+        { ...sample, origin: [0, 0, 1000], facing: [1, 0, 0] },
+        {
+            command: [0, 0, 0],
+            last: zero,
+            previous: zero,
+            observation: [],
+            commandAge: 0,
+            episodeAge: 0,
+            start: [0, 0, 0],
+        },
+        zero,
+        noise,
+    );
+    const units = p.reward.commandUnits;
+    expect(observation.slice(6, 9)).toEqual([
+        1 + p.noise * units[0] * 0.5,
+        p.noise * units[1] * 0.5,
+        p.observationClip * units[2] + p.noise * units[2] * 0.5,
+    ]);
+});
+
+test.each([NaN, Infinity])("Berkeley forward rejects a nonfinite joint rate (%s)", (rate) => {
+    const zero = Array(12).fill(0);
+    const sample = berkeleySensors(new Float32Array(14 * 68), undefined, zero);
+    const result = berkeleyReference(
+        { ...sample, gravity: [0, 0, -1], rates: [rate, ...zero.slice(1)] },
+        {
+            command: [0, 0, 0],
+            phase: [0, 0],
+            lastAction: zero,
+            air: [0, 0],
+            peak: [0, 0],
+            contact: [false, false],
+        },
+        zero,
+        Array(33).fill(0),
+        1,
+        {},
+        sample.origin,
+    );
+    expect(result.terminated).toBe(true);
+    expect(result.reward).toBe(0);
+});
 
 test("forward score projects world meters per second onto the configured axis", () => {
     expect(forwardReward(forwardProjection(axis, -3, 1), false, [])).toBeCloseTo(
@@ -146,8 +200,17 @@ for (const [run, actions, scale, layout, slot, sample] of [
                     Array.from(action),
                 );
                 const offset = base + layout.finalObservation + slot;
-                expect(words[offset]).toBeCloseTo(course.command[0], 5);
-                expect(words[offset + 1]).toBeCloseTo(course.command[1], 5);
+                if (run === runStandardOp3) {
+                    const p = op3Task(scale);
+                    for (let k = 0; k < 2; k++) {
+                        const error = Math.abs(words[offset + k] - course.command[k]);
+                        expect(error).toBeGreaterThan(1e-4);
+                        expect(error).toBeLessThan(p.noise * p.reward.commandUnits[k]);
+                    }
+                } else {
+                    expect(words[offset]).toBeCloseTo(course.command[0], 5);
+                    expect(words[offset + 1]).toBeCloseTo(course.command[1], 5);
+                }
                 expect(Math.abs(words[offset + 2])).toBeGreaterThan(0);
                 expect(flags[base + layout.terminated]).toBe(1);
                 expect(s.healthy).toBe(true);
@@ -156,9 +219,21 @@ for (const [run, actions, scale, layout, slot, sample] of [
             true,
         );
         expect(count).toBe(1);
-        expect(command[0]).toBeGreaterThanOrEqual(Math.cos(0.1));
-        expect(Math.abs(command[1])).toBeGreaterThan(1e-4);
-        expect(Math.abs(command[1])).toBeLessThanOrEqual(Math.sin(0.1));
-        expect(command[2]).toBe(0);
+        if (run === runStandardOp3) {
+            const p = op3Task(scale);
+            expect(command[0]).toBeGreaterThanOrEqual(
+                Math.cos(0.1) - p.noise * p.reward.commandUnits[0],
+            );
+            expect(Math.abs(command[1])).toBeLessThanOrEqual(
+                Math.sin(0.1) + p.noise * p.reward.commandUnits[1],
+            );
+            expect(Math.abs(command[2])).toBeGreaterThan(1e-4);
+            expect(Math.abs(command[2])).toBeLessThan(p.noise * p.reward.commandUnits[2]);
+        } else {
+            expect(command[0]).toBeGreaterThanOrEqual(Math.cos(0.1));
+            expect(Math.abs(command[1])).toBeGreaterThan(1e-4);
+            expect(Math.abs(command[1])).toBeLessThanOrEqual(Math.sin(0.1));
+            expect(command[2]).toBe(0);
+        }
     });
 }

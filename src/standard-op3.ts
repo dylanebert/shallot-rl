@@ -197,10 +197,6 @@ export function* controlStandardOp3(
             obs.set(
                 values.map((x, i) => {
                     const units = p.reward.commandUnits;
-                    if (forward && i >= 6 && i < 9) {
-                        uniform();
-                        return x;
-                    }
                     const unit = i < 3 ? units[2] : i >= 6 && i < 9 ? units[i - 6] : 1;
                     return (
                         clamp(x, p.observationClip * unit) + p.noise * unit * (2 * uniform() - 1)

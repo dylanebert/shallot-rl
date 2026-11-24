@@ -125,7 +125,6 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
     ];
     const observation = [
         ...frame.map((v, i) => {
-            if (course && i >= 6 && i < 9) return v;
             const [linear, , angular] = p.reward.commandUnits;
             const units = [angular, angular, angular, 1, 1, 1, linear, linear, angular];
             const unit = units[i] ?? 1;
