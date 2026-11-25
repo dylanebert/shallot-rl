@@ -1,7 +1,7 @@
 #pragma once
 
 struct ForwardReward {
-    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons;
+    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight;
     // Rollout records keep the existing binary termination flag.
     __device__ unsigned termination(bool fallen, bool lateral, bool other = false) const {
         if (!distinctEndReasons) return fallen || lateral || other;

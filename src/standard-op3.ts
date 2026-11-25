@@ -259,7 +259,9 @@ export function* controlStandardOp3(
             const root = now[1];
             const v = sub(root.v, cross(root.w, root.center));
             const local = rotate(conjugate(root.q), v);
-            const fallen = gravity[2] < p.fall.up || root.origin[1] < p.fall.height;
+            const fallen = forward
+                ? !Number.isFinite(root.origin[1]) || root.origin[1] <= p.fall.height
+                : gravity[2] < p.fall.up || root.origin[1] < p.fall.height;
             const ended =
                 fallen ||
                 angles.some((q) => Math.abs(q) > p.controlBound) ||

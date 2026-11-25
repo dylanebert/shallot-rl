@@ -4,6 +4,7 @@ import { CudaGo1Batch, type Go1DevicePointers } from "@dylanebert/shallot-gpu-ph
 import { BODY_LAYOUT, GO1_HOME, GO1_KP, go1Model } from "@dylanebert/shallot-gpu-physics/rows";
 import {
     type ForwardReward,
+    forwardMinimumHeight,
     forwardParameters,
     go1Task,
     GO1_HISTORY_LAYOUT as H,
@@ -20,7 +21,11 @@ function parameters(forward?: ForwardReward, distinctEndReasons = false) {
         site.map((x, i) => x - model[body - 1].center[i]);
     const w = reward.weights;
     const fields = {
-        forward: forwardParameters(go1Task(forward).forwardReward, distinctEndReasons),
+        forward: forwardParameters(
+            go1Task(forward).forwardReward,
+            distinctEndReasons,
+            forwardMinimumHeight(model[torso - 1].position[1]),
+        ),
         commandRange: command.range,
         nonzero: command.nonzeroProbability,
         replace: [command.replaceProbability],

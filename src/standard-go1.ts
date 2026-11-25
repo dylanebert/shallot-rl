@@ -25,6 +25,7 @@ import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
     forwardAxis,
+    forwardMinimumHeight,
     forwardProjection,
     forwardReward,
     forwardYawNoise,
@@ -355,7 +356,10 @@ export function* controlStandardGo1(
                 ),
             );
             const final = observe(now, force, acceleration);
-            const fallen = now.up[2] < 0;
+            const fallen = forward
+                ? !Number.isFinite(now.position[1]) ||
+                  now.position[1] <= forwardMinimumHeight(task.reset.pivotHeight)
+                : now.up[2] < 0;
             const done = fallen || outsideLateralBound(forward, sideways(now));
             if (!passive && options.continuous && options.passiveOnTermination && done) {
                 releaseGo1Armature(world, entities);

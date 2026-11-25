@@ -104,7 +104,9 @@ export function op3BodySample(p: Task, rows: Float32Array) {
 
 /** Float64 transcription of Op3Joystick._get_obs, _get_reward and _get_termination. */
 export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, uniformNoise: V) {
-    const fallen = s.height < p.fall.height || s.gravity[2] < p.fall.up;
+    const fallen = p.forwardReward
+        ? !Number.isFinite(s.height) || s.height <= p.fall.height
+        : s.height < p.fall.height || s.gravity[2] < p.fall.up;
     const course =
         p.forwardReward &&
         forwardReference(

@@ -324,9 +324,10 @@ __global__ void transition(TaskBuffers b) {
     const auto gyro = rotate(inverse(q), w.omega<float>(torso));
     const Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
     const float length = sqrtf(dot(cmd, cmd));
-    const bool fallen = up.z < 0;
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
-    const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)));
+    const bool invalidHeight = p.forward.enabled && !isfinite(pos.y);
+    const bool fallen = p.forward.enabled ? !invalidHeight && pos.y <= p.forward.minimumHeight : up.z < 0;
+    const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)), invalidHeight);
     const bool moving = length > float(p.moving);
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;
@@ -379,7 +380,7 @@ __global__ void transition(TaskBuffers b) {
         const auto velocity = xyz<double>(w.body(torso, bodyLinear)) - cross(w.omega<double>(torso), rotate(q, vec<double>(p.pose[torso - 1].center)));
         double effort = 0;
         for (float a : h.action) effort += double(a) * a;
-        out.reward = float(p.forward.score(velocity.x, velocity.z, !fallen, effort));
+        out.reward = float(p.forward.score(velocity.x, velocity.z, !fallen && !invalidHeight, effort));
     }
     out.steps = ++h.steps;
     out.terminated = done;

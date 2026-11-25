@@ -3,6 +3,7 @@
 import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics";
 
 import type { ForwardReward } from "../src/forward-reward";
+import { forwardMinimumHeight } from "../src/forward-reward";
 import { forwardReference } from "./forward-reference";
 
 const model = go1Model();
@@ -114,7 +115,10 @@ export class JoystickReference {
         const clean = [...now.local, ...now.gyro, ...now.gravity, ...relative, ...now.speed];
         const scales = [0.1, 0.2, 0.05, 0.03, 1.5];
         this.start ??= pre.origin;
-        const fallen = now.up[2] < 0;
+        const fallen = this.forward
+            ? !Number.isFinite(now.origin[1]) ||
+              now.origin[1] <= forwardMinimumHeight(model[0].position[1])
+            : now.up[2] < 0;
         const course =
             this.forward &&
             forwardReference(

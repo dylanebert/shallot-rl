@@ -1,4 +1,5 @@
 import { antTask } from "./ant-task";
+import { op3Task } from "./op3-task";
 
 export type ForwardReward = {
     /** Course direction in radians from world +X toward +Z. Defaults to +X. */
@@ -10,7 +11,18 @@ export type ForwardReward = {
 const ant = antTask();
 export const forwardYawNoise = ant.angleNoise;
 
-export function forwardParameters(options?: ForwardReward, distinctEndReasons = false) {
+const op3 = op3Task();
+const healthyHeightFraction = op3.fall.height / op3.root[1];
+
+export function forwardMinimumHeight(standingHeight: number) {
+    return healthyHeightFraction * standingHeight;
+}
+
+export function forwardParameters(
+    options: ForwardReward | undefined,
+    distinctEndReasons: boolean,
+    minimumHeight: number,
+) {
     const [x, z] = forwardAxis(options ?? {});
     return Float64Array.of(
         Number(options !== undefined),
@@ -22,6 +34,7 @@ export function forwardParameters(options?: ForwardReward, distinctEndReasons = 
         ant.surviveReward,
         ant.controlWeight,
         Number(distinctEndReasons),
+        minimumHeight,
     );
 }
 

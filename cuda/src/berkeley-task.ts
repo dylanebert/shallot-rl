@@ -4,6 +4,7 @@ import {
     BERKELEY_RESULT,
     berkeleyTask,
     type ForwardReward,
+    forwardMinimumHeight,
     forwardParameters,
     BERKELEY_TASK as T,
 } from "@dylanebert/shallot-rl/tasks";
@@ -11,7 +12,11 @@ import { native } from "./native";
 
 function parameters(forward?: ForwardReward, distinctEndReasons = false) {
     const fields = {
-        forward: forwardParameters(berkeleyTask(forward).forwardReward, distinctEndReasons),
+        forward: forwardParameters(
+            berkeleyTask(forward).forwardReward,
+            distinctEndReasons,
+            forwardMinimumHeight(T.root[1]),
+        ),
         dt: T.dt,
         episodeSteps: T.episodeSteps,
         actionScale: T.actionScale,

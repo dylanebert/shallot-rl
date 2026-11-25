@@ -60,7 +60,7 @@ export function berkeleyPushDue(step: number, interval: number) {
     return step % interval === 0;
 }
 
-import type { ForwardReward } from "../src/forward-reward";
+import { type ForwardReward, forwardMinimumHeight } from "../src/forward-reward";
 import { forwardReference } from "./forward-reference";
 
 const home = [
@@ -193,7 +193,7 @@ export function berkeleyReference(
     start?: Vec,
 ) {
     const fallen =
-        s.gravity[2] > 0 ||
+        (forward ? s.height <= forwardMinimumHeight(model[0].position[1]) : s.gravity[2] > 0) ||
         [
             ...s.angles,
             ...s.rates,

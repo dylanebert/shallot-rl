@@ -141,7 +141,8 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     const auto cmd=vec<double>(h.command);
     for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
     const auto pos = w.point(1,V{});
-    const bool fallen=up.z<p.fallUp || pos.y<p.fallHeight;
+    const bool invalidHeight=p.forward.enabled && !isfinite(pos.y);
+    const bool fallen=p.forward.enabled ? !invalidHeight && pos.y<=p.forward.minimumHeight : up.z<p.fallUp || pos.y<p.fallHeight;
     bool pastJointBound=false;
     const bool lateral=p.forward.outside(p.forward.sideways(pos.x,pos.z,h.startX,h.startZ));
     double t[terms]{}, force2=0, effort=0;
@@ -162,7 +163,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     }
     t[5]+=sqrt(force2);
     t[7]=sqrt(sq(cmd.x/p.units[0])+sq(cmd.y/p.units[1])+sq(cmd.z/p.units[2]))<p.threshold ? effort : 0;
-    const unsigned done=p.forward.termination(fallen,lateral,pastJointBound);
+    const unsigned done=p.forward.termination(fallen,lateral,pastJointBound || invalidHeight);
     t[8]=done && h.age<p.terminationAge;
     for(auto& f:p.feet) {
         const auto vel=w.velocity(int(f.body),vec<double>(f.site));
@@ -178,7 +179,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
         const double scaled=t[k]*p.weights[k];
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
-    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
+    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen && !invalidHeight,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
     out.steps=++h.episode;
     out.terminated=done; out.truncated=!done && h.episode>=p.episode;
     if(out.terminated || out.truncated) reset(b,i,h,p);

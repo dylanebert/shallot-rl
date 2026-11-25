@@ -31,6 +31,7 @@ import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
     forwardAxis,
+    forwardMinimumHeight,
     forwardProjection,
     forwardReward,
     forwardYawNoise,
@@ -344,7 +345,7 @@ export function* controlStandardBerkeley(
             const state = sample();
             const s = sensors(state);
             const fallen =
-                s.gravity[2] > 0 ||
+                (forward ? s.height <= forwardMinimumHeight(p.root[1]) : s.gravity[2] > 0) ||
                 ![s.height, ...s.angles, ...s.rates, ...s.spin, ...s.imu, ...s.gravity].every(
                     Number.isFinite,
                 );

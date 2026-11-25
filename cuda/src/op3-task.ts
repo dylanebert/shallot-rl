@@ -13,7 +13,7 @@ import { native } from "./native";
 function parameters(p: ReturnType<typeof op3Task>, distinctEndReasons = false) {
     const r = p.reward;
     const fields = {
-        forward: forwardParameters(p.forwardReward, distinctEndReasons),
+        forward: forwardParameters(p.forwardReward, distinctEndReasons, p.fall.height),
         dt: p.dt,
         episode: p.episodeSteps,
         actionScale: p.actionScale,

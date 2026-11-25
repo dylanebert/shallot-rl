@@ -232,7 +232,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     const double norm = sqrt(dot(cmd, cmd));
     const bool moving = norm > p.threshold;
     const bool forward = p.forward.enabled;
-    const bool fallen = s.gravity.z > 0;
+    const bool fallen = forward ? isfinite(s.height) && s.height <= p.forward.minimumHeight : s.gravity.z > 0;
     bool sensorInvalid = invalid(s.height, forward) || invalid(s.gravity, forward) ||
         invalid(s.imu, forward) || invalid(s.spin, forward);
     double term[terms]{}, effort = 0;

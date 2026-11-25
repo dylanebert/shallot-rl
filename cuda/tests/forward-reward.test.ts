@@ -90,6 +90,55 @@ test("scaled CUDA OP3 clips lateral offset before adding command noise", () => {
 });
 
 test.each(["go1", "op3", "berkeley"] as const)(
+    "%s CUDA forward distinguishes a height-band fall from a bad height sensor",
+    (body) => {
+        const task =
+            body === "go1"
+                ? new CudaGo1Task(1, 0, {}, true)
+                : body === "op3"
+                  ? new CudaOp3Task(1, 1.83, {}, true)
+                  : new CudaBerkeleyTask(1, {}, true);
+        const bound = body === "go1" ? 0.2397 : body === "op3" ? 0.3843 : 0.444;
+        const y = BODY_LAYOUT.stride + BODY_LAYOUT.position + 1;
+        try {
+            for (const [height, reason] of [
+                [bound + 0.01, 0],
+                [bound - 0.01, 1],
+                [-Infinity, 4],
+            ]) {
+                task.reset(42);
+                task.setActions(new Float32Array(task.actionWidth));
+                const setHeight = () => {
+                    const rows = task.readBodies();
+                    const root =
+                        task instanceof CudaGo1Task
+                            ? go1Sensors(rows).origin[1]
+                            : task instanceof CudaOp3Task
+                              ? op3BodySample(task.params, rows).sensors([], []).height
+                              : berkeleySensors(rows, undefined, []).height;
+                    task.physics.writeBodies(y, Float32Array.of(rows[y] + height - root));
+                };
+                let words: Float32Array | Uint32Array;
+                if (task instanceof CudaGo1Task) {
+                    task.step(undefined, (mark) => {
+                        if (mark === 2) setHeight();
+                    });
+                    words = task.readResult();
+                } else {
+                    setHeight();
+                    task.evaluateBodies();
+                    words = task.readResults();
+                }
+                const flags = new Uint32Array(words.buffer, words.byteOffset, words.length);
+                expect(flags[task.resultLayout.terminated]).toBe(reason);
+            }
+        } finally {
+            task.dispose();
+        }
+    },
+);
+
+test.each(["go1", "op3", "berkeley"] as const)(
     "%s CUDA forward transition agrees with the float64 course reference",
     (body) => {
         const task =
