@@ -316,7 +316,7 @@ export function* controlStandardBerkeley(
             const action = passive ? idle : policy.actions(live.obs);
             const angle = uniform(0, 2 * Math.PI);
             const magnitude = uniform(p.pushes.magnitude[0], p.pushes.magnitude[1]);
-            if (++pushStep === pushInterval) {
+            if (!passive && ++pushStep === pushInterval) {
                 pushStep = 0;
                 const push: V = [magnitude * Math.cos(angle), 0, -magnitude * Math.sin(angle)];
                 for (const entity of entities.slice(1)) {

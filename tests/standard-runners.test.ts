@@ -1,17 +1,19 @@
 import { expect, test } from "bun:test";
-import { createApp } from "@dylanebert/shallot";
+import { createApp, GlobalTransform } from "@dylanebert/shallot";
 import { getMassData, StandardPhysicsPlugin } from "@dylanebert/shallot/standard/physics";
-import { Op3Plugin, op3Model } from "@dylanebert/shallot-gpu-physics";
+import { BerkeleyHumanoidPlugin, Op3Plugin, op3Model } from "@dylanebert/shallot-gpu-physics";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { BERKELEY_RESULT, BERKELEY_TASK } from "../src/berkeley-task";
 import type { RunnerPolicy } from "../src/cpu-policy";
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
 import {
+    controlStandardBerkeley,
     controlStandardOp3,
     runStandardAnt,
     runStandardBerkeley,
     runStandardGo1,
     runStandardOp3,
+    spawnStandardBerkeley,
     spawnStandardOp3,
 } from "../src/index";
 import { OP3_ACTIONS, OP3_FRAME, OP3_RESULT, op3Task } from "../src/op3-task";
@@ -159,6 +161,46 @@ test("runStandardOp3 holds the command within training noise and rolls zero-padd
         command,
     );
     expect(count).toBeGreaterThan(0);
+});
+
+test("a passive Berkeley controller does not push any link", async () => {
+    const policy = zeroPolicy(BERKELEY_TASK.joints.length, 1);
+    let entities: number[] = [];
+    const app = await createApp({
+        defaults: false,
+        plugins: [StandardPhysicsPlugin, BerkeleyHumanoidPlugin],
+        setup(world) {
+            entities = spawnStandardBerkeley(world);
+        },
+    });
+    try {
+        const { world } = app;
+        const actor = controlStandardBerkeley(world, entities, policy, 1, 0, {
+            continuous: true,
+            passiveOnTermination: true,
+        });
+        const { linearVelocity: v } = world.storage(GlobalTransform);
+        const velocities = () => entities.slice(1).map((e) => [v.x.get(e), v.y.get(e), v.z.get(e)]);
+        let passive = false;
+        let passiveSteps = 0;
+        const maxPushSteps = Math.round(BERKELEY_TASK.pushes.interval[1] / BERKELEY_TASK.dt);
+        for (let step = 0; step < BERKELEY_TASK.episodeSteps; step++) {
+            const before = passive ? velocities() : undefined;
+            expect(actor.next().value).toBeUndefined();
+            // Compare before ticking physics so contacts and gravity cannot affect the result.
+            if (before) {
+                expect(velocities()).toEqual(before);
+                if (++passiveSteps === maxPushSteps) return;
+            }
+            world.tick();
+            const frame = actor.next().value as Uint8Array;
+            const flags = new Uint32Array(frame.buffer, frame.byteOffset, frame.byteLength / 4);
+            passive ||= Boolean(flags[flags.length - berkeley.stride + berkeley.terminated]);
+        }
+        throw new Error("Did not advance a passive Berkeley for a full push interval");
+    } finally {
+        app.dispose();
+    }
 });
 
 test("an OP3 controller releases armature on passive termination", async () => {
