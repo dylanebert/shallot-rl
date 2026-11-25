@@ -28,7 +28,7 @@ import {
     twistAngle,
 } from "@dylanebert/shallot-gpu-physics/rows";
 import { BERKELEY_TASK as p, BERKELEY_RESULT as R } from "./berkeley-task";
-import type { CPUPolicy } from "./cpu-policy";
+import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
     forwardAxis,
@@ -59,7 +59,7 @@ function hash(x: number) {
 
 /** Seeded actor playback on the public Box3D scene. */
 export async function runStandardBerkeley(
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
@@ -113,7 +113,7 @@ export function spawnStandardBerkeley(world: StandardWorld) {
 export function* controlStandardBerkeley(
     world: StandardWorld,
     entities: number[],
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     options: ControllerOptions = {},

@@ -24,7 +24,7 @@ import {
     rotate,
     twistAngle,
 } from "@dylanebert/shallot-gpu-physics/rows";
-import type { CPUPolicy } from "./cpu-policy";
+import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
     forwardAxis,
@@ -53,7 +53,7 @@ function hash(x: number) {
 
 /** Seeded deterministic actor over standard Box3D. Records each transition before reset. */
 export async function runStandardOp3(
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
@@ -106,7 +106,7 @@ export function spawnStandardOp3(world: StandardWorld, scale: number) {
 export function* controlStandardOp3(
     world: StandardWorld,
     entities: number[],
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     options: ControllerOptions = {},

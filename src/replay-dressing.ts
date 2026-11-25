@@ -200,14 +200,16 @@ export function replayDressing(
             false,
             along(end, length),
         );
-        if (hinge)
+        if (hinge) {
+            const [x, y, z] = hinge.axis;
             add(
                 i + 1,
                 cylinder(0.046 * scale, (foot ? 0.031 : 0.02) * scale),
                 vec(center, -scale),
                 true,
-                segmentRotation(...hinge.axis),
+                segmentRotation(x, y, z),
             );
+        }
     }
     return { bodyCount: model.length + 1, parts };
 }

@@ -22,7 +22,7 @@ import {
     UP,
 } from "@dylanebert/shallot-gpu-physics/rows";
 import { antTask, ANT_RESULT_LAYOUT as R } from "./ant-task";
-import type { CPUPolicy } from "./cpu-policy";
+import type { RunnerPolicy } from "./cpu-policy";
 import type { ControllerOptions, StandardWorld } from "./standard-controller";
 
 type V = [number, number, number];
@@ -44,7 +44,7 @@ function hash(x: number) {
 
 /** Seeded standard-physics rollout, recording the scored pose before reset. */
 export async function runStandardAnt(
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
@@ -95,7 +95,7 @@ export function spawnStandardAnt(world: StandardWorld, scale: number) {
 export function* controlStandardAnt(
     world: StandardWorld,
     entities: number[],
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     options: ControllerOptions = {},

@@ -68,6 +68,8 @@ export class CPUPolicy {
     }
 }
 
+export type RunnerPolicy = Pick<CPUPolicy, "actions" | "scale" | "forwardReward">;
+
 export async function loadPolicy(path: string): Promise<CPUPolicy> {
     const base = path.replace(/\.(bin|json)$/, "");
     const metadata = await Bun.file(`${base}.json`).json();

@@ -4,7 +4,7 @@ import { getMassData, StandardPhysicsPlugin } from "@dylanebert/shallot/standard
 import { Op3Plugin, op3Model } from "@dylanebert/shallot-gpu-physics";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
 import { BERKELEY_RESULT, BERKELEY_TASK } from "../src/berkeley-task";
-import type { CPUPolicy } from "../src/cpu-policy";
+import type { RunnerPolicy } from "../src/cpu-policy";
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
 import {
     controlStandardOp3,
@@ -16,9 +16,9 @@ import {
 } from "../src/index";
 import { OP3_ACTIONS, OP3_FRAME, OP3_RESULT, op3Task } from "../src/op3-task";
 
-function zeroPolicy(actions: number, scale: number): CPUPolicy {
+function zeroPolicy(actions: number, scale: number): RunnerPolicy {
     const zero = new Float32Array(actions);
-    return { actions: () => zero, scale } as CPUPolicy;
+    return { actions: () => zero, scale };
 }
 
 // SHA-256 of concatenated record bytes at 88aa78a: one episode, seed 42, zero actions.

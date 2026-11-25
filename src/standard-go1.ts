@@ -22,7 +22,7 @@ import {
     releaseGo1Armature,
     spawnGo1,
 } from "@dylanebert/shallot-gpu-physics";
-import type { CPUPolicy } from "./cpu-policy";
+import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
     forwardAxis,
@@ -125,7 +125,7 @@ type Sensors = ReturnType<typeof sensors>;
 
 /** One seeded Go1 joystick world over standard Box3D, independent of WebGPU. */
 export async function runStandardGo1(
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     record: (frame: Uint8Array) => void,
@@ -179,7 +179,7 @@ export function spawnStandardGo1(world: StandardWorld) {
 export function* controlStandardGo1(
     world: StandardWorld,
     entities: number[],
-    policy: CPUPolicy,
+    policy: RunnerPolicy,
     episodes: number,
     seed: number,
     options: ControllerOptions = {},
