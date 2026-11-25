@@ -15,7 +15,6 @@ import {
 import {
     applyGo1Targets,
     BODY_LAYOUT,
-    enableGo1LimpContacts,
     GO1_HOME,
     Go1Plugin,
     go1Model,
@@ -360,7 +359,6 @@ export function* controlStandardGo1(
             const done = fallen || outsideLateralBound(forward, sideways(now));
             if (!passive && options.continuous && options.passiveOnTermination && done) {
                 releaseGo1Armature(world, entities);
-                enableGo1LimpContacts(world, entities);
                 passive = true;
             }
             steps++;

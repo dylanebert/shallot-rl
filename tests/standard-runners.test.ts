@@ -21,13 +21,15 @@ function zeroPolicy(actions: number, scale: number): RunnerPolicy {
     return { actions: () => zero, scale };
 }
 
-// SHA-256 of concatenated record bytes at 88aa78a: one episode, seed 42, zero actions.
+// SHA-256 of concatenated record bytes: one episode, seed 42, zero actions.
+// Go1 and Berkeley use the full Menagerie collision geometry at d1f9ccf;
+// the OP3 and Ant records still match 88aa78a.
 for (const [run, policy, frames, golden] of [
     [
         runStandardGo1,
         zeroPolicy(12, 1),
         1200,
-        "4a11473fe604395e688cb678966d1dc6c4390ab8031dbd70eb48ae0e6c8a27a6",
+        "c953cc65148c0958f1253ee1619181ceb6304db2b9cef05d3574c0d1e4d4a2ce",
     ],
     [
         runStandardOp3,
@@ -39,7 +41,7 @@ for (const [run, policy, frames, golden] of [
         runStandardBerkeley,
         zeroPolicy(BERKELEY_TASK.joints.length, 1),
         1200,
-        "781c4b3fab6cc53af153555b5057b72c2b8c8aee27a781d6ad53140667d7c9d5",
+        "fb37a8fa1a1d86d5f30e7f439b0c1adb56d87c6303abee1ca42d222c276ca0c0",
     ],
     [
         runStandardAnt,

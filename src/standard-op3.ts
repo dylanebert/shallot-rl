@@ -12,7 +12,6 @@ import {
 } from "@dylanebert/shallot/standard/physics";
 import {
     applyOp3Targets,
-    enableOp3LimpContacts,
     Op3Plugin,
     releaseOp3Armature,
     spawnOp3,
@@ -365,7 +364,6 @@ export function* controlStandardOp3(
             out.set(forward ? final.subarray(6, 9) : scoredCommand, result + R.command);
             if (!passive && options.continuous && options.passiveOnTermination && ended) {
                 releaseOp3Armature(world, entities, scale);
-                enableOp3LimpContacts(world, entities, scale);
                 passive = true;
             }
             yield new Uint8Array(out.buffer);
