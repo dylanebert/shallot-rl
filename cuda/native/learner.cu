@@ -1242,7 +1242,7 @@ __global__ void evaluationSum(int worlds, const uint32_t* results, int stride,
     float sum = step ? __uint_as_float(state[i]) : 0.0f;
     state[i] = __float_as_uint(sum + __uint_as_float(row[reward]));
     state[worlds + i] = step ? state[worlds + i] + 1 : 1;
-    // 0: active, 1: task termination, 2: lateral bound, 3: time limit.
+    // 0: active, 1: fall, 2: lateral bound, 3: time limit, 4: other task failure.
     state[2 * worlds + i] = row[terminated] ? row[terminated] : row[truncated] ? 3 : 0;
 }
 

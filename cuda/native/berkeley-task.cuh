@@ -232,7 +232,8 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     const double norm = sqrt(dot(cmd, cmd));
     const bool moving = norm > p.threshold;
     const bool forward = p.forward.enabled;
-    bool done = s.gravity.z > 0 || invalid(s.height, forward) || invalid(s.gravity, forward) ||
+    const bool fallen = s.gravity.z > 0;
+    bool sensorInvalid = invalid(s.height, forward) || invalid(s.gravity, forward) ||
         invalid(s.imu, forward) || invalid(s.spin, forward);
     double term[terms]{}, effort = 0;
     term[0] = exp(-(sq(cmd.x - s.local.x) + sq(cmd.y - s.local.y)) / p.sigma);
@@ -246,7 +247,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         const auto& j = p.joints[k];
         const double a = b.actions[i*actions+k], force = h.force[k], e = s.angle[k] - j.home;
         const double half = (j.upper - j.lower) * .5 * p.softLimitFactor;
-        done |= invalid(s.angle[k], forward) || invalid(s.rate[k], forward);
+        sensorInvalid |= invalid(s.angle[k], forward) || invalid(s.rate[k], forward);
         effort += sq(a);
         term[6] += fabs(force);
         term[7] += sq(a - h.action[k]);
@@ -257,8 +258,9 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         term[19] += fmax(0., fabs(s.angle[k] - j.midpoint) - half);
         term[20] += sq(e) * j.pose;
     }
-    const bool healthy = !done;
-    const unsigned termination = p.forward.termination(done, p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ)));
+    const bool healthy = !fallen && !sensorInvalid;
+    const bool lateral = p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ));
+    const unsigned termination = p.forward.termination(fallen, lateral, sensorInvalid);
     term[15] = termination != 0;
     for (int k = 0; k < 2; ++k) {
         const bool first = h.air[k] > 0 && (s.contact[k] || h.contact[k]);

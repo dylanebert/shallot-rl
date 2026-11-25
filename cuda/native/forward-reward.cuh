@@ -2,9 +2,10 @@
 
 struct ForwardReward {
     double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons;
-    // Only the dedicated evaluation worlds distinguish a lateral exit from termination.
-    __device__ unsigned termination(bool unhealthy, bool lateral) const {
-        return unhealthy ? 1 : lateral ? (distinctEndReasons ? 2 : 1) : 0;
+    // Rollout records keep the existing binary termination flag.
+    __device__ unsigned termination(bool fallen, bool lateral, bool other = false) const {
+        if (!distinctEndReasons) return fallen || lateral || other;
+        return fallen ? 1 : lateral ? 2 : other ? 4 : 0;
     }
     __device__ double sideways(double x, double z, double startX, double startZ) const {
         return axisX * (z - startZ) - axisZ * (x - startX);

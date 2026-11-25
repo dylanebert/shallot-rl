@@ -269,7 +269,9 @@ cudaTest(
             stepTask(() => {
                 if (forceEnd) {
                     const result = task.readResults();
-                    for (let i = 0; i < worlds; i++) result[i * R.stride + R.terminated] = 1;
+                    const flags = new Uint32Array(result.buffer, result.byteOffset, result.length);
+                    for (let i = 0; i < worlds; i++)
+                        flags[i * R.stride + R.terminated] = [1, 2, 4, 4][i % 4];
                     native.actorTestBuffer(
                         result.length,
                         task.devicePointers().results,
@@ -305,6 +307,12 @@ cudaTest(
                 });
             }
             expect(ended).toEqual(new Uint32Array(worlds).fill(1));
+            expect(score).toMatchObject({
+                meanEpisodeLength: horizon,
+                fallShare: 0,
+                lateralBoundShare: 0,
+                timeLimitShare: 1,
+            });
             expect(moving).toBeGreaterThan(60_000);
             expect(Math.abs(score.episodeReward - sum / worlds)).toBeLessThan(0.001);
             expect(Math.abs(score.rewardPerStep - score.episodeReward / horizon)).toBeLessThan(
@@ -327,6 +335,12 @@ cudaTest(
             });
             expect(Math.abs(early.episodeReward - first)).toBeLessThan(1e-6);
             expect(Math.abs(early.rewardPerStep - first)).toBeLessThan(1e-6);
+            expect(early).toMatchObject({
+                meanEpisodeLength: 1,
+                fallShare: 0.25,
+                lateralBoundShare: 0.25,
+                timeLimitShare: 0,
+            });
         } finally {
             recorder.dispose();
             evaluator.dispose();
