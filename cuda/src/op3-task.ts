@@ -10,10 +10,10 @@ import {
 } from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
-function parameters(p: ReturnType<typeof op3Task>) {
+function parameters(p: ReturnType<typeof op3Task>, distinctEndReasons = false) {
     const r = p.reward;
     const fields = {
-        forward: forwardParameters(p.forwardReward),
+        forward: forwardParameters(p.forwardReward, distinctEndReasons),
         dt: p.dt,
         episode: p.episodeSteps,
         actionScale: p.actionScale,
@@ -90,6 +90,7 @@ export class CudaOp3Task {
         readonly worlds: number,
         scale = 1,
         forward?: ForwardReward,
+        distinctEndReasons = false,
     ) {
         this.addon = require(new URL("../build/go1.node", import.meta.url).pathname);
         this.params = op3Task(scale, forward);
@@ -97,7 +98,7 @@ export class CudaOp3Task {
         try {
             this.actions = native.actorTestBuffer(worlds * OP3_ACTIONS);
             this.results = native.deviceBuffer(worlds * OP3_RESULT.stride);
-            const { row, layout } = parameters(this.params);
+            const { row, layout } = parameters(this.params, distinctEndReasons);
             const home = Float32Array.from(
                 op3Model(scale).flatMap((b) => [
                     ...b.position,

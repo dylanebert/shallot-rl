@@ -1237,12 +1237,13 @@ static napi_value CopyDevice(napi_env env, napi_callback_info info) {
 __global__ void evaluationSum(int worlds, const uint32_t* results, int stride,
                               int reward, int terminated, int truncated, int step, uint32_t* state) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= worlds || (step && !state[2 * worlds + i])) return;
+    if (i >= worlds || (step && state[2 * worlds + i])) return;
     const uint32_t* row = results + size_t(i) * stride;
     float sum = step ? __uint_as_float(state[i]) : 0.0f;
     state[i] = __float_as_uint(sum + __uint_as_float(row[reward]));
     state[worlds + i] = step ? state[worlds + i] + 1 : 1;
-    state[2 * worlds + i] = !row[terminated] && !row[truncated];
+    // 0: active, 1: task termination, 2: lateral bound, 3: time limit.
+    state[2 * worlds + i] = row[terminated] ? row[terminated] : row[truncated] ? 3 : 0;
 }
 
 static napi_value EvaluationSum(napi_env env, napi_callback_info info) {

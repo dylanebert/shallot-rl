@@ -12,7 +12,7 @@ import {
 } from "@dylanebert/shallot-rl/tasks";
 
 // Offsets in float64 lanes. The native addon verifies the row at create.
-function parameters(forward?: ForwardReward) {
+function parameters(forward?: ForwardReward, distinctEndReasons = false) {
     const model = go1Model();
     const torso = model.findIndex((b) => b.parent < 0) + 1;
     const { command, reset, observationNoise: noise, floor, reward } = task;
@@ -20,7 +20,7 @@ function parameters(forward?: ForwardReward) {
         site.map((x, i) => x - model[body - 1].center[i]);
     const w = reward.weights;
     const fields = {
-        forward: forwardParameters(go1Task(forward).forwardReward),
+        forward: forwardParameters(go1Task(forward).forwardReward, distinctEndReasons),
         commandRange: command.range,
         nonzero: command.nonzeroProbability,
         replace: [command.replaceProbability],
@@ -173,13 +173,14 @@ export class CudaGo1Task {
         readonly worlds: number,
         readonly valueSteps = 0,
         forward?: ForwardReward,
+        distinctEndReasons = false,
     ) {
         if (!Number.isSafeInteger(valueSteps) || valueSteps < 0 || valueSteps > 0xffffffff)
             throw new Error("Invalid Go1 value rollout length");
         const path = new URL("../build/go1.node", import.meta.url).pathname;
         if (!existsSync(path)) throw new Error(`${path} is missing; run bun run build`);
         this.addon = createRequire(import.meta.url)(path);
-        const { row, layout, bodyWords } = parameters(forward);
+        const { row, layout, bodyWords } = parameters(forward, distinctEndReasons);
         this.bodyWords = bodyWords;
         this.physics = new CudaGo1Batch(worlds);
         try {

@@ -326,7 +326,7 @@ __global__ void transition(TaskBuffers b) {
     const float length = sqrtf(dot(cmd, cmd));
     const bool fallen = up.z < 0;
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
-    const bool done = fallen || p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ));
+    const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)));
     const bool moving = length > float(p.moving);
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;
@@ -336,7 +336,7 @@ __global__ void transition(TaskBuffers b) {
     r[2] = imu.y * imu.y;
     r[3] = spin.x * spin.x + spin.y * spin.y;
     r[4] = up.x * up.x + up.y * up.y;
-    r[6] = float(done);
+    r[6] = float(done != 0);
     float forceSq = 0, forceAbs = 0, pose = 0;
     for (int k = 0; k < targetCount; k++) {
         const auto &j = p.joint[k];

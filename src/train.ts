@@ -123,6 +123,7 @@ export async function train(
     async function drain() {
         writeSync(fd, await backend.drain());
     }
+    let zeroActionEpisodeReward: number;
     let finalEvaluationWall = 0;
     let evaluationIndex = 0;
     async function evaluate(index: number, reset?: () => void) {
@@ -144,18 +145,26 @@ export async function train(
             index,
             steps,
             ...reward,
+            zeroActionEpisodeReward,
             wallSeconds,
             preparationSeconds,
             samplesPerSecond: steps / wallSeconds,
         };
         if (threshold !== undefined && reward.rewardPerStep >= threshold && firstThreshold === null)
             firstThreshold = evaluation;
+        if (reward.episodeReward < zeroActionEpisodeReward)
+            console.warn(
+                `Warning: evaluation ${index} at ${steps} steps returned ${reward.episodeReward}, below zero-action return ${zeroActionEpisodeReward}`,
+            );
         console.log(JSON.stringify({ evaluation }));
         writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
         return reward;
     }
     try {
         await backend.reset();
+        zeroActionEpisodeReward = await backend.evaluateZeroAction();
+        if (!Number.isFinite(zeroActionEpisodeReward))
+            throw new Error("Non-finite zero-action episode reward");
         await evaluate(0);
         for (let update = 1; update <= iterations; update++) {
             const iterationStart = performance.now();
@@ -188,6 +197,11 @@ export async function train(
                 evaluation = {
                     "eval/episode_reward": reward.episodeReward,
                     "eval/episode_reward_per_step": reward.rewardPerStep,
+                    "eval/zero_action_episode_reward": zeroActionEpisodeReward,
+                    "eval/mean_episode_length": reward.meanEpisodeLength,
+                    "eval/fall_share": reward.fallShare,
+                    "eval/lateral_bound_share": reward.lateralBoundShare,
+                    "eval/time_limit_share": reward.timeLimitShare,
                 };
             } else {
                 losses = await backend.losses();

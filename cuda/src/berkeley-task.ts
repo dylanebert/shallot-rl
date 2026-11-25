@@ -9,9 +9,9 @@ import {
 } from "@dylanebert/shallot-rl/tasks";
 import { native } from "./native";
 
-function parameters(forward?: ForwardReward) {
+function parameters(forward?: ForwardReward, distinctEndReasons = false) {
     const fields = {
-        forward: forwardParameters(berkeleyTask(forward).forwardReward),
+        forward: forwardParameters(berkeleyTask(forward).forwardReward, distinctEndReasons),
         dt: T.dt,
         episodeSteps: T.episodeSteps,
         actionScale: T.actionScale,
@@ -109,13 +109,14 @@ export class CudaBerkeleyTask {
     constructor(
         readonly worlds: number,
         forward?: ForwardReward,
+        distinctEndReasons = false,
     ) {
         this.addon = require(new URL("../build/go1.node", import.meta.url).pathname);
         this.physics = new CudaBerkeleyHumanoidBatch(worlds);
         try {
             this.actions = native.actorTestBuffer(worlds * this.actionWidth);
             this.results = native.deviceBuffer(worlds * BERKELEY_RESULT.stride);
-            const { row, layout } = parameters(forward);
+            const { row, layout } = parameters(forward, distinctEndReasons);
             this.handle = this.addon.createBerkeley(
                 { worlds, ...this.physics.devicePointers(), ...this.devicePointers() },
                 row,

@@ -19,6 +19,7 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
         return time;
     });
     const log = spyOn(console, "log").mockImplementation(() => {});
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
     const shape = {
         observations: 5,
         actions: 1,
@@ -88,11 +89,19 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
                         state.fill(1, layout.deviation, layout.deviation + shape.observations);
                         return state.buffer;
                     },
+                    evaluateZeroAction: async () => {
+                        event("zero-action");
+                        return 1;
+                    },
                     evaluate: async (index) => {
                         event(`evaluate:${index}`);
                         return {
                             episodeReward: index,
                             rewardPerStep: index,
+                            meanEpisodeLength: 7,
+                            fallShare: 0.25,
+                            lateralBoundShare: 0.25,
+                            timeLimitShare: 0.5,
                             losses: { loss: 2 },
                         };
                     },
@@ -109,6 +118,7 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
         expect(events).toEqual([
             "now",
             "reset",
+            "zero-action",
             "now",
             "now",
             "evaluate:0",
@@ -149,6 +159,15 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
                 .split("\n")
                 .map((line) => JSON.parse(line));
         const evaluations = await rows("evaluations.jsonl");
+        for (const row of evaluations) {
+            expect(row).toMatchObject({
+                zeroActionEpisodeReward: 1,
+                meanEpisodeLength: 7,
+                fallShare: 0.25,
+                lateralBoundShare: 0.25,
+                timeLimitShare: 0.5,
+            });
+        }
         expect(evaluations.map(({ steps, wallSeconds }) => [steps, wallSeconds])).toEqual(
             checkpointEvery === undefined
                 ? [
@@ -169,12 +188,23 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
         expect((await rows("metrics.jsonl")).map(({ loss }) => loss)).toEqual(
             checkpointEvery === undefined ? [1, 2, 2] : [2, 2, 2],
         );
+        expect((await rows("metrics.jsonl")).at(-1)).toMatchObject({
+            "eval/zero_action_episode_reward": 1,
+            "eval/mean_episode_length": 7,
+            "eval/fall_share": 0.25,
+            "eval/lateral_bound_share": 0.25,
+            "eval/time_limit_share": 0.5,
+        });
+        expect(warn.mock.calls).toEqual([
+            ["Warning: evaluation 0 at 0 steps returned 0, below zero-action return 1"],
+        ]);
         expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toEqual({
             firstThreshold: evaluations[1],
             endSteps: 12,
             wallSeconds: checkpointEvery === undefined ? 3.03 : 4.03,
         });
     } finally {
+        warn.mockRestore();
         log.mockRestore();
         clock.mockRestore();
         await rm(out, { recursive: true, force: true });

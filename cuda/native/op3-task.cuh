@@ -142,7 +142,8 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
     const auto pos = w.point(1,V{});
     const bool fallen=up.z<p.fallUp || pos.y<p.fallHeight;
-    bool done=fallen || p.forward.outside(p.forward.sideways(pos.x,pos.z,h.startX,h.startZ));
+    bool unhealthy=fallen;
+    const bool lateral=p.forward.outside(p.forward.sideways(pos.x,pos.z,h.startX,h.startZ));
     double t[terms]{}, force2=0, effort=0;
     t[0]=exp(-(sq(cmd.x-local.x)+sq(cmd.y-local.y))/p.linearSigma);
     t[1]=exp(-sq(cmd.z-g.z)/p.angularSigma);
@@ -152,7 +153,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
         const double twist=w.twist(j);
         h.angle[k]+=remainder(twist-h.twist[k],tau);
         h.twist[k]=twist;
-        done |= h.angle[k]<-p.bound || h.angle[k]>p.bound;
+        unhealthy |= h.angle[k]<-p.bound || h.angle[k]>p.bound;
         const double a=b.input[i*actions+k], f=h.force[k];
         t[5]+=fabs(f); force2+=sq(f);
         t[6]+=sq(a-h.last[k])+sq(a-2.*h.last[k]+h.previous[k]);
@@ -161,6 +162,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     }
     t[5]+=sqrt(force2);
     t[7]=sqrt(sq(cmd.x/p.units[0])+sq(cmd.y/p.units[1])+sq(cmd.z/p.units[2]))<p.threshold ? effort : 0;
+    const unsigned done=p.forward.termination(unhealthy,lateral);
     t[8]=done && h.age<p.terminationAge;
     for(auto& f:p.feet) {
         const auto vel=w.velocity(int(f.body),vec<double>(f.site));

@@ -10,7 +10,7 @@ export type ForwardReward = {
 const ant = antTask();
 export const forwardYawNoise = ant.angleNoise;
 
-export function forwardParameters(options?: ForwardReward) {
+export function forwardParameters(options?: ForwardReward, distinctEndReasons = false) {
     const [x, z] = forwardAxis(options ?? {});
     return Float64Array.of(
         Number(options !== undefined),
@@ -21,6 +21,7 @@ export function forwardParameters(options?: ForwardReward) {
         forwardYawNoise,
         ant.surviveReward,
         ant.controlWeight,
+        Number(distinctEndReasons),
     );
 }
 

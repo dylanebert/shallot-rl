@@ -258,8 +258,8 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         term[20] += sq(e) * j.pose;
     }
     const bool healthy = !done;
-    done |= p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ));
-    term[15] = done;
+    const unsigned termination = p.forward.termination(done, p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ)));
+    term[15] = termination != 0;
     for (int k = 0; k < 2; ++k) {
         const bool first = h.air[k] > 0 && (s.contact[k] || h.contact[k]);
         h.air[k] += p.dt;
@@ -281,8 +281,8 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     }
     out.reward = float(p.forward.enabled ? p.forward.score(s.imu.x,s.imu.z,healthy,effort) : bound(total, 0, p.rewardCap));
     out.steps = ++h.steps;
-    out.terminated = done;
-    out.truncated = !done && h.steps >= unsigned(p.episodeSteps);
+    out.terminated = termination;
+    out.truncated = !termination && h.steps >= unsigned(p.episodeSteps);
     if (++h.commandStep >= unsigned(p.commandSteps)) {
         command(h, p);
         h.commandStep = 0;

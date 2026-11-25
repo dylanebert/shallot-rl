@@ -1,7 +1,11 @@
 #pragma once
 
 struct ForwardReward {
-    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight;
+    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons;
+    // Only the dedicated evaluation worlds distinguish a lateral exit from termination.
+    __device__ unsigned termination(bool unhealthy, bool lateral) const {
+        return unhealthy ? 1 : lateral ? (distinctEndReasons ? 2 : 1) : 0;
+    }
     __device__ double sideways(double x, double z, double startX, double startZ) const {
         return axisX * (z - startZ) - axisZ * (x - startX);
     }

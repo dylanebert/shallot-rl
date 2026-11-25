@@ -84,22 +84,23 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
     const output = native.deviceBuffer(worlds * stride);
     const state = native.deviceBuffer(3 * worlds);
     const read = () => {
-        const data = native.deviceBuffer(2 * worlds, state);
+        const data = native.deviceBuffer(3 * worlds, state);
         return {
             returns: data.subarray(0, worlds),
             lengths: new Uint32Array(data.buffer, data.byteOffset + worlds * 4, worlds),
+            endReasons: new Uint32Array(data.buffer, data.byteOffset + 2 * worlds * 4, worlds),
         };
     };
     return {
         reset: (index: number) => task.reset((seed + Math.imul(index, 0x9e3779b9)) >>> 0),
         step(
-            learner: CUDALearner,
+            learner: CUDALearner | undefined,
             index: number,
             step: number,
             inspect?: () => void,
             testDraws?: bigint,
         ) {
-            learner.act(
+            learner?.act(
                 {
                     worlds,
                     observations: results,
@@ -136,13 +137,22 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
         },
         read,
         score(horizon?: number) {
-            const { returns, lengths } = read();
+            const { returns, lengths, endReasons } = read();
             const episodeReward = returns.reduce((sum, value) => sum + value, 0) / worlds;
             const rewardPerStep = horizon
                 ? episodeReward / horizon
                 : returns.reduce((sum, value, i) => sum + value / Math.max(lengths[i], 1), 0) /
                   worlds;
-            return { episodeReward, rewardPerStep };
+            const share = (reason: number) =>
+                endReasons.reduce((count, end) => count + Number(end === reason), 0) / worlds;
+            return {
+                episodeReward,
+                rewardPerStep,
+                meanEpisodeLength: lengths.reduce((sum, length) => sum + length, 0) / worlds,
+                fallShare: share(1),
+                lateralBoundShare: share(2),
+                timeLimitShare: share(3),
+            };
         },
         dispose() {
             native.deviceBuffer(0, state);
@@ -209,18 +219,18 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         humanoid: CudaHumanoidTask,
         "berkeley-humanoid": CudaBerkeleyTask,
     }[task];
-    const environment = (count: number) =>
+    const environment = (count: number, distinctEndReasons = false) =>
         task === "op3"
-            ? new CudaOp3Task(count, scale, forwardReward)
+            ? new CudaOp3Task(count, scale, forwardReward, distinctEndReasons)
             : task === "go1"
-              ? new CudaGo1Task(count, 0, forwardReward)
+              ? new CudaGo1Task(count, 0, forwardReward, distinctEndReasons)
               : task === "berkeley-humanoid"
-                ? new CudaBerkeleyTask(count, forwardReward)
+                ? new CudaBerkeleyTask(count, forwardReward, distinctEndReasons)
                 : task === "ant"
                   ? new CudaAntTask(count, scale)
                   : new Environment(count);
     const env = environment(worlds);
-    const evalTask = environment(128);
+    const evalTask = environment(128, true);
     const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);
     const recorder = createRecorder(env, steps * chunks, seed);
     const R = env.resultLayout;
@@ -275,6 +285,13 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         resetEnvironment: (seed) => env.reset(seed),
         async checkpoint() {
             return encodeCheckpoint(shape, learner.readCheckpointState());
+        },
+        async evaluateZeroAction() {
+            evaluator.reset(0);
+            evalTask.setActions(new Float32Array(evalTask.worlds * evalTask.actionWidth));
+            for (let step = 0; step < evalTask.episodeSteps; step++)
+                evaluator.step(undefined, 0, step);
+            return evaluator.score(horizon).episodeReward;
         },
         async evaluate(index) {
             evaluator.reset(index);

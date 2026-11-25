@@ -25,7 +25,12 @@ export interface TrainingBackend {
     resetEnvironment(seed: number): void;
     /** Compact PPO snapshot, including the three counters and four padding bytes. */
     checkpoint(): Promise<ArrayBuffer>;
+    evaluateZeroAction(): Promise<number>;
     evaluate(index: number): Promise<{
+        meanEpisodeLength: number;
+        fallShare: number;
+        lateralBoundShare: number;
+        timeLimitShare: number;
         episodeReward: number;
         rewardPerStep: number;
         losses: Record<string, number>;
