@@ -1,0 +1,2 @@
+stage: 8
+finding: The forward-mode non-finite sensor guarantee is incomplete outside Berkeley. Go1's CUDA transition and standard/reference equivalents only check finiteness of the torso height: with a finite above-band origin and NaN gyro (e.g. non-finite torso angular velocity), the episode can continue and receive the healthy bonus. OP3 likewise only checks height finiteness, and its joint-bound comparison does not reject a NaN angle. Berkeley does explicitly check its other sensors. The Mac suite passed 115 tests in 18.14 s; those checks do not exercise these cases.
