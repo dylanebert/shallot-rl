@@ -175,7 +175,7 @@ export function* controlStandardBerkeley(
                     Math.abs(x) <= p.floor.halfExtent &&
                     Math.abs(z) <= p.floor.halfExtent,
             );
-            return { height: origin[1], velocity: zup(sub(v, cross(w, center))), contact };
+            return { origin, height: origin[1], velocity: zup(sub(v, cross(w, center))), contact };
         });
         return {
             imu,
@@ -344,14 +344,10 @@ export function* controlStandardBerkeley(
             yield;
             const state = sample();
             const s = sensors(state);
-            const fallen =
-                (forward ? s.height <= forwardMinimumHeight(p.root[1]) : s.gravity[2] > 0) ||
-                ![s.height, ...s.angles, ...s.rates, ...s.spin, ...s.imu, ...s.gravity].every(
-                    Number.isFinite,
-                );
-            const ended = fallen || outsideLateralBound(forward, sideways(s));
-            const frameStep = ++step;
-            const truncated = !ended && step === p.episodeSteps;
+            const accel = rotate(
+                conjugate(state[1].q),
+                add([0, l.gravity, 0], sub(s.imu, live.s.imu).map((x) => x / p.dt) as V),
+            );
             const r = p.reward;
             const norm = Math.hypot(...cmd);
             let slip = 0,
@@ -377,6 +373,19 @@ export function* controlStandardBerkeley(
                 const curve = t * t * (3 - 2 * t);
                 phaseError += sq(f.height - r.swingHeight * (x <= 0.5 ? curve : 1 - curve));
             });
+            const final = observe(s, accel, force);
+            const fallen =
+                (forward
+                    ? s.height <= forwardMinimumHeight(p.root[1]) ||
+                      !final.value.every(Number.isFinite) ||
+                      s.feet.some((foot) => !foot.origin.every(Number.isFinite))
+                    : s.gravity[2] > 0) ||
+                ![s.height, ...s.angles, ...s.rates, ...s.spin, ...s.imu, ...s.gravity].every(
+                    Number.isFinite,
+                );
+            const ended = fallen || outsideLateralBound(forward, sideways(s));
+            const frameStep = ++step;
+            const truncated = !ended && step === p.episodeSteps;
             const e = s.angles.map((x, i) => x - p.joints[i].home);
             const raw = [
                 Math.exp(-(sq(cmd[0] - s.local[0]) + sq(cmd[1] - s.local[1])) / r.trackingSigma),
@@ -424,11 +433,6 @@ export function* controlStandardBerkeley(
                       )
                     : clamp(sum(scaled), 0, r.cap),
             );
-            const accel = rotate(
-                conjugate(state[1].q),
-                add([0, l.gravity, 0], sub(s.imu, live.s.imu).map((x) => x / p.dt) as V),
-            );
-            const final = observe(s, accel, force);
             if (++age >= Math.round(p.command.holdSeconds / p.dt)) {
                 cmd = draw();
                 age = 0;

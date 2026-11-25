@@ -105,7 +105,17 @@ export function op3BodySample(p: Task, rows: Float32Array) {
 /** Float64 transcription of Op3Joystick._get_obs, _get_reward and _get_termination. */
 export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, uniformNoise: V) {
     const fallen = p.forwardReward
-        ? !Number.isFinite(s.height) || s.height <= p.fall.height
+        ? s.height <= p.fall.height ||
+          ![
+              s.height,
+              ...s.gyro,
+              ...s.gravity,
+              ...s.angles,
+              ...s.origin!,
+              ...s.facing!,
+              ...h.last,
+              ...h.observation.slice(0, 2 * OP3_FRAME),
+          ].every(Number.isFinite)
         : s.height < p.fall.height || s.gravity[2] < p.fall.up;
     const course =
         p.forwardReward &&
@@ -138,6 +148,7 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
     const terminated =
         fallen ||
         course?.outside === true ||
+        course?.invalid === true ||
         s.angles.some((q) => q < -p.controlBound || q > p.controlBound);
     const r = p.reward;
     const raw = {

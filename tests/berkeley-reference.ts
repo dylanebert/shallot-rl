@@ -27,6 +27,7 @@ export interface BerkeleySample {
     angles: readonly number[];
     rates: readonly number[];
     forces: readonly number[];
+    footPosition: Feet<Vec>;
     footHeight: Feet<number>;
     footVelocity: Feet<Vec>;
     contact: Feet<boolean>;
@@ -121,6 +122,7 @@ export function berkeleySensors(
     const imu = velocity(1);
     const delta = previousImu ? sub(imu, previousImu) : [0, 0, 0];
     const footBodies = [7, 13];
+    const footPosition = feet((k) => add(com(footBodies[k]), lever(footBodies[k])));
     return {
         imu,
         origin: add(com(1), lever(1)),
@@ -137,13 +139,14 @@ export function berkeleySensors(
             dot(sub(angular(b), angular(a)), rotate(rotation(a), rotate(frameA, [0, 0, 1]))),
         ),
         forces,
-        footHeight: feet((k) => add(com(footBodies[k]), lever(footBodies[k]))[1]),
+        footPosition,
+        footHeight: feet((k) => footPosition[k][1]),
         footVelocity: feet((k) => zUp(velocity(footBodies[k]))),
         contact: feet((k) => {
             // Geometric sensor proxy: a transformed foot-box vertex inside the finite floor.
             const body = footBodies[k];
             const q = rotation(body);
-            const center = add(com(body), lever(body));
+            const center = footPosition[k];
             const [x, y, z] = berkeleyFootHalfExtents;
             for (const a of [-x, x])
                 for (const b of [-y, y])
@@ -193,7 +196,22 @@ export function berkeleyReference(
     start?: Vec,
 ) {
     const fallen =
-        (forward ? s.height <= forwardMinimumHeight(model[0].position[1]) : s.gravity[2] > 0) ||
+        (forward
+            ? s.height <= forwardMinimumHeight(model[0].position[1]) ||
+              ![
+                  ...s.localVelocity,
+                  ...s.gyro,
+                  ...s.accelerometer,
+                  ...s.forces,
+                  ...s.footVelocity.flat(),
+                  ...s.footPosition.flat(),
+                  ...h.air,
+                  ...s.origin!,
+                  ...s.facing!,
+                  ...h.lastAction,
+                  ...h.phase,
+              ].every(Number.isFinite)
+            : s.gravity[2] > 0) ||
         [
             ...s.angles,
             ...s.rates,
@@ -243,7 +261,7 @@ export function berkeleyReference(
         ...s.footVelocity.flat(),
         ...air,
     ];
-    const done = fallen || course?.outside === true;
+    const done = fallen || course?.outside === true || course?.invalid === true;
     const commandLength = Math.hypot(...h.command);
     const raw = [
         Math.exp(-square(h.command.slice(0, 2).map((x, i) => x - s.localVelocity[i])) / 0.5),

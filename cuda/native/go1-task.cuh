@@ -297,13 +297,14 @@ __global__ void transition(TaskBuffers b) {
     Result &out = b.results[i];
     float angles[targetCount], rates[targetCount], heights[footCount];
     Vec<float> feet[footCount];
-    bool contacts[footCount], first[footCount];
+    bool contacts[footCount], first[footCount], sensorInvalid = false;
     w.joints(angles, rates);
     w.feet(feet);
     for (int k = 0; k < footCount; k++) {
         int foot = int(p.foot[k].body);
         auto site = xyz<double>(w.body(foot, bodyPosition)) + rotate(w.q(foot), vec<double>(p.foot[k].lever));
         heights[k] = float(site.y);
+        if (p.forward.enabled) sensorInvalid |= !isfinite(site.x) || !isfinite(site.y) || !isfinite(site.z);
         Vec<double> excess{outside(site.x, -p.floorExtent, p.floorExtent),
                            outside(site.y, p.floorBottom, p.floorTop),
                            outside(site.z, -p.floorExtent, p.floorExtent)};
@@ -325,9 +326,12 @@ __global__ void transition(TaskBuffers b) {
     const Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
     const float length = sqrtf(dot(cmd, cmd));
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
-    const bool invalidHeight = p.forward.enabled && !isfinite(pos.y);
-    const bool fallen = p.forward.enabled ? !invalidHeight && pos.y <= p.forward.minimumHeight : up.z < 0;
-    const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)), invalidHeight);
+    if (p.forward.enabled) {
+        sensorInvalid |= !isfinite(pos.y);
+        for (float value : out.finalValueObservation) sensorInvalid |= !isfinite(value);
+    }
+    const bool fallen = p.forward.enabled ? isfinite(pos.y) && pos.y <= p.forward.minimumHeight : up.z < 0;
+    const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)), sensorInvalid);
     const bool moving = length > float(p.moving);
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;
@@ -380,7 +384,7 @@ __global__ void transition(TaskBuffers b) {
         const auto velocity = xyz<double>(w.body(torso, bodyLinear)) - cross(w.omega<double>(torso), rotate(q, vec<double>(p.pose[torso - 1].center)));
         double effort = 0;
         for (float a : h.action) effort += double(a) * a;
-        out.reward = float(p.forward.score(velocity.x, velocity.z, !fallen && !invalidHeight, effort));
+        out.reward = float(p.forward.score(velocity.x, velocity.z, !fallen && !sensorInvalid, effort));
     }
     out.steps = ++h.steps;
     out.terminated = done;

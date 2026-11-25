@@ -203,7 +203,11 @@ export function* controlStandardOp3(
                 }),
             );
             if (history) obs.set(history.subarray(0, 2 * OP3_FRAME), OP3_FRAME);
-            return obs;
+            return {
+                obs,
+                invalid:
+                    !!forward && (!values.every(Number.isFinite) || !obs.every(Number.isFinite)),
+            };
         };
         const reset = () => {
             if (snapshot) world.restore(snapshot);
@@ -230,7 +234,7 @@ export function* controlStandardOp3(
             angles = p.joints.map((j) => j.home);
             const state = sample();
             start = state[1].origin;
-            return { state, observation: observe(state) };
+            return { state, observation: observe(state).obs };
         };
         let { state, observation } = reset();
         let total = 0;
@@ -259,8 +263,9 @@ export function* controlStandardOp3(
             const root = now[1];
             const v = sub(root.v, cross(root.w, root.center));
             const local = rotate(conjugate(root.q), v);
+            const { obs: final, invalid } = observe(now, observation);
             const fallen = forward
-                ? !Number.isFinite(root.origin[1]) || root.origin[1] <= p.fall.height
+                ? invalid || !Number.isFinite(root.origin[1]) || root.origin[1] <= p.fall.height
                 : gravity[2] < p.fall.up || root.origin[1] < p.fall.height;
             const ended =
                 fallen ||
@@ -331,7 +336,6 @@ export function* controlStandardOp3(
                     ? forwardReward(forwardProjection(courseAxis, v[0], v[2]), !fallen, action)
                     : Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)),
             );
-            const final = observe(now, observation);
             const scoredCommand = command;
             if (!options.continuous && !firstEpisodeOnly && (ended || truncated))
                 ({ state, observation } = reset());

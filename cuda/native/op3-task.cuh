@@ -109,7 +109,7 @@ __device__ void reset(Buffers b,unsigned i,History& h,const Params& p) {
 }
 __device__ V gravity(World w) { return zup(rotateQ(w.q(1),V{0,0,1})); }
 __device__ V gyro(World w) { return rotateQ(humanoid::inverse(w.q(1)),w.spin(1)); }
-__device__ void observe(World w,History& h,float* out,const float* history) {
+__device__ bool observe(World w,History& h,float* out,const float* history) {
     const auto g=gyro(w), up=gravity(w);
     double course[3];
     if (w.p.forward.enabled) {
@@ -120,6 +120,7 @@ __device__ void observe(World w,History& h,float* out,const float* history) {
         course[2] = w.p.forward.sideways(pos.x,pos.z,h.startX,h.startZ);
     }
     float frameValues[frame];
+    bool sensorInvalid=false;
     for (int k=0; k<frame; ++k) {
         double v;
         if (k<3) v=g[k];
@@ -130,9 +131,15 @@ __device__ void observe(World w,History& h,float* out,const float* history) {
         const double unit = k<3 ? w.p.units[2] : k>=6 && k<9 ? w.p.units[k-6] : 1;
         const double noise = uniform(h,-1,1);
         frameValues[k]=float(clip(v,w.p.clip*unit)+w.p.noise*unit*noise);
+        // Clipping can hide a non-finite input, so check before it as well.
+        if(w.p.forward.enabled) sensorInvalid |= !isfinite(v) || !isfinite(frameValues[k]);
     }
-    for(int k=0;k<2*frame;++k) out[frame+k]=history ? history[k] : 0;
+    for(int k=0;k<2*frame;++k) {
+        out[frame+k]=history ? history[k] : 0;
+        if(w.p.forward.enabled) sensorInvalid |= !isfinite(out[frame+k]);
+    }
     for(int k=0;k<frame;++k) out[k]=frameValues[k];
+    return sensorInvalid;
 }
 __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) {
     const auto& p=w.p;
@@ -163,15 +170,15 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     }
     t[5]+=sqrt(force2);
     t[7]=sqrt(sq(cmd.x/p.units[0])+sq(cmd.y/p.units[1])+sq(cmd.z/p.units[2]))<p.threshold ? effort : 0;
-    const unsigned done=p.forward.termination(fallen,lateral,pastJointBound || invalidHeight);
-    t[8]=done && h.age<p.terminationAge;
     for(auto& f:p.feet) {
         const auto vel=w.velocity(int(f.body),vec<double>(f.site));
         const double speed2=sq(vel.x)+sq(vel.z);
         if(w.contact(f)) t[9]+=speed2;
         t[10]+=sq(w.point(int(f.body),vec<double>(f.site)).y-p.clearance)*sqrt(sqrt(speed2));
     }
-    observe(w,h,out.finalObservation,out.observation);
+    const bool sensorInvalid=observe(w,h,out.finalObservation,out.observation) || invalidHeight;
+    const unsigned done=p.forward.termination(fallen,lateral,pastJointBound || sensorInvalid);
+    t[8]=done && h.age<p.terminationAge;
     if (p.forward.enabled) for (int k=0; k<3; ++k) out.command[k] = out.finalObservation[6+k];
     double total=0;
     for(int k=0;k<terms;++k) {
@@ -179,7 +186,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
         const double scaled=t[k]*p.weights[k];
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
-    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen && !invalidHeight,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
+    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen && !sensorInvalid,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
     out.steps=++h.episode;
     out.terminated=done; out.truncated=!done && h.episode>=p.episode;
     if(out.terminated || out.truncated) reset(b,i,h,p);

@@ -91,8 +91,10 @@ function sensors(rows: Float32Array) {
     });
     const feet = task.footBodies.map((b) => {
         const arm = lever(b, task.footSite);
-        const [x, y, z] = add(read(b, BODY_LAYOUT.position), arm);
+        const position = add(read(b, BODY_LAYOUT.position), arm);
+        const [x, y, z] = position;
         return {
+            position,
             height: y,
             velocity: zUp(velocity(b, arm)),
             contact:
@@ -358,7 +360,9 @@ export function* controlStandardGo1(
             const final = observe(now, force, acceleration);
             const fallen = forward
                 ? !Number.isFinite(now.position[1]) ||
-                  now.position[1] <= forwardMinimumHeight(task.reset.pivotHeight)
+                  now.position[1] <= forwardMinimumHeight(task.reset.pivotHeight) ||
+                  !final.critic.every(Number.isFinite) ||
+                  now.feet.some((foot) => !foot.position.every(Number.isFinite))
                 : now.up[2] < 0;
             const done = fallen || outsideLateralBound(forward, sideways(now));
             if (!passive && options.continuous && options.passiveOnTermination && done) {

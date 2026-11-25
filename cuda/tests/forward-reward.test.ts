@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
+import { BERKELEY_TASK } from "../../src/berkeley-task";
+import { GO1_TASK } from "../../src/go1-task";
 import { berkeleyReference, berkeleySensors } from "../../tests/berkeley-reference";
 import { go1Sensors, JoystickReference } from "../../tests/go1-reference";
 import { op3BodySample, op3Reference } from "../../tests/op3-reference";
@@ -90,7 +92,7 @@ test("scaled CUDA OP3 clips lateral offset before adding command noise", () => {
 });
 
 test.each(["go1", "op3", "berkeley"] as const)(
-    "%s CUDA forward distinguishes a height-band fall from a bad height sensor",
+    "%s CUDA forward distinguishes a height-band fall from a non-finite sensor",
     (body) => {
         const task =
             body === "go1"
@@ -100,12 +102,30 @@ test.each(["go1", "op3", "berkeley"] as const)(
                   : new CudaBerkeleyTask(1, {}, true);
         const bound = body === "go1" ? 0.2397 : body === "op3" ? 0.3843 : 0.444;
         const y = BODY_LAYOUT.stride + BODY_LAYOUT.position + 1;
+        const corruptWord =
+            body === "go1"
+                ? BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity
+                : body === "op3"
+                  ? 2 * BODY_LAYOUT.stride + BODY_LAYOUT.rotation
+                  : BERKELEY_TASK.foot.bodies[0] * BODY_LAYOUT.stride + BODY_LAYOUT.linearVelocity;
+        const foot =
+            body === "go1"
+                ? GO1_TASK.footBodies[0]
+                : body === "berkeley"
+                  ? BERKELEY_TASK.foot.bodies[0]
+                  : undefined;
+        const badContact =
+            foot === undefined
+                ? []
+                : ([[bound + 0.01, 4, foot * BODY_LAYOUT.stride + BODY_LAYOUT.position]] as const);
         try {
-            for (const [height, reason] of [
+            for (const [height, reason, word] of [
                 [bound + 0.01, 0],
                 [bound - 0.01, 1],
                 [-Infinity, 4],
-            ]) {
+                [bound + 0.01, 4, corruptWord],
+                ...badContact,
+            ] as const) {
                 task.reset(42);
                 task.setActions(new Float32Array(task.actionWidth));
                 const setHeight = () => {
@@ -117,6 +137,7 @@ test.each(["go1", "op3", "berkeley"] as const)(
                               ? op3BodySample(task.params, rows).sensors([], []).height
                               : berkeleySensors(rows, undefined, []).height;
                     task.physics.writeBodies(y, Float32Array.of(rows[y] + height - root));
+                    if (word !== undefined) task.physics.writeBodies(word, Float32Array.of(NaN));
                 };
                 let words: Float32Array | Uint32Array;
                 if (task instanceof CudaGo1Task) {
@@ -131,6 +152,8 @@ test.each(["go1", "op3", "berkeley"] as const)(
                 }
                 const flags = new Uint32Array(words.buffer, words.byteOffset, words.length);
                 expect(flags[task.resultLayout.terminated]).toBe(reason);
+                const values = new Float32Array(words.buffer, words.byteOffset, words.length);
+                expect(values[task.resultLayout.reward] > 0.2).toBe(reason === 0);
             }
         } finally {
             task.dispose();

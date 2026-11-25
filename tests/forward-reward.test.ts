@@ -21,66 +21,92 @@ import { op3BodySample, op3Reference } from "./op3-reference";
 const heading = 0.7;
 const axis = forwardAxis({ heading });
 
-test("Go1 forward falls below its standing height fraction without inversion", () => {
-    const rows = new Float32Array(14 * BODY_LAYOUT.stride);
-    for (let body = 1; body < 14; body++)
-        rows[body * BODY_LAYOUT.stride + BODY_LAYOUT.rotation + 3] = 1;
-    rows[BODY_LAYOUT.stride + BODY_LAYOUT.position + 1] = 0.23;
-    const ref = new JoystickReference(0, 0, {});
-    ref.reset();
-    const result = ref.step(rows, rows, Array(12).fill(0));
-    expect(result.terminated).toBe(1);
-    expect(result.reward).toBe(0);
-});
+test.each([false, true])(
+    "Go1 forward ends on low height or a non-finite gyro (gyro: %s)",
+    (badGyro) => {
+        const rows = new Float32Array(14 * BODY_LAYOUT.stride);
+        for (let body = 1; body < 14; body++)
+            rows[body * BODY_LAYOUT.stride + BODY_LAYOUT.rotation + 3] = 1;
+        rows[BODY_LAYOUT.stride + BODY_LAYOUT.position + 1] = badGyro ? 0.28 : 0.23;
+        const ref = new JoystickReference(0, 0, {});
+        ref.reset();
+        const after = rows.slice();
+        if (badGyro) after[BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity] = NaN;
+        const result = ref.step(rows, after, Array(12).fill(0));
+        expect(result.terminated).toBe(1);
+        expect(result.reward).toBe(0);
+    },
+);
 
-test("OP3 forward remains healthy above the band even when tilted", () => {
-    const p = op3Task(1.83, {});
-    const zero = Array(OP3_ACTIONS).fill(0);
-    const sample = op3BodySample(
-        p,
-        new Float32Array(p.physics.bodyCount * p.physics.stride),
-    ).sensors(zero, zero);
-    const result = op3Reference(
-        p,
-        { ...sample, height: 0.4, gravity: [1, 0, 0] },
-        {
-            command: [0, 0, 0],
-            last: zero,
-            previous: zero,
-            observation: [],
-            commandAge: 0,
-            episodeAge: 0,
-            start: [0, 0, 0],
-        },
-        zero,
-        Array(49).fill(0),
-    );
-    expect(result.terminated).toBe(false);
-    expect(result.reward).toBeCloseTo(1 / 3, 12);
-});
+test.each([false, true])(
+    "OP3 forward ignores tilt but rejects a non-finite angle (angle: %s)",
+    (badAngle) => {
+        const p = op3Task(1.83, {});
+        const zero = Array(OP3_ACTIONS).fill(0);
+        const sample = op3BodySample(
+            p,
+            new Float32Array(p.physics.bodyCount * p.physics.stride),
+        ).sensors(zero, zero);
+        const result = op3Reference(
+            p,
+            {
+                ...sample,
+                height: 0.4,
+                gravity: [1, 0, 0],
+                angles: badAngle ? [NaN, ...sample.angles.slice(1)] : sample.angles,
+            },
+            {
+                command: [0, 0, 0],
+                last: zero,
+                previous: zero,
+                observation: [],
+                commandAge: 0,
+                episodeAge: 0,
+                start: [0, 0, 0],
+            },
+            zero,
+            Array(49).fill(0),
+        );
+        expect(result.terminated).toBe(badAngle);
+        expect(result.reward).toBeCloseTo(badAngle ? 0 : 1 / 3, 12);
+    },
+);
 
-test("Berkeley forward falls below its standing height fraction without inversion", () => {
-    const zero = Array(12).fill(0);
-    const sample = berkeleySensors(new Float32Array(14 * BODY_LAYOUT.stride), undefined, zero);
-    const result = berkeleyReference(
-        { ...sample, height: 0.43, gravity: [0, 0, -1] },
-        {
-            command: [0, 0, 0],
-            phase: [0, 0],
-            lastAction: zero,
-            air: [0, 0],
-            peak: [0, 0],
-            contact: [false, false],
-        },
-        zero,
-        Array(33).fill(0),
-        1,
-        {},
-        sample.origin,
-    );
-    expect(result.terminated).toBe(true);
-    expect(result.reward).toBe(0);
-});
+test.each([false, true])(
+    "Berkeley forward ends on low height or non-finite foot velocity (foot: %s)",
+    (badFoot) => {
+        const zero = Array(12).fill(0);
+        const sample = berkeleySensors(new Float32Array(14 * BODY_LAYOUT.stride), undefined, zero);
+        const result = berkeleyReference(
+            {
+                ...sample,
+                height: badFoot ? 0.515 : 0.43,
+                gravity: [0, 0, -1],
+                footVelocity: badFoot
+                    ? [
+                          [NaN, 0, 0],
+                          [0, 0, 0],
+                      ]
+                    : sample.footVelocity,
+            },
+            {
+                command: [0, 0, 0],
+                phase: [0, 0],
+                lastAction: zero,
+                air: [0, 0],
+                peak: [0, 0],
+                contact: [false, false],
+            },
+            zero,
+            Array(33).fill(0),
+            1,
+            {},
+            sample.origin,
+        );
+        expect(result.terminated).toBe(true);
+        expect(result.reward).toBe(0);
+    },
+);
 
 test("scaled OP3 clips then noises forward command slots in command units", () => {
     const p = op3Task(1.83, {});

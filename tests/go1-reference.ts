@@ -117,7 +117,19 @@ export class JoystickReference {
         this.start ??= pre.origin;
         const fallen = this.forward
             ? !Number.isFinite(now.origin[1]) ||
-              now.origin[1] <= forwardMinimumHeight(model[0].position[1])
+              now.origin[1] <= forwardMinimumHeight(model[0].position[1]) ||
+              ![
+                  ...clean,
+                  ...acceleration,
+                  ...now.spin,
+                  ...drive,
+                  ...now.feet.flat(),
+                  ...now.sites.flat(),
+                  ...this.air,
+                  ...now.origin,
+                  ...now.facing,
+                  ...this.last,
+              ].every(Number.isFinite)
             : now.up[2] < 0;
         const course =
             this.forward &&
@@ -155,7 +167,7 @@ export class JoystickReference {
             0,
             0,
         ];
-        const terminated = Number(fallen || course?.outside === true);
+        const terminated = Number(fallen || course?.outside || course?.invalid || false);
         this.steps = elapsed + 1;
         const truncated = Number(this.steps >= 1200 && !terminated);
         const cmdNorm = Math.hypot(...this.command);

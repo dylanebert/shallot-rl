@@ -142,7 +142,8 @@ __device__ void reset(Buffers b, unsigned i, History& h, const Params& p, bool a
 }
 struct Sample {
     V imu, local, gyro, gravity, spin, footVelocity[2], origin;
-    double height, angle[actions], rate[actions], footHeight[2];
+    double height, angle[actions], rate[actions];
+    V footPosition[2];
     bool contact[2];
 };
 __device__ Sample sample(World w) {
@@ -162,7 +163,7 @@ __device__ Sample sample(World w) {
     }
     for (int k = 0; k < 2; ++k) {
         const int b = int(w.p.footBody[k]);
-        s.footHeight[k] = w.site(b).y;
+        s.footPosition[k] = w.site(b);
         s.footVelocity[k] = zup(w.velocity(b));
         s.contact[k] = w.contact(b);
     }
@@ -258,22 +259,25 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         term[19] += fmax(0., fabs(s.angle[k] - j.midpoint) - half);
         term[20] += sq(e) * j.pose;
     }
+    for (int k = 0; k < 2; ++k) {
+        const bool first = h.air[k] > 0 && (s.contact[k] || h.contact[k]);
+        h.air[k] += p.dt;
+        if (forward) sensorInvalid |= invalid(s.footPosition[k], true);
+        const double footHeight = s.footPosition[k].y;
+        h.peak[k] = fmax(h.peak[k], footHeight);
+        term[9] += s.contact[k] ? hypot(s.imu.x, s.imu.z) : 0;
+        term[10] += fabs(footHeight - p.swingHeight) * sqrt(hypot(s.footVelocity[k].x, s.footVelocity[k].y));
+        term[11] += first ? sq(h.peak[k] / p.swingHeight - 1) : 0;
+        term[12] += first && moving ? fmin(h.air[k] - p.airTime[0], p.airTime[1] - p.airTime[0]) : 0;
+        term[13] += sq(footHeight - desired(h.phase[k], p.swingHeight));
+    }
+    term[13] = exp(-term[13] / p.phaseSigma);
+    observe(s, h, p, w.q(1), out.finalObservation, out.finalValueObservation);
+    if (forward) for (float value : out.finalValueObservation) sensorInvalid |= !isfinite(value);
     const bool healthy = !fallen && !sensorInvalid;
     const bool lateral = p.forward.outside(p.forward.sideways(s.origin.x,s.origin.z,h.startX,h.startZ));
     const unsigned termination = p.forward.termination(fallen, lateral, sensorInvalid);
     term[15] = termination != 0;
-    for (int k = 0; k < 2; ++k) {
-        const bool first = h.air[k] > 0 && (s.contact[k] || h.contact[k]);
-        h.air[k] += p.dt;
-        h.peak[k] = fmax(h.peak[k], s.footHeight[k]);
-        term[9] += s.contact[k] ? hypot(s.imu.x, s.imu.z) : 0;
-        term[10] += fabs(s.footHeight[k] - p.swingHeight) * sqrt(hypot(s.footVelocity[k].x, s.footVelocity[k].y));
-        term[11] += first ? sq(h.peak[k] / p.swingHeight - 1) : 0;
-        term[12] += first && moving ? fmin(h.air[k] - p.airTime[0], p.airTime[1] - p.airTime[0]) : 0;
-        term[13] += sq(s.footHeight[k] - desired(h.phase[k], p.swingHeight));
-    }
-    term[13] = exp(-term[13] / p.phaseSigma);
-    observe(s, h, p, w.q(1), out.finalObservation, out.finalValueObservation);
     double total = 0;
     for (int k = 0; k < terms; ++k) {
         const double weighted = p.weights[k] == 0 ? 0 : term[k] * p.weights[k] * p.rewardDt;
