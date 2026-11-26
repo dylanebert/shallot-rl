@@ -418,12 +418,17 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
                 : target === "go1"
                   ? GO1_SCHEDULE
                   : LEGACY_SCHEDULE;
-    const iterations = integer("iterations", schedule.iterations);
+    const shape = "shape" in schedule ? schedule.shape : PPO_DEFAULTS;
+    // Keep step counters and checkpoint names exact, with room for evaluation-limit offsets.
+    const iterationLimit = plateau
+        ? Math.floor((Number.MAX_SAFE_INTEGER - 2) / (shape.trajectories * shape.steps))
+        : schedule.iterations;
+    const iterations = integer("iterations", iterationLimit);
     const checkpointEvery = options.has("--checkpoint-every")
         ? integer("checkpoint-every", 0)
         : undefined;
-    if (iterations > schedule.iterations)
-        throw new Error(`Iterations must be at most ${schedule.iterations}`);
+    if (iterations > iterationLimit)
+        throw new Error(`Iterations must be at most ${iterationLimit}`);
     const task =
         target === "berkeley-humanoid"
             ? BERKELEY

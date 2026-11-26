@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
+import { recordHeaderFromCounts } from "../src/record";
 import { trainCommand } from "../src/train";
 import {
     BERKELEY_SCHEDULE,
@@ -148,6 +149,78 @@ test("OP3 race scale preserves the learner horizon and experience in body time",
 test("a smaller OP3 keeps the native PPO update budget", () => {
     expect(op3Schedule(0.585).iterations).toBe(op3Schedule().iterations);
 });
+
+test.each([undefined, GO1_SCHEDULE.iterations + 1])(
+    "Go1 plateau training accepts iteration limit %s without the schedule cap",
+    async (iterations) => {
+        const out = await mkdtemp(join(tmpdir(), "train-plateau-"));
+        const log = spyOn(console, "log").mockImplementation(() => {});
+        const stop = new Error("stop before rollout");
+        try {
+            await expect(
+                trainCommand(
+                    [
+                        "go1",
+                        "--reward",
+                        "race",
+                        "--plateau",
+                        "--wall-cap",
+                        "10",
+                        "--checkpoint-every",
+                        "1",
+                        "--out",
+                        out,
+                        ...(iterations === undefined ? [] : ["--iterations", String(iterations)]),
+                    ],
+                    () => ({
+                        description: {},
+                        recordHeader: recordHeaderFromCounts({
+                            resultBytes: 60,
+                            actions: 1,
+                            bodies: 3,
+                            numEnvs: 2,
+                            worlds: 2,
+                            policy: "ppo",
+                            seed: 0,
+                        }),
+                        reset() {
+                            throw stop;
+                        },
+                        setRaceTarget() {},
+                        rollout() {},
+                        resetEnvironment() {},
+                        dispose() {},
+                        learn: async () => {},
+                        losses: async () => ({}),
+                        drain: async () => new Uint8Array(),
+                        synchronize: async () => {},
+                        checkpoint: async () => {
+                            throw stop;
+                        },
+                        evaluate: async () => {
+                            throw stop;
+                        },
+                        evaluateZeroAction: async () => {
+                            throw stop;
+                        },
+                    }),
+                ),
+            ).rejects.toBe(stop);
+            const { configuration } = JSON.parse(log.mock.calls[0]![0]);
+            const { trajectories, steps } = GO1_SCHEDULE.shape;
+            const samples = trajectories * steps;
+            const limit = iterations ?? Math.floor((Number.MAX_SAFE_INTEGER - 2) / samples);
+            expect(configuration).toMatchObject({
+                iterationLimit: limit,
+                evaluationLimit: limit + 1,
+                stepLimit: limit * samples,
+            });
+        } finally {
+            log.mockRestore();
+            await rm(out, { recursive: true, force: true });
+        }
+    },
+);
 
 test("train command rejects unknown tasks, removed options and invalid flags before backend creation", async () => {
     for (const [args, message] of [
