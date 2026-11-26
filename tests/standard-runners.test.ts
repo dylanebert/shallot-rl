@@ -163,6 +163,63 @@ test("runStandardOp3 holds the command within training noise and rolls zero-padd
     expect(count).toBeGreaterThan(0);
 });
 
+test("Berkeley can suppress pushes without changing observations through the first push action", async () => {
+    const maxPushSteps = Math.round(BERKELEY_TASK.pushes.interval[1] / BERKELEY_TASK.dt);
+    const run = async (disablePerturbations?: boolean) => {
+        const observations: Float32Array[] = [];
+        const action = new Float32Array(BERKELEY_TASK.joints.length);
+        const policy = {
+            ...zeroPolicy(action.length, 1),
+            actions: (obs: Float32Array) => {
+                observations.push(obs.slice());
+                return action;
+            },
+        };
+        let entities: number[] = [];
+        const app = await createApp({
+            defaults: false,
+            plugins: [StandardPhysicsPlugin, BerkeleyHumanoidPlugin],
+            setup(world) {
+                entities = spawnStandardBerkeley(world);
+            },
+        });
+        try {
+            const { world } = app;
+            const actor = controlStandardBerkeley(world, entities, policy, 1, 0, {
+                continuous: true,
+                disablePerturbations,
+            });
+            expect(actor.next().done).toBe(false);
+            world.tick();
+            actor.next();
+            const { linearVelocity: v } = world.storage(GlobalTransform);
+            const velocities = () =>
+                entities.slice(1).map((e) => [v.x.get(e), v.y.get(e), v.z.get(e)]);
+            // The first action includes the initial reset. After that, sample across the
+            // controller's action only, before physics can change the velocities.
+            for (let step = 1; step <= maxPushSteps; step++) {
+                const before = velocities();
+                expect(actor.next().done).toBe(false);
+                if (disablePerturbations) expect(velocities()).toEqual(before);
+                else if (
+                    velocities().some((velocity, i) => velocity.some((x, j) => x !== before[i][j]))
+                ) {
+                    return observations;
+                }
+                world.tick();
+                actor.next();
+            }
+            return observations;
+        } finally {
+            app.dispose();
+        }
+    };
+    const baseline = await run();
+    expect(baseline.length).toBeLessThanOrEqual(maxPushSteps);
+    const unperturbed = await run(true);
+    expect(unperturbed.slice(0, baseline.length)).toEqual(baseline);
+}, 10_000);
+
 test("a passive Berkeley controller does not push any link", async () => {
     const action = new Float32Array(BERKELEY_TASK.joints.length).fill(1);
     const policy = { ...zeroPolicy(action.length, 1), actions: () => action };

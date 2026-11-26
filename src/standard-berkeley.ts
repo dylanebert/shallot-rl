@@ -319,14 +319,16 @@ export function* controlStandardBerkeley(
             const magnitude = uniform(p.pushes.magnitude[0], p.pushes.magnitude[1]);
             if (!passive && ++pushStep === pushInterval) {
                 pushStep = 0;
-                const push: V = [magnitude * Math.cos(angle), 0, -magnitude * Math.sin(angle)];
-                for (const entity of entities.slice(1)) {
-                    const velocity: V = [
-                        t.linearVelocity.x.get(entity),
-                        t.linearVelocity.y.get(entity),
-                        t.linearVelocity.z.get(entity),
-                    ];
-                    setLinearVelocity(world, entity, vec(add(velocity, push)));
+                if (!options.disablePerturbations) {
+                    const push: V = [magnitude * Math.cos(angle), 0, -magnitude * Math.sin(angle)];
+                    for (const entity of entities.slice(1)) {
+                        const velocity: V = [
+                            t.linearVelocity.x.get(entity),
+                            t.linearVelocity.y.get(entity),
+                            t.linearVelocity.z.get(entity),
+                        ];
+                        setLinearVelocity(world, entity, vec(add(velocity, push)));
+                    }
                 }
             }
             const target = Float32Array.from(

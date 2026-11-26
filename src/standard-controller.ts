@@ -11,6 +11,8 @@ export type ControllerOptions = {
     continuous?: boolean;
     /** In continuous mode, keep observing but apply no joint drive after task termination. */
     passiveOnTermination?: boolean;
+    /** Disable task perturbations (default false), but still consume their random draws to preserve the noise stream. */
+    disablePerturbations?: boolean;
     /** Restore a world snapshot on reset; only for controllers owning the world. */
     restore?: boolean;
 };
