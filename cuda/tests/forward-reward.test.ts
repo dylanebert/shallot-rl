@@ -183,13 +183,20 @@ test("race target occupies Float64 lane 10 without changing forward lanes", () =
     expect(ordinary[10]).toBeNaN();
 });
 
+const standstillTarget = 0.0099999999;
 const courseCases = bodies.flatMap((body) =>
-    (["forward", "race", "retargeted race"] as const).map((mode) => [body, mode] as const),
+    (["forward", "race", "retargeted race", "standstill race"] as const).map(
+        (mode) => [body, mode] as const,
+    ),
 );
 test.each(courseCases)(
     "%s CUDA %s transition agrees with the float64 course reference",
     (body, mode) => {
-        const course = mode === "forward" ? forward : { ...forward, race: { target: 0.4 } };
+        const still = mode === "standstill race";
+        const course =
+            mode === "forward"
+                ? forward
+                : { ...forward, race: { target: still ? standstillTarget : 0.4 } };
         const scored = mode === "retargeted race" ? { ...forward, race: { target: 1.2 } } : course;
         const task =
             body === "go1"
@@ -255,6 +262,7 @@ test.each(courseCases)(
                         const ref = new JoystickReference(42, 0, scored);
                         ref.reset();
                         const expected = ref.step(before, after, actions);
+                        if (still) expect(expected.terms[5]).toBeLessThan(-1e-5);
                         if (mode !== "forward") {
                             expected.terms.forEach((term, i) => {
                                 expect(rows[task.resultLayout.terms + i]).toBeCloseTo(term, 6);
@@ -295,6 +303,7 @@ test.each(courseCases)(
                             actions,
                             noise(),
                         );
+                        if (still) expect(ref.raw.zeroCommand).toBeGreaterThan(0);
                         if (mode !== "forward") {
                             ref.scaled.forEach((term, i) => {
                                 expect(rows[task.resultLayout.scaledTerms + i]).toBeCloseTo(
@@ -327,6 +336,11 @@ test.each(courseCases)(
                         scored,
                         berkeleySensors(before, undefined, zeros).origin,
                     );
+                    if (still) {
+                        // Berkeley records the standstill cost, but its joystick weight is zero.
+                        expect(ref.raw[16]).toBeGreaterThan(1e-5);
+                        expect(rows[task.resultLayout.rawTerms + 16]).toBeCloseTo(ref.raw[16], 5);
+                    }
                     if (mode !== "forward") {
                         ref.terms.forEach((term, i) => {
                             expect(rows[task.resultLayout.scaledTerms + i]).toBeCloseTo(term, 4);
@@ -372,59 +386,108 @@ test.each(bodies)("%s CUDA race physics ground holds at 200 m but not 260 m", (b
     }
 });
 
-test.each(bodies)("%s CUDA race foot contact at 200 m matches the reference", (body) => {
-    const task = makeTask(body, 1, race);
-    try {
-        task.reset(42);
-        const before = task.readBodies();
-        const placeFeet = () => {
-            const rows = task.readBodies();
-            for (let link = 1; link < task.bodyCount; link++) {
-                const at = link * stride + position;
-                task.physics.writeBodies(at, Float32Array.of(rows[at] + 200, rows[at + 1] - 0.15));
-                task.physics.writeBodies(link * stride + linearVelocity, Float32Array.of(1));
+const contactCases = [
+    ...bodies.map((body) => [body, 0.8] as const),
+    ["go1", standstillTarget],
+    ["berkeley", standstillTarget],
+] as const;
+test.each(contactCases)(
+    "%s CUDA race foot contact at 200 m matches the reference at target %s",
+    (body, target) => {
+        const course = { ...race, race: { target } };
+        const task = makeTask(body, 1, course);
+        try {
+            task.reset(42);
+            const before = task.readBodies();
+            if (task instanceof CudaBerkeleyTask) {
+                // Start in the air so the planted sample below scores a touchdown.
+                for (let link = 1; link < task.bodyCount; link++) {
+                    const y = link * stride + position + 1;
+                    task.physics.writeBodies(y, Float32Array.of(before[y] + 0.15));
+                }
+                task.evaluateBodies();
             }
-        };
-        const inspect = () => {
-            const after = task.readBodies();
-            if (task instanceof CudaGo1Task) {
-                const ref = new JoystickReference(42, 0, race);
-                ref.reset();
-                const expected = ref.step(before, after, Array(12).fill(0)).terms[11];
-                expect(expected).toBeLessThan(-0.001);
-                expect(task.readResult()[task.resultLayout.terms + 11]).toBeCloseTo(expected, 6);
-            } else if (task instanceof CudaOp3Task) {
-                const sample = op3BodySample(task.params, after).sensors([], []);
-                const slip = sample.feet.reduce(
-                    (sum, foot) =>
-                        sum + (foot.contact ? foot.velocity[0] ** 2 + foot.velocity[1] ** 2 : 0),
-                    0,
-                );
-                expect(slip).toBeGreaterThan(1);
-                expect(task.readResults()[task.resultLayout.rawTerms + 9]).toBeCloseTo(slip, 6);
-            } else {
-                const sample = berkeleySensors(after, undefined, [], race);
-                const slip =
-                    Math.hypot(...sample.globalVelocity.slice(0, 2)) *
-                    sample.contact.filter(Boolean).length;
-                expect(slip).toBeGreaterThan(1);
-                const words = task.readResults();
-                const values = new Float32Array(words.buffer, words.byteOffset, words.length);
-                expect(values[task.resultLayout.rawTerms + 9]).toBeCloseTo(slip, 6);
+            const placeFeet = () => {
+                const rows = task instanceof CudaBerkeleyTask ? before : task.readBodies();
+                for (let link = 1; link < task.bodyCount; link++) {
+                    const at = link * stride + position;
+                    task.physics.writeBodies(
+                        at,
+                        Float32Array.of(rows[at] + 200, rows[at + 1] - 0.15),
+                    );
+                    task.physics.writeBodies(link * stride + linearVelocity, Float32Array.of(1));
+                }
+            };
+            const inspect = () => {
+                const after = task.readBodies();
+                if (task instanceof CudaGo1Task) {
+                    const ref = new JoystickReference(42, 0, course);
+                    ref.reset();
+                    const expected = ref.step(before, after, Array(12).fill(0)).terms[11];
+                    if (target === standstillTarget) expect(expected).toBeCloseTo(0, 9);
+                    else expect(expected).toBeLessThan(-0.001);
+                    expect(task.readResult()[task.resultLayout.terms + 11]).toBeCloseTo(
+                        expected,
+                        6,
+                    );
+                } else if (task instanceof CudaOp3Task) {
+                    const sample = op3BodySample(task.params, after).sensors([], []);
+                    const slip = sample.feet.reduce(
+                        (sum, foot) =>
+                            sum +
+                            (foot.contact ? foot.velocity[0] ** 2 + foot.velocity[1] ** 2 : 0),
+                        0,
+                    );
+                    expect(slip).toBeGreaterThan(1);
+                    expect(task.readResults()[task.resultLayout.rawTerms + 9]).toBeCloseTo(slip, 6);
+                } else {
+                    const sample = berkeleySensors(after, undefined, [], course);
+                    const slip =
+                        Math.hypot(...sample.globalVelocity.slice(0, 2)) *
+                        sample.contact.filter(Boolean).length;
+                    expect(slip).toBeGreaterThan(1);
+                    const words = task.readResults();
+                    const values = new Float32Array(words.buffer, words.byteOffset, words.length);
+                    expect(values[task.resultLayout.rawTerms + 9]).toBeCloseTo(slip, 6);
+                    const zeros = Array<number>(12).fill(0);
+                    const dt = BERKELEY_TASK.dt;
+                    const ref = berkeleyReference(
+                        sample,
+                        {
+                            command: [0, 0, 0],
+                            phase: [0, 0],
+                            lastAction: zeros,
+                            air: [dt, dt],
+                            peak: [0, 0],
+                            contact: [false, false],
+                        },
+                        zeros,
+                        Array(33).fill(0),
+                        2,
+                        course,
+                        berkeleySensors(before, undefined, []).origin,
+                    );
+                    if (target === standstillTarget) expect(ref.terms[12]).toBeCloseTo(0, 9);
+                    else expect(Math.abs(ref.terms[12])).toBeGreaterThan(1e-5);
+                    expect(values[task.resultLayout.scaledTerms + 12]).toBeCloseTo(
+                        ref.terms[12],
+                        6,
+                    );
+                }
+            };
+            if (task instanceof CudaGo1Task)
+                task.step(inspect, (mark) => {
+                    if (mark === 2) placeFeet();
+                });
+            else {
+                placeFeet();
+                task.evaluateBodies(inspect);
             }
-        };
-        if (task instanceof CudaGo1Task)
-            task.step(inspect, (mark) => {
-                if (mark === 2) placeFeet();
-            });
-        else {
-            placeFeet();
-            task.evaluateBodies(inspect);
+        } finally {
+            task.dispose();
         }
-    } finally {
-        task.dispose();
-    }
-});
+    },
+);
 
 test.each(bodies)(
     "%s CUDA race speed uses reset-to-terminal displacement and elapsed time",

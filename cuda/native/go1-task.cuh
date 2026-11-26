@@ -324,12 +324,16 @@ __global__ void transition(TaskBuffers b) {
     const auto spin = zup(w.omega<float>(torso));
     const auto gyro = rotate(inverse(q), w.omega<float>(torso));
     Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
+    double length = sqrtf(dot(cmd, cmd));
+    double threshold = float(p.moving);
     if (p.forward.race()) {
         const auto facing = rotate(q, Vec<double>{1, 0, 0});
         const double heading = p.forward.relativeHeading(facing.x, facing.z);
-        cmd = Vec<float>{float(p.forward.target * cos(heading)), float(p.forward.target * sin(heading)), 0};
+        const double x = p.forward.target * cos(heading), y = p.forward.target * sin(heading);
+        cmd = Vec<float>{float(x), float(y), 0};
+        length = hypot(x, y);
+        threshold = p.moving;
     }
-    const float length = sqrtf(dot(cmd, cmd));
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
     if (p.forward.enabled) {
         sensorInvalid |= !isfinite(pos.y);
@@ -337,7 +341,7 @@ __global__ void transition(TaskBuffers b) {
     }
     const bool fallen = p.forward.enabled ? isfinite(pos.y) && pos.y <= p.forward.minimumHeight : up.z < 0;
     const unsigned done = p.forward.termination(fallen, p.forward.outside(p.forward.sideways(pos.x, pos.z, h.startX, h.startZ)), sensorInvalid);
-    const bool moving = length > float(p.moving);
+    const bool moving = length > threshold;
     const auto delta = cmd - local;
     const float yaw = cmd.z - gyro.z;
     float r[rewardTerms]{};
@@ -351,7 +355,7 @@ __global__ void transition(TaskBuffers b) {
     for (int k = 0; k < targetCount; k++) {
         const auto &j = p.joint[k];
         const float error = angles[k] - float(j.home), a = b.actions[i * targetCount + k];
-        if (length < float(p.moving))
+        if (length < threshold)
             r[5] += fabsf(error);
         pose += error * error * float(j.poseFactor);
         const float force = h.force[k], change = a - h.action[k];
