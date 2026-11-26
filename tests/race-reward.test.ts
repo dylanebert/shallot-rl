@@ -74,7 +74,7 @@ const look = (words: Float32Array, start: number, expected: readonly number[], d
 test("Go1 standard race terms, return and course slots match the reference on the extended ground", async () => {
     const p = go1Task(forward);
     expect(p.floor.halfExtent).toBe(256);
-    expect(p.raceCurriculum).toEqual({ start: 1.39, step: 0.25, cap: 5.56 });
+    expect(p.raceCurriculum).toEqual({ start: 0.5, step: 0.25, cap: 5.56 });
     const ref = new JoystickReference(42, 1, forward);
     ref.reset();
     const action = Array<number>(12).fill(0);
@@ -111,7 +111,7 @@ test("Go1 standard race terms, return and course slots match the reference on th
 test("OP3 standard race terms, return and course slots match the reference on the extended ground", async () => {
     const p = op3Task(1.83, forward);
     expect(p.floor.halfExtent).toBe(256);
-    expect(p.raceCurriculum.start).toBe(0.54);
+    expect(p.raceCurriculum.start).toBeCloseTo(0.6764, 4);
     expect(p.raceCurriculum.step).toBeCloseTo(0.338, 3);
     expect(p.raceCurriculum.cap).toBe(2.16);
     const action = Array<number>(OP3_ACTIONS).fill(0);
@@ -171,7 +171,7 @@ test("OP3 standard race terms, return and course slots match the reference on th
 test("Berkeley standard race terms, return and course slots match the reference on the extended ground", async () => {
     const p = berkeleyTask(forward);
     expect(p.floor.halfExtent).toBe(256);
-    expect(p.raceCurriculum.start).toBe(0.92);
+    expect(p.raceCurriculum.start).toBe(Math.SQRT1_2);
     expect(p.raceCurriculum.step).toBeCloseTo(0.354, 3);
     expect(p.raceCurriculum.cap).toBe(3.68);
     const action = Array<number>(12).fill(0);

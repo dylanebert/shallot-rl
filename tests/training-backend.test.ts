@@ -188,7 +188,7 @@ test("train --reward race keeps the joystick schedule and requires a cap with --
     const done = new Error("checked backend options");
     const create: TrainingBackendFactory = (options) => {
         expect(options.schedule).toBe(GO1_SCHEDULE);
-        expect(options.forwardReward).toEqual({ lateralBound: 0.72, race: { target: 1.39 } });
+        expect(options.forwardReward).toEqual({ lateralBound: 0.72, race: { target: 0.5 } });
         throw done;
     };
     try {
