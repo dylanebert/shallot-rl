@@ -18,6 +18,7 @@ import {
     GO1_RESULT_LAYOUT as R,
     readFrame,
 } from "@dylanebert/shallot-rl";
+import { raceStarts } from "../../tests/race-starts";
 import { initialTrainingState } from "../src/training-state";
 
 const shape = { ...GO1_PPO_SHAPE, trajectories: 4, steps: 3, epochs: 1, minibatches: 1 };
@@ -46,7 +47,7 @@ cudaTest(
             task: "go1",
             seed,
             shape,
-            forwardReward: { race: { target: 0.4, start: 0.4 } },
+            forwardReward: { race: { target: raceStarts.go1, start: raceStarts.go1 } },
             schedule: {
                 worlds,
                 requestedSteps: worlds * shape.steps,

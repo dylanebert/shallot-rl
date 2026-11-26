@@ -10,6 +10,7 @@ import { CARTPOLE } from "../src/task";
 import { train, trainCommand } from "../src/train";
 import type { TrainingBackend, TrainingBackendFactory } from "../src/training-backend";
 import { GO1_SCHEDULE } from "../src/training-schedule";
+import { raceStarts } from "./race-starts";
 
 async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery = 4, lossMs = 0) {
     const out = await mkdtemp(join(tmpdir(), "race-training-"));
@@ -107,9 +108,13 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
             .split("\n")
             .map((s) => JSON.parse(s));
         const checkpoints = await Promise.all(
-            evaluations
-                .slice(1)
-                .map(({ steps }) => Bun.file(join(out, `checkpoint-${steps}.json`)).json()),
+            evaluations.slice(1).map(async ({ steps }) => {
+                const path = join(out, `checkpoint-${steps}`);
+                return {
+                    metadata: await Bun.file(`${path}.json`).json(),
+                    policy: await loadPolicy(`${path}.bin`),
+                };
+            }),
         );
         return {
             events,
@@ -153,7 +158,11 @@ test("race target rises after evaluation, re-measures the baseline, and labels t
         [1.39, reached, 1.39 * 10, -1.39],
         [next, 0, next * 10, -next],
     ]);
-    expect(checkpoints.slice(0, 2).map((c) => c.forwardReward)).toEqual([
+    // Standard replay scores with the loaded policy's forwardReward, not the JSON directly.
+    expect(checkpoints[1].policy.forwardReward).toEqual({
+        race: { target: next, start: raceStarts.go1 },
+    });
+    expect(checkpoints.slice(0, 2).map((c) => c.metadata.forwardReward)).toEqual([
         { race: { target: 1.39, start: 0.5 } },
         { race: { target: next, start: 0.5 } },
     ]);
@@ -208,42 +217,50 @@ test.each([
     },
 );
 
-test("train --reward race keeps the joystick schedule and requires a cap with --plateau", async () => {
-    const out = await mkdtemp(join(tmpdir(), "race-command-"));
-    const done = new Error("checked backend options");
-    const create: TrainingBackendFactory = (options) => {
-        expect(options.schedule).toBe(GO1_SCHEDULE);
-        expect(options.forwardReward).toEqual({
-            lateralBound: 0.72,
-            race: { target: 0.5, start: 0.5 },
-        });
-        throw done;
-    };
-    try {
-        await expect(
-            trainCommand(["go1", "--reward", "race", "--plateau"], create),
-        ).rejects.toThrow("--wall-cap");
-        await expect(
-            trainCommand(
-                [
-                    "go1",
-                    "--reward",
-                    "race",
-                    "--plateau",
-                    "--wall-cap",
-                    "10",
-                    "--lateral-bound",
-                    "0.72",
-                    "--out",
-                    out,
-                ],
-                create,
-            ),
-        ).rejects.toThrow(done.message);
-    } finally {
-        await rm(out, { recursive: true, force: true });
-    }
-});
+test.each([
+    ["go1", [], raceStarts.go1],
+    ["op3", ["--scale", "1.83"], raceStarts.op3],
+    ["berkeley-humanoid", [], raceStarts.berkeley],
+] as const)(
+    "train %s --reward race passes the production start to the backend and requires a plateau cap",
+    async (body, flags, start) => {
+        const out = await mkdtemp(join(tmpdir(), "race-command-"));
+        const done = new Error("checked backend options");
+        const create: TrainingBackendFactory = (options) => {
+            if (body === "go1") expect(options.schedule).toBe(GO1_SCHEDULE);
+            expect(options.forwardReward).toEqual({
+                lateralBound: 0.72,
+                race: { target: start, start },
+            });
+            throw done;
+        };
+        try {
+            await expect(
+                trainCommand([body, ...flags, "--reward", "race", "--plateau"], create),
+            ).rejects.toThrow("--wall-cap");
+            await expect(
+                trainCommand(
+                    [
+                        body,
+                        ...flags,
+                        "--reward",
+                        "race",
+                        "--plateau",
+                        "--wall-cap",
+                        "10",
+                        "--lateral-bound",
+                        "0.72",
+                        "--out",
+                        out,
+                    ],
+                    create,
+                ),
+            ).rejects.toThrow(done.message);
+        } finally {
+            await rm(out, { recursive: true, force: true });
+        }
+    },
+);
 
 async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEvery?: number) {
     const out = await mkdtemp(join(tmpdir(), "training-backend-"));

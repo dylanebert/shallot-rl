@@ -18,7 +18,13 @@ import {
 import { go1Sensors, JoystickReference } from "./go1-reference";
 import { op3BodySample, op3Reference } from "./op3-reference";
 
-const forward = { heading: 0.7, race: { target: 0.8, start: 0.4 } };
+import { raceStarts } from "./race-starts";
+
+const race = (body: keyof typeof raceStarts) => ({
+    heading: 0.7,
+    race: { target: 0.8, start: raceStarts[body] },
+});
+const forward = race("go1");
 const held = [-0.3, 0.2, 0.5] as const;
 
 test("the held target earns full linear tracking both straight and 90 degrees from the course", () => {
@@ -72,6 +78,78 @@ const look = (words: Float32Array, start: number, expected: readonly number[], d
         expect(words[start + i]).toBeCloseTo(expected[i], digits);
 };
 
+test.each([
+    [
+        "go1",
+        runStandardGo1,
+        1,
+        12,
+        GO1_RESULT_LAYOUT,
+        GO1_RESULT_LAYOUT.terms,
+        GO1_RESULT_LAYOUT.stride,
+    ],
+    [
+        "op3",
+        runStandardOp3,
+        1.83,
+        OP3_ACTIONS,
+        OP3_RESULT,
+        OP3_RESULT.scaledTerms,
+        OP3_RESULT.rawTerms,
+    ],
+    [
+        "berkeley",
+        runStandardBerkeley,
+        1,
+        12,
+        BERKELEY_RESULT,
+        BERKELEY_RESULT.scaledTerms,
+        BERKELEY_RESULT.rawTerms,
+    ],
+] as const)(
+    "%s standard scales only linear tracking with the target/start ratio",
+    async (body, run, scale, actions, layout, from, to) => {
+        const raceStart = raceStarts[body];
+        const termsAt = async (target: number, start: number) => {
+            const terms: Float32Array[] = [];
+            await run(
+                {
+                    scale,
+                    forwardReward: {
+                        lateralBound: 0,
+                        heading: forward.heading,
+                        race: { target, start },
+                    },
+                    actions: () => new Float32Array(actions).fill(0.2),
+                },
+                1,
+                42,
+                (frame) => {
+                    const { words, at } = result(frame, layout.stride, actions);
+                    terms.push(words.slice(at + from, at + to));
+                },
+                true,
+                held,
+            );
+            expect(terms).toHaveLength(1);
+            return terms[0];
+        };
+        // Normalize at each target using a unit multiplier: changing the target also
+        // changes the tracking error, even on an identical trajectory.
+        let previousOther: number[] | undefined;
+        for (const target of [1.25 * raceStart, 1.5 * raceStart]) {
+            const [unit, ...otherUnit] = await termsAt(target, target);
+            const [linear, ...other] = await termsAt(target, raceStart);
+            expect(unit).toBeGreaterThan(1e-5);
+            expect(linear).toBeCloseTo(unit * (target / raceStart), 6);
+            expect(other).toEqual(otherUnit);
+            if (previousOther) expect(other).toEqual(previousOther);
+            previousOther = other;
+        }
+    },
+    5000,
+);
+
 test("Go1 standard race terms, return and course slots match the reference on the extended ground", async () => {
     const p = go1Task(forward);
     expect(p.floor.halfExtent).toBe(256);
@@ -110,6 +188,7 @@ test("Go1 standard race terms, return and course slots match the reference on th
 });
 
 test("OP3 standard race terms, return and course slots match the reference on the extended ground", async () => {
+    const forward = race("op3");
     const p = op3Task(1.83, forward);
     expect(p.floor.halfExtent).toBe(256);
     expect(p.raceCurriculum.start).toBeCloseTo(0.6764, 4);
@@ -170,6 +249,7 @@ test("OP3 standard race terms, return and course slots match the reference on th
 });
 
 test("Berkeley standard race terms, return and course slots match the reference on the extended ground", async () => {
+    const forward = race("berkeley");
     const p = berkeleyTask(forward);
     expect(p.floor.halfExtent).toBe(256);
     expect(p.raceCurriculum.start).toBe(Math.SQRT1_2);
@@ -238,16 +318,25 @@ test("Berkeley standard race terms, return and course slots match the reference 
     expect(count).toBeGreaterThan(15);
 });
 
-for (const [run, scale, actions, layout, terms, termination, penalty] of [
-    [runStandardGo1, 1, 12, GO1_RESULT_LAYOUT, GO1_RESULT_LAYOUT.terms, 6, -0.02],
-    [runStandardOp3, 1.83, OP3_ACTIONS, OP3_RESULT, OP3_RESULT.scaledTerms, 8, -1],
-    [runStandardBerkeley, 1, 12, BERKELEY_RESULT, BERKELEY_RESULT.scaledTerms, 15, -0.02],
+for (const [body, run, scale, actions, layout, terms, termination, penalty] of [
+    ["go1", runStandardGo1, 1, 12, GO1_RESULT_LAYOUT, GO1_RESULT_LAYOUT.terms, 6, -0.02],
+    ["op3", runStandardOp3, 1.83, OP3_ACTIONS, OP3_RESULT, OP3_RESULT.scaledTerms, 8, -1],
+    [
+        "berkeley",
+        runStandardBerkeley,
+        1,
+        12,
+        BERKELEY_RESULT,
+        BERKELEY_RESULT.scaledTerms,
+        15,
+        -0.02,
+    ],
 ] as const) {
     test(`${run.name} pays the joystick termination term on a race lateral ending`, async () => {
         const zero = new Float32Array(actions);
         let count = 0;
         await run(
-            { scale, forwardReward: { ...forward, lateralBound: 0 }, actions: () => zero },
+            { scale, forwardReward: { ...race(body), lateralBound: 0 }, actions: () => zero },
             1,
             42,
             (frame) => {
@@ -266,6 +355,7 @@ for (const [run, scale, actions, layout, terms, termination, penalty] of [
 
 // Check the final displacement against independently sampled roots in a known reset pose.
 test("standard OP3 reports terminal course displacement and elapsed seconds", async () => {
+    const forward = race("op3");
     const p = op3Task(1.83, forward);
     const action = new Float32Array(OP3_ACTIONS);
     let summedReward = 0;

@@ -10,6 +10,7 @@ import {
 } from "../../tests/berkeley-reference";
 import { go1Sensors, JoystickReference } from "../../tests/go1-reference";
 import { op3BodySample, op3Reference } from "../../tests/op3-reference";
+import { raceStarts } from "../../tests/race-starts";
 import { CudaBerkeleyTask } from "../src/berkeley-task";
 import { cudaForwardParameters } from "../src/forward-reward";
 import { CudaGo1Task } from "../src/go1-task";
@@ -188,6 +189,48 @@ test("race target occupies Float64 lane 10 without changing forward lanes", () =
     expect(ordinary[10]).toBeNaN();
 });
 
+test.each(
+    bodies.flatMap(
+        (body) =>
+            [
+                [body, "direct"],
+                [body, "retargeted"],
+            ] as const,
+    ),
+)("%s CUDA %s race start scales only the kernel's linear tracking term", (body, mode) => {
+    const start = raceStarts[body];
+    const target = 1.5 * start;
+    const terms = (initialTarget: number, raceStart: number) => {
+        const task = makeTask(body, 1, {
+            heading: forward.heading,
+            race: { target: initialTarget, start: raceStart },
+        });
+        try {
+            task.reset(42);
+            task.setActions(new Float32Array(task.actionWidth).fill(0.2));
+            if (initialTarget !== target) task.setRaceTarget(target);
+            let scaled = new Float32Array();
+            task.step(() => {
+                const result = task instanceof CudaGo1Task ? task.readResult() : task.readResults();
+                const row = new Float32Array(result.buffer, result.byteOffset, result.length);
+                scaled =
+                    task instanceof CudaGo1Task
+                        ? row.slice(task.resultLayout.terms, task.resultLayout.stride)
+                        : row.slice(task.resultLayout.scaledTerms, task.resultLayout.rawTerms);
+            });
+            return scaled;
+        } finally {
+            task.dispose();
+        }
+    };
+    // Hold the final command (and therefore the raw tracking error) fixed.
+    const [unit, ...otherUnit] = terms(target, target);
+    const [linear, ...other] = terms(mode === "direct" ? target : start, start);
+    expect(unit).toBeGreaterThan(1e-5);
+    expect(linear).toBeCloseTo(unit * (target / start), 6);
+    expect(other).toEqual(otherUnit);
+});
+
 const standstillTarget = 0.0099999999;
 const courseCases = bodies.flatMap((body) =>
     (["forward", "race", "retargeted race", "standstill race"] as const).map(
@@ -198,12 +241,18 @@ test.each(courseCases)(
     "%s CUDA %s transition agrees with the float64 course reference",
     (body, mode) => {
         const still = mode === "standstill race";
+        const raceStart = raceStarts[body];
         const course =
             mode === "forward"
                 ? forward
-                : { ...forward, race: { target: still ? standstillTarget : 0.4, start: 0.4 } };
+                : {
+                      ...forward,
+                      race: { target: still ? standstillTarget : raceStart, start: raceStart },
+                  };
         const scored =
-            mode === "retargeted race" ? { ...forward, race: { target: 1.2, start: 0.4 } } : course;
+            mode === "retargeted race"
+                ? { ...forward, race: { target: 1.2, start: raceStart } }
+                : course;
         const task =
             body === "go1"
                 ? new CudaGo1Task(1, 0, course)
@@ -369,11 +418,14 @@ test.each(courseCases)(
     },
 );
 
-const race = { heading: forward.heading, race: { target: 0.8, start: 0.4 } };
+const raceFor = (body: (typeof bodies)[number]) => ({
+    heading: forward.heading,
+    race: { target: 0.8, start: raceStarts[body] },
+});
 const { stride, position, rotation, linearVelocity } = BODY_LAYOUT;
 
 test.each(bodies)("%s CUDA race physics ground holds at 200 m but not 260 m", (body) => {
-    const task = makeTask(body, 1, race);
+    const task = makeTask(body, 1, raceFor(body));
     try {
         for (const x of [200, 260]) {
             task.reset(42);
@@ -400,6 +452,7 @@ const contactCases = [
 test.each(contactCases)(
     "%s CUDA race foot contact at 200 m matches the reference at target %s",
     (body, target) => {
+        const race = raceFor(body);
         const course = { ...race, race: { ...race.race, target } };
         const task = makeTask(body, 1, course);
         try {
@@ -498,6 +551,7 @@ test.each(contactCases)(
 test.each(bodies)(
     "%s CUDA race speed uses reset-to-terminal displacement and elapsed time",
     (body) => {
+        const race = raceFor(body);
         const task = makeTask(body, 2, race);
         const evaluator = createEvaluator(task, 42, false, race);
         try {
