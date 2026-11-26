@@ -1,0 +1,2 @@
+stage: 10
+finding: 10b: Go1 race standstill gating in cuda/native/go1-task.cuh:330–340,354 rounds the rotated command and threshold to float, unlike tests/go1-reference.ts:174–185. With aligned torso and target 0.0099999999, CUDA suppresses the standstill pose penalty while the reference applies it. Per-term reds are not demonstrated: cuda/tests/forward-reward.test.ts:192–193,259–335 uses race targets 0.4 and 1.2, so the Go1 standstill penalty is zero in every such comparison, and the commit lists no standstill mutation.
