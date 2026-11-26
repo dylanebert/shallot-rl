@@ -176,9 +176,10 @@ export class JoystickReference {
         const moving = Number(cmdNorm > 0.01);
         const speed = now.feet.map((v) => Math.hypot(v[0], v[1]));
         const terms = [
-            Math.exp(
-                -(square(command[0] - now.local[0]) + square(command[1] - now.local[1])) / 0.25,
-            ),
+            (this.forward?.race ? this.forward.race.target / this.forward.race.start : 1) *
+                Math.exp(
+                    -(square(command[0] - now.local[0]) + square(command[1] - now.local[1])) / 0.25,
+                ),
             0.5 * Math.exp(-square(command[2] - now.gyro[2]) / 0.25),
             -0.5 * square(now.imuVelocity[1]),
             -0.05 * (square(now.spin[0]) + square(now.spin[1])),

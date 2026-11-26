@@ -387,6 +387,7 @@ export function* controlStandardGo1(
             const speed = now.feet.map(({ velocity }) => Math.hypot(velocity[0], velocity[1]));
             const terms = [
                 weight.linearTracking *
+                    (forward?.race ? forward.race.target / forward.race.start : 1) *
                     Math.exp(
                         (-1 / scoring.trackingSigma) *
                             ((scored[0] - now.linear[0]) ** 2 + (scored[1] - now.linear[1]) ** 2),

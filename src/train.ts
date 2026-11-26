@@ -51,7 +51,8 @@ export async function train(
     },
 ) {
     const { checkpointEvery, wallCap } = factory;
-    let target = factory.forwardReward?.race?.target;
+    const race = factory.forwardReward?.race;
+    let target = race?.target;
     const curriculum =
         target === undefined ? undefined : curriculumForTask(factory.taskName, factory.scale);
     let raisedTarget = false;
@@ -139,11 +140,11 @@ export async function train(
                     episodeLength: task.episodeLength,
                     scale: factory.scale,
                     forwardReward:
-                        target === undefined
+                        !race || target === undefined
                             ? factory.forwardReward
                             : {
                                   ...factory.forwardReward,
-                                  race: { target },
+                                  race: { ...race, target },
                               },
                     layout,
                     bytes: snapshotBytes,
@@ -221,7 +222,7 @@ export async function train(
                 return;
             }
         }
-        if (speed >= 0.9 * target && target < curriculum.cap) {
+        if (speed >= target - curriculum.step && target < curriculum.cap) {
             target = Math.min(curriculum.cap, target + curriculum.step);
             raisedTarget = true;
             await backend.setRaceTarget!(target);
@@ -397,12 +398,10 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             "--lateral-bound requires --reward forward or race and a nonnegative distance",
         );
     const scale = supportsScale ? Number(flag("scale", "1")) : undefined;
+    const start = reward === "race" ? curriculumForTask(target, scale).start : undefined;
     const forwardReward =
-        reward === "race"
-            ? {
-                  lateralBound,
-                  race: { target: curriculumForTask(target, scale).start },
-              }
+        start !== undefined
+            ? { lateralBound, race: { target: start, start } }
             : reward === "forward"
               ? { lateralBound }
               : undefined;

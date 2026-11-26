@@ -188,7 +188,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     double total=0;
     for(int k=0;k<terms;++k) {
         out.rawTerms[k]=float(t[k]);
-        const double scaled=t[k]*p.weights[k];
+        const double scaled=t[k]*p.weights[k]*(k == 0 ? p.forward.linearScale() : 1.);
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
     out.reward=float(p.forward.enabled && !p.forward.race() ? p.forward.score(v.x,v.z,!fallen && !sensorInvalid,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));

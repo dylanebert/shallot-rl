@@ -47,8 +47,9 @@ if (
 )
     throw new Error("Checkpoint dimensions do not match the body");
 const { run, task, spec } = config;
-const target = policy?.forwardReward?.race?.target ?? task.raceCurriculum.start;
-const forwardReward = policy?.forwardReward ?? { race: { target } };
+const { start } = task.raceCurriculum;
+const target = policy?.forwardReward?.race?.target ?? start;
+const forwardReward = policy?.forwardReward ?? { race: { target, start } };
 
 async function evaluate(actions: RunnerPolicy["actions"]) {
     const measured: CourseEpisode[] = [];

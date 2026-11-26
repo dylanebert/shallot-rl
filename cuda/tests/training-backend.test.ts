@@ -46,7 +46,7 @@ cudaTest(
             task: "go1",
             seed,
             shape,
-            forwardReward: { race: { target: 0.4 } },
+            forwardReward: { race: { target: 0.4, start: 0.4 } },
             schedule: {
                 worlds,
                 requestedSteps: worlds * shape.steps,

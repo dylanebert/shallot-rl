@@ -6,7 +6,7 @@ export type ForwardReward = {
     heading?: number;
     /** Maximum sideways displacement from the episode's spawn, in world meters. */
     lateralBound?: number;
-    race?: { target: number };
+    race?: { target: number; start: number };
 };
 
 export function raceCommand(target: number, facing: ArrayLike<number>, heading: number) {
@@ -42,7 +42,7 @@ export function forwardParameters(
         ant.controlWeight,
         Number(distinctEndReasons),
         minimumHeight,
-        ...(options?.race ? [options.race.target] : []),
+        ...(options?.race ? [options.race.target, options.race.start] : []),
     );
 }
 

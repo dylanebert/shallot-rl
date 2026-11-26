@@ -285,7 +285,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
     term[15] = termination != 0;
     double total = 0;
     for (int k = 0; k < terms; ++k) {
-        const double weighted = p.weights[k] == 0 ? 0 : term[k] * p.weights[k] * p.rewardDt;
+        const double weighted = p.weights[k] == 0 ? 0 : term[k] * p.weights[k] * p.rewardDt * (k == 0 ? p.forward.linearScale() : 1.);
         out.scaledTerms[k] = float(weighted);
         out.rawTerms[k] = float(term[k]);
         total += weighted;

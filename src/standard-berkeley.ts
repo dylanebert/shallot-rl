@@ -436,7 +436,12 @@ export function* controlStandardBerkeley(
                 sum(e.map((x, i) => sq(x) * p.joints[i].poseWeight)),
             ];
             const scaled = Object.values(r.weights).map((w, i) =>
-                w === 0 ? 0 : w * raw[i] * r.dt,
+                w === 0
+                    ? 0
+                    : w *
+                      raw[i] *
+                      r.dt *
+                      (i === 0 && forward?.race ? forward.race.target / forward.race.start : 1),
             );
             const reward = Math.fround(
                 axis && !forward?.race

@@ -305,6 +305,7 @@ export function berkeleyReference(
         1, 0.5, 0, -0.15, -1, 0, -2.5e-5, -0.01, 0, -0.25, 0, 0, 2, 1, 0, -1, 0, -0.25, -0.1, -1,
         -1,
     ];
+    if (forward?.race) scales[0] *= forward.race.target / forward.race.start;
     const terms = raw.map((r, i) => r * scales[i] * 0.02);
     const total = sum(terms);
     return {

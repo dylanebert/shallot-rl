@@ -386,6 +386,7 @@ __global__ void transition(TaskBuffers b) {
     float reward = 0;
     for (int k = 0; k < rewardTerms; k++) {
         out.terms[k] = r[k] * float(p.weights[k]) * float(p.rewardDt);
+        if (k == 0 && p.forward.race()) out.terms[k] *= p.forward.linearScale();
         reward += out.terms[k];
     }
     out.reward = clamp(reward, 0, float(p.rewardCap));

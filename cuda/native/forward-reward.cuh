@@ -1,7 +1,8 @@
 #pragma once
 
 struct ForwardReward {
-    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight, target;
+    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight, target, start;
+    __device__ double linearScale() const { return race() ? target / start : 1.; }
     __device__ bool race() const { return isfinite(target); }
     __device__ double relativeHeading(double x, double z) const { return atan2(z, x) - heading; }
     // Rollout records keep the existing binary termination flag.

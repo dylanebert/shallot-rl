@@ -18,7 +18,7 @@ import {
 import { go1Sensors, JoystickReference } from "./go1-reference";
 import { op3BodySample, op3Reference } from "./op3-reference";
 
-const forward = { heading: 0.7, race: { target: 1.3 } };
+const forward = { heading: 0.7, race: { target: 0.8, start: 0.4 } };
 const held = [-0.3, 0.2, 0.5] as const;
 
 test("the held target earns full linear tracking both straight and 90 degrees from the course", () => {
@@ -45,6 +45,7 @@ test("the race target is appended to the existing forward parameter lanes", () =
         forwardParameters({ heading: forward.heading }, true, 0.3),
     );
     expect(lanes[10]).toBe(forward.race.target);
+    expect(lanes[11]).toBe(forward.race.start);
 });
 
 test("forward speed weights every episode by elapsed seconds, including backward displacement", () => {

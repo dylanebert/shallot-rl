@@ -76,10 +76,12 @@ export async function loadPolicy(path: string): Promise<CPUPolicy> {
     if (metadata.format !== "shallot-ppo-1") throw new Error("Unsupported checkpoint");
     const bytes = await Bun.file(`${base}.bin`).arrayBuffer();
     if (bytes.byteLength !== metadata.bytes + 16) throw new Error("Checkpoint size mismatch");
-    return new CPUPolicy(
-        metadata.shape,
-        new Float32Array(bytes),
-        metadata.scale,
-        metadata.forwardReward,
-    );
+    const forward: ForwardReward | undefined = metadata.forwardReward;
+    const race = forward?.race;
+    // Checkpoints before linear weight scaling used a fixed weight at every target.
+    const forwardReward =
+        race && race.start === undefined
+            ? { ...forward, race: { ...race, start: race.target } }
+            : forward;
+    return new CPUPolicy(metadata.shape, new Float32Array(bytes), metadata.scale, forwardReward);
 }

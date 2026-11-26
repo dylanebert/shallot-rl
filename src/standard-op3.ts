@@ -342,7 +342,12 @@ export function* controlStandardOp3(
                     ),
                 ),
             ];
-            const scaled = Object.values(r.weights).map((weight, i) => weight * raw[i]);
+            const scaled = Object.values(r.weights).map(
+                (weight, i) =>
+                    weight *
+                    raw[i] *
+                    (i === 0 && forward?.race ? forward.race.target / forward.race.start : 1),
+            );
             const reward = Math.fround(
                 courseAxis && !forward?.race
                     ? forwardReward(forwardProjection(courseAxis, v[0], v[2]), !fallen, action)

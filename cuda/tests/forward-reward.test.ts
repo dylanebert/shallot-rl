@@ -177,9 +177,14 @@ test.each(["go1", "op3", "berkeley"] as const)(
 
 test("race target occupies Float64 lane 10 without changing forward lanes", () => {
     const ordinary = cudaForwardParameters(forward, true, 0.3);
-    const race = cudaForwardParameters({ ...forward, race: { target: 1.234567890123 } }, true, 0.3);
+    const race = cudaForwardParameters(
+        { ...forward, race: { target: 1.234567890123, start: 0.567890123456 } },
+        true,
+        0.3,
+    );
     expect(race.slice(0, 10)).toEqual(ordinary.slice(0, 10));
     expect(race[10]).toBe(1.234567890123);
+    expect(race[11]).toBe(0.567890123456);
     expect(ordinary[10]).toBeNaN();
 });
 
@@ -196,8 +201,9 @@ test.each(courseCases)(
         const course =
             mode === "forward"
                 ? forward
-                : { ...forward, race: { target: still ? standstillTarget : 0.4 } };
-        const scored = mode === "retargeted race" ? { ...forward, race: { target: 1.2 } } : course;
+                : { ...forward, race: { target: still ? standstillTarget : 0.4, start: 0.4 } };
+        const scored =
+            mode === "retargeted race" ? { ...forward, race: { target: 1.2, start: 0.4 } } : course;
         const task =
             body === "go1"
                 ? new CudaGo1Task(1, 0, course)
@@ -363,7 +369,7 @@ test.each(courseCases)(
     },
 );
 
-const race = { heading: forward.heading, race: { target: 0.8 } };
+const race = { heading: forward.heading, race: { target: 0.8, start: 0.4 } };
 const { stride, position, rotation, linearVelocity } = BODY_LAYOUT;
 
 test.each(bodies)("%s CUDA race physics ground holds at 200 m but not 260 m", (body) => {
@@ -394,7 +400,7 @@ const contactCases = [
 test.each(contactCases)(
     "%s CUDA race foot contact at 200 m matches the reference at target %s",
     (body, target) => {
-        const course = { ...race, race: { target } };
+        const course = { ...race, race: { ...race.race, target } };
         const task = makeTask(body, 1, course);
         try {
             task.reset(42);

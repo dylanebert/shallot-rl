@@ -44,7 +44,7 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
             checkpointEvery,
             wallCap,
             taskName: "go1",
-            forwardReward: { race: { target: 1.39 } },
+            forwardReward: { race: { target: 1.39, start: 0.5 } },
             create(options) {
                 let target = options.forwardReward!.race!.target;
                 return {
@@ -127,7 +127,7 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
 }
 
 test("race target rises after evaluation, re-measures the baseline, and labels the trained checkpoint", async () => {
-    const reached = 0.9 * 1.39;
+    const reached = 1.39 - 0.25;
     const next = 1.39 + 0.25;
     const { events, evaluations, checkpoints, warningCount } = await raceTraining([0, reached, 0]);
     expect(events.slice(0, 8)).toEqual([
@@ -154,10 +154,35 @@ test("race target rises after evaluation, re-measures the baseline, and labels t
         [next, 0, next * 10, -next],
     ]);
     expect(checkpoints.slice(0, 2).map((c) => c.forwardReward)).toEqual([
-        { race: { target: 1.39 } },
-        { race: { target: next } },
+        { race: { target: 1.39, start: 0.5 } },
+        { race: { target: next, start: 0.5 } },
     ]);
     expect(warningCount).toBe(5);
+});
+
+test("race checkpoints written before weight scaling keep their original weight", async () => {
+    const out = await mkdtemp(join(tmpdir(), "race-legacy-checkpoint-"));
+    try {
+        const shape = GO1_SCHEDULE.shape;
+        const layout = ppoLayout(shape);
+        const state = new Float32Array(layout.checkpointEnd + 4).fill(1);
+        const path = join(out, "checkpoint");
+        await Bun.write(`${path}.bin`, state);
+        await Bun.write(
+            `${path}.json`,
+            JSON.stringify({
+                format: "shallot-ppo-1",
+                bytes: state.byteLength - 16,
+                shape,
+                forwardReward: { race: { target: 1.39 } },
+            }),
+        );
+        expect((await loadPolicy(path)).forwardReward).toEqual({
+            race: { target: 1.39, start: 1.39 },
+        });
+    } finally {
+        await rm(out, { recursive: true, force: true });
+    }
 });
 
 test("plateau compares three evaluations with the earlier best and only stops after a rise", async () => {
@@ -188,7 +213,10 @@ test("train --reward race keeps the joystick schedule and requires a cap with --
     const done = new Error("checked backend options");
     const create: TrainingBackendFactory = (options) => {
         expect(options.schedule).toBe(GO1_SCHEDULE);
-        expect(options.forwardReward).toEqual({ lateralBound: 0.72, race: { target: 0.5 } });
+        expect(options.forwardReward).toEqual({
+            lateralBound: 0.72,
+            race: { target: 0.5, start: 0.5 },
+        });
         throw done;
     };
     try {
