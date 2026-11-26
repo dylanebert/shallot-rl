@@ -31,6 +31,7 @@ export const OP3_RESULT = {
 
 /** Playground Op3Joystick at d59156e0, with the port's 60 Hz step. */
 import type { ForwardReward } from "./forward-reward";
+import { raceCurriculum, raceGroundHalfExtent } from "./race-reward";
 
 export function op3Task(scale = 1, forwardReward?: ForwardReward) {
     const f = op3Scale(scale);
@@ -59,7 +60,13 @@ export function op3Task(scale = 1, forwardReward?: ForwardReward) {
         observationClip: 100,
         ...(forwardReward === undefined ? {} : { forwardReward }),
         fall: { up: 0.85, height: 0.21 * f.length },
-        floor: { halfExtent: OP3_GROUND_HALF_EXTENT * f.length, bottomDepth: 2 * f.length },
+        floor: {
+            halfExtent: forwardReward?.race
+                ? raceGroundHalfExtent
+                : OP3_GROUND_HALF_EXTENT * f.length,
+            bottomDepth: 2 * f.length,
+        },
+        raceCurriculum: raceCurriculum(0.54, 0.25 * f.linearVelocity ** 2),
         physics: { ...BODY_LAYOUT, bodyCount: model.length + 1 },
         root: model[0].position,
         rootRotation: model[0].rotation,

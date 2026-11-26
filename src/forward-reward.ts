@@ -6,7 +6,14 @@ export type ForwardReward = {
     heading?: number;
     /** Maximum sideways displacement from the episode's spawn, in world meters. */
     lateralBound?: number;
+    race?: { target: number };
 };
+
+export function raceCommand(target: number, facing: ArrayLike<number>, heading: number) {
+    // The joystick's positive lateral axis is -Z when facing world +X.
+    const [cos, sin] = courseCommand(facing, heading, 0);
+    return [target * cos, target * sin, 0] as const;
+}
 
 const ant = antTask();
 export const forwardYawNoise = ant.angleNoise;
@@ -35,6 +42,7 @@ export function forwardParameters(
         ant.controlWeight,
         Number(distinctEndReasons),
         minimumHeight,
+        ...(options?.race ? [options.race.target] : []),
     );
 }
 

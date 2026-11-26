@@ -33,9 +33,17 @@ export const BERKELEY_RESULT = {
 
 /** Flat-terrain joystick parameters from Playground d59156e0, at native scale. */
 import type { ForwardReward } from "./forward-reward";
+import { raceCurriculum, raceGroundHalfExtent } from "./race-reward";
 
 export function berkeleyTask(forwardReward?: ForwardReward) {
-    return { ...BERKELEY_TASK, ...(forwardReward === undefined ? {} : { forwardReward }) };
+    return {
+        ...BERKELEY_TASK,
+        ...(forwardReward === undefined ? {} : { forwardReward }),
+        floor: forwardReward?.race
+            ? { ...BERKELEY_TASK.floor, halfExtent: raceGroundHalfExtent }
+            : BERKELEY_TASK.floor,
+        raceCurriculum: raceCurriculum(0.92, BERKELEY_TASK.reward.trackingSigma),
+    };
 }
 
 export const BERKELEY_TASK = {

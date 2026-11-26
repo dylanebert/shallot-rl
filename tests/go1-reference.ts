@@ -76,12 +76,13 @@ export class JoystickReference {
     step(before: Float32Array, after: Float32Array, action: number[], elapsed = this.steps) {
         const pre = go1Sensors(before),
             now = go1Sensors(after);
+        const halfExtent = this.forward?.race ? 256 : 50;
         const contacts = now.sites.map(([x, y, z]) =>
             Number(
                 Math.hypot(
-                    Math.max(0, Math.abs(x) - 50),
+                    Math.max(0, Math.abs(x) - halfExtent),
                     Math.max(0, y, -2 - y),
-                    Math.max(0, Math.abs(z) - 50),
+                    Math.max(0, Math.abs(z) - halfExtent),
                 ) <= 0.023,
             ),
         );
@@ -170,15 +171,15 @@ export class JoystickReference {
         const terminated = Number(fallen || course?.outside || course?.invalid || false);
         this.steps = elapsed + 1;
         const truncated = Number(this.steps >= 1200 && !terminated);
-        const cmdNorm = Math.hypot(...this.command);
+        const command = course?.raceCommand ?? this.command;
+        const cmdNorm = Math.hypot(...command);
         const moving = Number(cmdNorm > 0.01);
         const speed = now.feet.map((v) => Math.hypot(v[0], v[1]));
         const terms = [
             Math.exp(
-                -(square(this.command[0] - now.local[0]) + square(this.command[1] - now.local[1])) /
-                    0.25,
+                -(square(command[0] - now.local[0]) + square(command[1] - now.local[1])) / 0.25,
             ),
-            0.5 * Math.exp(-square(this.command[2] - now.gyro[2]) / 0.25),
+            0.5 * Math.exp(-square(command[2] - now.gyro[2]) / 0.25),
             -0.5 * square(now.imuVelocity[1]),
             -0.05 * (square(now.spin[0]) + square(now.spin[1])),
             -5 * (square(now.up[0]) + square(now.up[1])),

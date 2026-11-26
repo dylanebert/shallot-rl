@@ -7,8 +7,205 @@ import type { ForwardReward } from "../src/forward-reward";
 import { ppoLayout } from "../src/ppo";
 import { HEADER_BYTES, parseHeader, recordHeaderFromCounts } from "../src/record";
 import { CARTPOLE } from "../src/task";
-import { train } from "../src/train";
-import type { TrainingBackend } from "../src/training-backend";
+import { train, trainCommand } from "../src/train";
+import type { TrainingBackend, TrainingBackendFactory } from "../src/training-backend";
+import { GO1_SCHEDULE } from "../src/training-schedule";
+
+async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery = 4) {
+    const out = await mkdtemp(join(tmpdir(), "race-training-"));
+    const shape = {
+        observations: 5,
+        actions: 1,
+        policy: [2],
+        value: [2],
+        trajectories: 2,
+        steps: 2,
+        minibatches: 1,
+        epochs: 1,
+    };
+    const schedule = {
+        shape,
+        worlds: 2,
+        iterations: 6,
+        requestedSteps: 24,
+        updatesPerReset: 2,
+        resetsPerEval: 1,
+    };
+    const events: [string, number][] = [];
+    const lines: string[] = [];
+    let time = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => time);
+    const log = spyOn(console, "log").mockImplementation((line: string) => {
+        lines.push(line);
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+        await train(0, out, undefined, CARTPOLE, schedule.iterations, schedule, {
+            checkpointEvery,
+            wallCap,
+            taskName: "go1",
+            forwardReward: { race: { target: 1.39 } },
+            create(options) {
+                let target = options.forwardReward!.race!.target;
+                return {
+                    description: {},
+                    recordHeader: recordHeaderFromCounts({
+                        resultBytes: 60,
+                        actions: 1,
+                        bodies: 3,
+                        numEnvs: 2,
+                        worlds: 2,
+                        policy: "ppo",
+                        seed: 0,
+                    }),
+                    reset() {},
+                    rollout() {},
+                    resetEnvironment() {},
+                    dispose() {},
+                    learn: async () => {
+                        time += 10;
+                    },
+                    losses: async () => ({}),
+                    drain: async () => new Uint8Array(),
+                    synchronize: async () => {},
+                    setRaceTarget(next) {
+                        target = next;
+                        events.push(["update", target]);
+                    },
+                    checkpoint: async () => {
+                        events.push(["checkpoint", target]);
+                        const layout = ppoLayout(shape);
+                        const state = new Float32Array(layout.checkpointEnd + 4);
+                        state.fill(1, layout.deviation, layout.deviation + shape.observations);
+                        return state.buffer;
+                    },
+                    evaluateZeroAction: async () => {
+                        events.push(["baseline", target]);
+                        return { episodeReward: target * 10, forwardSpeed: -target };
+                    },
+                    evaluate: async (i) => {
+                        events.push(["evaluate", target]);
+                        return {
+                            episodeReward: 15,
+                            rewardPerStep: 1,
+                            forwardSpeed: speeds[i] ?? 0,
+                            meanEpisodeLength: 15,
+                            fallShare: 0.25,
+                            lateralBoundShare: 0.25,
+                            timeLimitShare: 0.5,
+                            losses: {},
+                        };
+                    },
+                };
+            },
+        });
+        const evaluations = (await Bun.file(join(out, "evaluations.jsonl")).text())
+            .trim()
+            .split("\n")
+            .map((s) => JSON.parse(s));
+        const checkpoints = await Promise.all(
+            evaluations
+                .slice(1)
+                .map(({ steps }) => Bun.file(join(out, `checkpoint-${steps}.json`)).json()),
+        );
+        return {
+            events,
+            evaluations,
+            checkpoints,
+            warningCount: warn.mock.calls.length,
+            summary: JSON.parse(lines.at(-1)!),
+        };
+    } finally {
+        clock.mockRestore();
+        log.mockRestore();
+        warn.mockRestore();
+        await rm(out, { recursive: true, force: true });
+    }
+}
+
+test("race target rises after evaluation, re-measures the baseline, and labels the trained checkpoint", async () => {
+    const reached = 0.9 * 1.39;
+    const next = 1.39 + 0.25;
+    const { events, evaluations, checkpoints, warningCount } = await raceTraining([0, reached, 0]);
+    expect(events.slice(0, 8)).toEqual([
+        ["baseline", 1.39],
+        ["evaluate", 1.39],
+        ["checkpoint", 1.39],
+        ["evaluate", 1.39],
+        ["update", next],
+        ["baseline", next],
+        ["checkpoint", next],
+        ["evaluate", next],
+    ]);
+    expect(
+        evaluations
+            .slice(1, 3)
+            .map((e) => [
+                e.target,
+                e.forwardSpeed,
+                e.zeroActionEpisodeReward,
+                e.zeroActionForwardSpeed,
+            ]),
+    ).toEqual([
+        [1.39, reached, 1.39 * 10, -1.39],
+        [next, 0, next * 10, -next],
+    ]);
+    expect(checkpoints.slice(0, 2).map((c) => c.forwardReward)).toEqual([
+        { race: { target: 1.39 } },
+        { race: { target: next } },
+    ]);
+    expect(warningCount).toBe(5);
+});
+
+test("plateau compares three evaluations with the earlier best and only stops after a rise", async () => {
+    const stopped = await raceTraining([0.8, 1.39, 1.4, 1.4, 1.4, 1.8], 100);
+    expect(stopped.summary).toMatchObject({ stopReason: "plateau", endSteps: 16 });
+    expect(stopped.evaluations.map((e) => e.steps)).toEqual([0, 4, 8, 12, 16]);
+    const unchanged = await raceTraining(Array(7).fill(1), 100);
+    expect(unchanged.summary).toMatchObject({ stopReason: "iteration-limit", endSteps: 24 });
+    const improved = await raceTraining([0.8, 1.39, 1.42, 1.4, 1.4, 1.4], 100);
+    expect(improved.summary).toMatchObject({ stopReason: "plateau", endSteps: 20 });
+});
+
+test("wall cap can stop between checkpoints without doing an off-cadence evaluation", async () => {
+    const stopped = await raceTraining([], 0.025, 8);
+    expect(stopped.summary).toMatchObject({ stopReason: "wall-cap", endSteps: 12 });
+    expect(stopped.evaluations.map((e) => e.steps)).toEqual([0, 8]);
+});
+
+test("train --reward race keeps the joystick schedule and requires a cap with --plateau", async () => {
+    const out = await mkdtemp(join(tmpdir(), "race-command-"));
+    const done = new Error("checked backend options");
+    const create: TrainingBackendFactory = (options) => {
+        expect(options.schedule).toBe(GO1_SCHEDULE);
+        expect(options.forwardReward).toEqual({ lateralBound: 0.72, race: { target: 1.39 } });
+        throw done;
+    };
+    try {
+        await expect(
+            trainCommand(["go1", "--reward", "race", "--plateau"], create),
+        ).rejects.toThrow("--wall-cap");
+        await expect(
+            trainCommand(
+                [
+                    "go1",
+                    "--reward",
+                    "race",
+                    "--plateau",
+                    "--wall-cap",
+                    "10",
+                    "--lateral-bound",
+                    "0.72",
+                    "--out",
+                    out,
+                ],
+                create,
+            ),
+        ).rejects.toThrow(done.message);
+    } finally {
+        await rm(out, { recursive: true, force: true });
+    }
+});
 
 async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEvery?: number) {
     const out = await mkdtemp(join(tmpdir(), "training-backend-"));
@@ -91,13 +288,14 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
                     },
                     evaluateZeroAction: async () => {
                         event("zero-action");
-                        return 1;
+                        return forwardReward ? { episodeReward: 1, forwardSpeed: -0.1 } : 1;
                     },
                     evaluate: async (index) => {
                         event(`evaluate:${index}`);
                         return {
                             episodeReward: index,
                             rewardPerStep: index,
+                            ...(forwardReward ? { forwardSpeed: 0.5 } : {}),
                             meanEpisodeLength: 7,
                             fallShare: 0.25,
                             lateralBoundShare: 0.25,
@@ -162,6 +360,7 @@ async function checkTrainingBackend(forwardReward?: ForwardReward, checkpointEve
         for (const row of evaluations) {
             expect(row).toMatchObject({
                 zeroActionEpisodeReward: 1,
+                ...(forwardReward ? { forwardSpeed: 0.5, zeroActionForwardSpeed: -0.1 } : {}),
                 meanEpisodeLength: 7,
                 fallShare: 0.25,
                 lateralBoundShare: 0.25,

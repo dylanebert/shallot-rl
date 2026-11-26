@@ -31,10 +31,11 @@ import {
     forwardReward,
     forwardYawNoise,
     outsideLateralBound,
+    raceCommand,
     sidewaysProjection,
 } from "./forward-reward";
 import { OP3_ACTIONS, OP3_FRAME, OP3_OBSERVATIONS, op3Task, OP3_RESULT as R } from "./op3-task";
-import type { ControllerOptions, StandardWorld } from "./standard-controller";
+import type { ControllerOptions, StandardRunOptions, StandardWorld } from "./standard-controller";
 
 type V = [number, number, number];
 type Q = [number, number, number, number];
@@ -58,6 +59,7 @@ export async function runStandardOp3(
     record: (frame: Uint8Array) => void,
     firstEpisodeOnly = false,
     heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
+    options: StandardRunOptions = {},
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -65,7 +67,13 @@ export async function runStandardOp3(
         plugins: [StandardPhysicsPlugin, Op3Plugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
-            entities = spawnStandardOp3(world, policy.scale);
+            entities = spawnOp3(
+                world,
+                policy.scale,
+                policy.forwardReward?.race
+                    ? op3Task(policy.scale, policy.forwardReward).floor.halfExtent
+                    : undefined,
+            );
         },
     });
     const world = app.world;
@@ -82,7 +90,7 @@ export async function runStandardOp3(
             policy,
             episodes,
             seed,
-            { restore: true },
+            { ...options, restore: true },
             firstEpisodeOnly,
             heldCommand,
         );
@@ -113,7 +121,7 @@ export function* controlStandardOp3(
     heldCommand?: readonly [number, number, number],
 ): Generator<Uint8Array | undefined, number[]> {
     const { scale } = policy;
-    const p = op3Task(scale),
+    const p = op3Task(scale, policy.forwardReward),
         model = op3Model(scale),
         l = p.physics;
     const snapshot = options.restore ? world.snapshot() : undefined;
@@ -238,6 +246,7 @@ export function* controlStandardOp3(
         };
         let { state, observation } = reset();
         let total = 0;
+        let reportedReward = 0;
         let passive = false;
         const idle = new Float32Array(OP3_ACTIONS);
         for (let frame = 0; options.continuous || frame < p.episodeSteps; ++frame) {
@@ -302,9 +311,12 @@ export function* controlStandardOp3(
                     sq(point(foot.site as V)[1] - p.reward.clearanceHeight) * Math.sqrt(speed);
             }
             const r = p.reward;
+            const scored = forward?.race
+                ? raceCommand(forward.race.target, rotate(root.q, [1, 0, 0]), courseHeading)
+                : command;
             const raw = [
-                Math.exp(-(sq(command[0] - local[0]) + sq(command[1] - local[1])) / r.linearSigma),
-                Math.exp(-sq(command[2] - g[2]) / r.angularSigma),
+                Math.exp(-(sq(scored[0] - local[0]) + sq(scored[1] - local[1])) / r.linearSigma),
+                Math.exp(-sq(scored[2] - g[2]) / r.angularSigma),
                 sq(v[1]),
                 sq(root.w[0]) + sq(root.w[2]),
                 sq(gravity[0]) + sq(gravity[1]),
@@ -315,7 +327,7 @@ export function* controlStandardOp3(
                         (a, i) => sq(a - last[i]) + sq(a - 2 * last[i] + previous[i]),
                     ),
                 ),
-                Math.hypot(...command.map((c, i) => c / r.commandUnits[i])) < r.commandThreshold
+                Math.hypot(...scored.map((c, i) => c / r.commandUnits[i])) < r.commandThreshold
                     ? sum(Array.from(action, sq))
                     : 0,
                 Number(ended && age < r.terminationSteps),
@@ -332,11 +344,28 @@ export function* controlStandardOp3(
             ];
             const scaled = Object.values(r.weights).map((weight, i) => weight * raw[i]);
             const reward = Math.fround(
-                courseAxis
+                courseAxis && !forward?.race
                     ? forwardReward(forwardProjection(courseAxis, v[0], v[2]), !fallen, action)
                     : Math.max(0, Math.min(r.cap, sum(scaled) * r.dt)),
             );
             const scoredCommand = command;
+            if (
+                courseAxis &&
+                !options.continuous &&
+                (ended || truncated) &&
+                options.courseEpisode
+            ) {
+                options.courseEpisode(
+                    forwardProjection(
+                        courseAxis,
+                        root.origin[0] - start[0],
+                        root.origin[2] - start[2],
+                    ),
+                    step * p.dt,
+                    total + reward - reportedReward,
+                );
+                reportedReward = total + reward;
+            }
             if (!options.continuous && !firstEpisodeOnly && (ended || truncated))
                 ({ state, observation } = reset());
             else {

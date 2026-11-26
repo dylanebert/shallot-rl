@@ -252,7 +252,9 @@ for (const [run, actions, scale, layout, slot, sample] of [
     ],
 ] as const) {
     test(`${run.name} ends on the first frame below the forward torso height bound`, async () => {
-        const action = new Float32Array(actions).fill(run === runStandardGo1 ? 1 : run === runStandardOp3 ? 0.6 : 0);
+        const action = new Float32Array(actions).fill(
+            run === runStandardGo1 ? 1 : run === runStandardOp3 ? 0.6 : 0,
+        );
         const policy = { scale, forwardReward: {}, actions: () => action } as unknown as CPUPolicy;
         let healthyFrames = 0;
         let fallFrames = 0;
@@ -330,7 +332,7 @@ for (const [run, actions, scale, layout, slot, sample] of [
                 expect(Math.abs(words[offset + 2])).toBeGreaterThan(0);
                 expect(flags[base + layout.terminated]).toBe(1);
                 expect(s.healthy).toBe(true);
-                expect(words[base + layout.reward]).toBeCloseTo(course.reward, 5);
+                expect(words[base + layout.reward]).toBeCloseTo(course.reward!, 5);
             },
             true,
         );

@@ -2,7 +2,11 @@ import type { createApp } from "@dylanebert/shallot";
 
 export type StandardWorld = Awaited<ReturnType<typeof createApp>>["world"];
 
+export type CourseEpisode = (displacement: number, seconds: number, episodeReward: number) => void;
+export type StandardRunOptions = Pick<ControllerOptions, "point" | "courseEpisode">;
+
 export type ControllerOptions = {
+    courseEpisode?: CourseEpisode;
     /** Horizontal offset from the spawn point (X, Z), replacing horizontal reset noise. */
     point?: readonly [number, number];
     /** Radians from +X toward +Z, replacing the sampled heading. */

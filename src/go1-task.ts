@@ -10,9 +10,17 @@ const controlHz = 60;
 
 /** Parameters of the flat Go1 joystick task, in the translated y-up scene. */
 import type { ForwardReward } from "./forward-reward";
+import { raceCurriculum, raceGroundHalfExtent } from "./race-reward";
 
 export function go1Task(forwardReward?: ForwardReward) {
-    return { ...GO1_TASK, ...(forwardReward === undefined ? {} : { forwardReward }) };
+    return {
+        ...GO1_TASK,
+        ...(forwardReward === undefined ? {} : { forwardReward }),
+        floor: forwardReward?.race
+            ? { ...GO1_TASK.floor, halfExtent: raceGroundHalfExtent }
+            : GO1_TASK.floor,
+        raceCurriculum: raceCurriculum(1.39, GO1_TASK.reward.trackingSigma),
+    };
 }
 
 export const GO1_TASK = {

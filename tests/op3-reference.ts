@@ -151,12 +151,13 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
         course?.invalid === true ||
         s.angles.some((q) => q < -p.controlBound || q > p.controlBound);
     const r = p.reward;
+    const command = course?.raceCommand ?? h.command;
     const raw = {
         trackingLinear: Math.exp(
-            -(sq(h.command[0] - s.localVelocity[0]) + sq(h.command[1] - s.localVelocity[1])) /
+            -(sq(command[0] - s.localVelocity[0]) + sq(command[1] - s.localVelocity[1])) /
                 r.linearSigma,
         ),
-        trackingAngular: Math.exp(-sq(h.command[2] - s.gyro[2]) / r.angularSigma),
+        trackingAngular: Math.exp(-sq(command[2] - s.gyro[2]) / r.angularSigma),
         verticalVelocity: sq(s.globalVelocity[2]),
         horizontalAngularVelocity: norm2(s.globalSpin.slice(0, 2)),
         orientation: norm2(s.gravity.slice(0, 2)),
@@ -165,7 +166,7 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
             action.map((a, i) => sq(a - h.last[i]) + sq(a - 2 * h.last[i] + h.previous[i])),
         ),
         zeroCommand:
-            Math.sqrt(norm2(h.command.map((x, i) => x / r.commandUnits[i]))) < r.commandThreshold
+            Math.sqrt(norm2(command.map((x, i) => x / r.commandUnits[i]))) < r.commandThreshold
                 ? norm2(action)
                 : 0,
         termination: Number(terminated && h.commandAge < r.terminationSteps),

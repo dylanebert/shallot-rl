@@ -19,12 +19,16 @@ export function forwardReference(
     const invalid = !command.every(Number.isFinite);
     return {
         command,
+        raceCommand: option.race
+            ? ([option.race.target * command[0], option.race.target * command[1], 0] as const)
+            : undefined,
         invalid,
-        reward:
-            ((Number.isFinite(forward) ? forward : 0) +
-                Number(healthy && !invalid) -
-                0.5 * action.reduce((s, a) => s + a * a, 0)) /
-            3,
+        reward: option.race
+            ? undefined
+            : ((Number.isFinite(forward) ? forward : 0) +
+                  Number(healthy && !invalid) -
+                  0.5 * action.reduce((s, a) => s + a * a, 0)) /
+              3,
         outside: option.lateralBound !== undefined && Math.abs(lateral) > option.lateralBound,
     };
 }

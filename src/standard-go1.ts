@@ -30,11 +30,13 @@ import {
     forwardReward,
     forwardYawNoise,
     outsideLateralBound,
+    raceCommand,
     sidewaysProjection,
 } from "./forward-reward";
 import { GO1_RESULT_LAYOUT as R } from "./go1-layout";
 import { GO1_TASK as task } from "./go1-task";
-import type { ControllerOptions, StandardWorld } from "./standard-controller";
+import { raceGroundHalfExtent } from "./race-reward";
+import type { ControllerOptions, StandardRunOptions, StandardWorld } from "./standard-controller";
 
 const model = go1Model();
 const { reward: scoring } = task;
@@ -61,7 +63,7 @@ function hash(x: number) {
     return (x ^ (x >>> 16)) >>> 0;
 }
 
-function sensors(rows: Float32Array) {
+function sensors(rows: Float32Array, halfExtent: number) {
     const read = (b: number, field: number, n = 3) =>
         rows.subarray(b * BODY_LAYOUT.stride + field, b * BODY_LAYOUT.stride + field + n);
     const q = (b: number) => read(b, BODY_LAYOUT.rotation, 4);
@@ -99,9 +101,9 @@ function sensors(rows: Float32Array) {
             velocity: zUp(velocity(b, arm)),
             contact:
                 Math.hypot(
-                    Math.max(0, Math.abs(x) - task.floor.halfExtent),
+                    Math.max(0, Math.abs(x) - halfExtent),
                     Math.max(0, y - task.floor.top, task.floor.bottom - y),
-                    Math.max(0, Math.abs(z) - task.floor.halfExtent),
+                    Math.max(0, Math.abs(z) - halfExtent),
                 ) <= task.footRadius,
         };
     });
@@ -133,6 +135,7 @@ export async function runStandardGo1(
     record: (frame: Uint8Array) => void,
     stopOnFall = false,
     heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
+    options: StandardRunOptions = {},
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -140,7 +143,10 @@ export async function runStandardGo1(
         plugins: [StandardPhysicsPlugin, Go1Plugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
-            entities = spawnStandardGo1(world);
+            entities = spawnGo1(
+                world,
+                policy.forwardReward?.race ? raceGroundHalfExtent : undefined,
+            );
         },
     });
     const world = app.world;
@@ -158,7 +164,7 @@ export async function runStandardGo1(
             policy,
             episodes,
             seed,
-            { restore: true },
+            { ...options, restore: true },
             stopOnFall,
             heldCommand,
         );
@@ -318,7 +324,8 @@ export function* controlStandardGo1(
             return { actor, critic };
         };
         reset();
-        let before = sensors(rows());
+        const halfExtent = forward?.race ? raceGroundHalfExtent : task.floor.halfExtent;
+        let before = sensors(rows(), halfExtent);
         start = before.position;
         const first = observe(
             before,
@@ -327,6 +334,7 @@ export function* controlStandardGo1(
         );
         let observation = first,
             total = 0,
+            reportedReward = 0,
             steps = 0;
         let passive = false;
         const idle = new Float32Array(model.length - 1);
@@ -346,7 +354,7 @@ export function* controlStandardGo1(
             if (!passive) applyGo1Targets(world, entities, target);
             yield;
             const body = rows();
-            const now = sensors(body);
+            const now = sensors(body, halfExtent);
             const landing = now.feet.map((foot, i) => air[i] > 0 && (foot.contact || contact[i]));
             air = air.map((x) => x + task.controlDt);
             peak = peak.map((x, i) => Math.max(x, now.feet[i].height));
@@ -371,17 +379,20 @@ export function* controlStandardGo1(
             }
             steps++;
             const truncated = steps === task.episodeSteps && !done;
-            const norm = Math.hypot(...command);
+            const scored = forward?.race
+                ? raceCommand(forward.race.target, now.heading, courseHeading)
+                : command;
+            const norm = Math.hypot(...scored);
             const moving = norm > scoring.commandThreshold;
             const speed = now.feet.map(({ velocity }) => Math.hypot(velocity[0], velocity[1]));
             const terms = [
                 weight.linearTracking *
                     Math.exp(
                         (-1 / scoring.trackingSigma) *
-                            ((command[0] - now.linear[0]) ** 2 + (command[1] - now.linear[1]) ** 2),
+                            ((scored[0] - now.linear[0]) ** 2 + (scored[1] - now.linear[1]) ** 2),
                     ),
                 weight.yawTracking *
-                    Math.exp((-1 / scoring.trackingSigma) * (command[2] - now.gyro[2]) ** 2),
+                    Math.exp((-1 / scoring.trackingSigma) * (scored[2] - now.gyro[2]) ** 2),
                 weight.verticalVelocity * now.imu[1] ** 2,
                 weight.horizontalSpin * (now.spin[0] ** 2 + now.spin[1] ** 2),
                 weight.tilt * (now.up[0] ** 2 + now.up[1] ** 2),
@@ -429,13 +440,14 @@ export function* controlStandardGo1(
                         }),
                     ),
             ].map((x) => scoring.dt * x);
-            const reward = axis
-                ? forwardReward(
-                      forwardProjection(axis, now.originVelocity[0], now.originVelocity[2]),
-                      !fallen,
-                      action,
-                  )
-                : clamp(sum(terms), 0, scoring.cap);
+            const reward =
+                axis && !forward?.race
+                    ? forwardReward(
+                          forwardProjection(axis, now.originVelocity[0], now.originVelocity[2]),
+                          !fallen,
+                          action,
+                      )
+                    : clamp(sum(terms), 0, scoring.cap);
             observation = done || truncated ? first : final;
             const base = body.length + action.length;
             const frame = new Float32Array(base + R.stride);
@@ -453,6 +465,14 @@ export function* controlStandardGo1(
             frame.set(terms, base + R.terms);
             yield new Uint8Array(frame.buffer);
             total += reward;
+            if (axis && !options.continuous && (done || truncated) && options.courseEpisode) {
+                options.courseEpisode(
+                    forwardProjection(axis, now.position[0] - start[0], now.position[2] - start[2]),
+                    steps * task.controlDt,
+                    total - reportedReward,
+                );
+                reportedReward = total;
+            }
             if (!options.continuous && done && stopOnFall) break;
             last = action;
             contact = now.feet.map((f) => Number(f.contact));
@@ -472,7 +492,7 @@ export function* controlStandardGo1(
             if (!options.continuous && (done || truncated)) {
                 reset();
                 steps = 0;
-                before = sensors(rows());
+                before = sensors(rows(), halfExtent);
             } else before = now;
         }
         returns.push(total / task.episodeSteps);

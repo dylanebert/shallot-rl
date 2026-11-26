@@ -105,6 +105,7 @@ export function berkeleySensors(
     rows: Float32Array,
     previousImu: Vec | undefined,
     forces: readonly number[],
+    forward?: ForwardReward,
 ): BerkeleySample & { imu: Vec; origin: Vec; facing: Vec } {
     const row = (body: number, offset: number) => body * BODY_LAYOUT.stride + offset;
     const vector = (body: number, lane: number): Vec => {
@@ -121,6 +122,7 @@ export function berkeleySensors(
     const q = conjugate(rotation(1));
     const imu = velocity(1);
     const delta = previousImu ? sub(imu, previousImu) : [0, 0, 0];
+    const halfExtent = forward?.race ? 256 : BERKELEY_GROUND_HALF_EXTENT;
     const footBodies = [7, 13];
     const footPosition = feet((k) => add(com(footBodies[k]), lever(footBodies[k])));
     return {
@@ -155,8 +157,8 @@ export function berkeleySensors(
                         if (
                             vy <= 0 &&
                             vy >= -2 &&
-                            Math.abs(vx) <= BERKELEY_GROUND_HALF_EXTENT &&
-                            Math.abs(vz) <= BERKELEY_GROUND_HALF_EXTENT
+                            Math.abs(vx) <= halfExtent &&
+                            Math.abs(vz) <= halfExtent
                         )
                             return true;
                     }
@@ -262,10 +264,11 @@ export function berkeleyReference(
         ...air,
     ];
     const done = fallen || course?.outside === true || course?.invalid === true;
-    const commandLength = Math.hypot(...h.command);
+    const command = course?.raceCommand ?? h.command;
+    const commandLength = Math.hypot(...command);
     const raw = [
-        Math.exp(-square(h.command.slice(0, 2).map((x, i) => x - s.localVelocity[i])) / 0.5),
-        Math.exp(-((h.command[2] - s.gyro[2]) ** 2) / 0.5),
+        Math.exp(-square(command.slice(0, 2).map((x, i) => x - s.localVelocity[i])) / 0.5),
+        Math.exp(-((command[2] - s.gyro[2]) ** 2) / 0.5),
         s.globalVelocity[2] ** 2,
         square(s.globalAngularVelocity.slice(0, 2)),
         square(s.gravity.slice(0, 2)),
@@ -287,7 +290,7 @@ export function berkeleyReference(
         1,
         Number(done),
         commandLength < 0.1 ? abs(error) : 0,
-        Math.abs(h.command[1]) > 0.1 ? abs([error[0], error[1], error[6], error[7]]) : 0,
+        Math.abs(command[1]) > 0.1 ? abs([error[0], error[1], error[6], error[7]]) : 0,
         abs([error[3], error[9]]),
         sum(
             s.angles.map((x, i) => {

@@ -26,7 +26,7 @@ import {
     rotate,
     twistAngle,
 } from "@dylanebert/shallot-gpu-physics/rows";
-import { BERKELEY_TASK as p, BERKELEY_RESULT as R } from "./berkeley-task";
+import { berkeleyTask, BERKELEY_RESULT as R } from "./berkeley-task";
 import type { RunnerPolicy } from "./cpu-policy";
 import {
     courseCommand,
@@ -36,9 +36,10 @@ import {
     forwardReward,
     forwardYawNoise,
     outsideLateralBound,
+    raceCommand,
     sidewaysProjection,
 } from "./forward-reward";
-import type { ControllerOptions, StandardWorld } from "./standard-controller";
+import type { ControllerOptions, StandardRunOptions, StandardWorld } from "./standard-controller";
 
 type V = [number, number, number];
 type Q = [number, number, number, number];
@@ -65,6 +66,7 @@ export async function runStandardBerkeley(
     record: (frame: Uint8Array) => void,
     firstEpisodeOnly = false,
     heldCommand?: readonly [forward: number, lateral: number, yawRate: number],
+    options: StandardRunOptions = {},
 ) {
     let entities: number[] = [];
     const app = await createApp({
@@ -72,7 +74,10 @@ export async function runStandardBerkeley(
         plugins: [StandardPhysicsPlugin, BerkeleyHumanoidPlugin],
         setup(world) {
             world.resource(PhysicsWorldDefinition).workerCount = 0;
-            entities = spawnStandardBerkeley(world);
+            entities = spawnBerkeleyHumanoid(
+                world,
+                berkeleyTask(policy.forwardReward).floor.halfExtent,
+            );
         },
     });
     const world = app.world;
@@ -90,7 +95,7 @@ export async function runStandardBerkeley(
             policy,
             episodes,
             seed,
-            { restore: true },
+            { ...options, restore: true },
             firstEpisodeOnly,
             heldCommand,
         );
@@ -120,6 +125,7 @@ export function* controlStandardBerkeley(
     firstEpisodeOnly = false,
     heldCommand?: readonly [number, number, number],
 ): Generator<Uint8Array | undefined, number[]> {
+    const p = berkeleyTask(policy.forwardReward);
     const l = p.physics;
     const snapshot = options.restore ? world.snapshot() : undefined;
     const t = world.storage(GlobalTransform);
@@ -208,7 +214,8 @@ export function* controlStandardBerkeley(
         let cmd: readonly number[] = [0, 0, 0],
             age = 0,
             step = 0,
-            total = 0;
+            total = 0,
+            reportedReward = 0;
         let frequency = 0,
             pushInterval = 0,
             pushStep = 0;
@@ -351,7 +358,10 @@ export function* controlStandardBerkeley(
                 add([0, l.gravity, 0], sub(s.imu, live.s.imu).map((x) => x / p.dt) as V),
             );
             const r = p.reward;
-            const norm = Math.hypot(...cmd);
+            const scored = forward?.race
+                ? raceCommand(forward.race.target, s.facing, courseHeading)
+                : cmd;
+            const norm = Math.hypot(...scored);
             let slip = 0,
                 clearance = 0,
                 height = 0,
@@ -390,8 +400,10 @@ export function* controlStandardBerkeley(
             const truncated = !ended && step === p.episodeSteps;
             const e = s.angles.map((x, i) => x - p.joints[i].home);
             const raw = [
-                Math.exp(-(sq(cmd[0] - s.local[0]) + sq(cmd[1] - s.local[1])) / r.trackingSigma),
-                Math.exp(-sq(cmd[2] - s.gyro[2]) / r.trackingSigma),
+                Math.exp(
+                    -(sq(scored[0] - s.local[0]) + sq(scored[1] - s.local[1])) / r.trackingSigma,
+                ),
+                Math.exp(-sq(scored[2] - s.gyro[2]) / r.trackingSigma),
                 sq(s.imu[1]),
                 sq(s.spin[0]) + sq(s.spin[1]),
                 sq(s.gravity[0]) + sq(s.gravity[1]),
@@ -407,7 +419,7 @@ export function* controlStandardBerkeley(
                 1,
                 Number(ended),
                 norm < r.commandThreshold ? sum(e.map(Math.abs)) : 0,
-                Math.abs(cmd[1]) > r.commandThreshold
+                Math.abs(scored[1]) > r.commandThreshold
                     ? sum(e.map((x, i) => (p.joints[i].hipDeviation ? Math.abs(x) : 0)))
                     : 0,
                 sum(e.map((x, i) => (p.joints[i].kneeDeviation ? Math.abs(x) : 0))),
@@ -427,7 +439,7 @@ export function* controlStandardBerkeley(
                 w === 0 ? 0 : w * raw[i] * r.dt,
             );
             const reward = Math.fround(
-                axis
+                axis && !forward?.race
                     ? forwardReward(
                           forwardProjection(axis, s.originVelocity[0], s.originVelocity[2]),
                           !fallen,
@@ -435,6 +447,14 @@ export function* controlStandardBerkeley(
                       )
                     : clamp(sum(scaled), 0, r.cap),
             );
+            if (axis && !options.continuous && (ended || truncated) && options.courseEpisode) {
+                options.courseEpisode(
+                    forwardProjection(axis, s.origin[0] - start[0], s.origin[2] - start[2]),
+                    frameStep * p.dt,
+                    total + reward - reportedReward,
+                );
+                reportedReward = total + reward;
+            }
             if (++age >= Math.round(p.command.holdSeconds / p.dt)) {
                 cmd = draw();
                 age = 0;
