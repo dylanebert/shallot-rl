@@ -170,6 +170,7 @@ export async function train(
     }
     let finalEvaluationWall = 0;
     let evaluationIndex = 0;
+    let evaluatedSteps = 0;
     async function evaluate(index: number, reset?: () => void) {
         const trained = index !== 0;
         const { reward, wallSeconds, preparationSeconds } = await evaluationProgress({
@@ -187,6 +188,7 @@ export async function train(
             now: elapsed,
         });
         finalEvaluationWall = wallSeconds;
+        evaluatedSteps = steps;
         const evaluation = {
             index,
             steps,
@@ -244,6 +246,7 @@ export async function train(
             let evaluation: Record<string, number> = {};
             const evaluating =
                 update === iterations ||
+                capped() ||
                 (checkpointEvery === undefined
                     ? update % updatesPerEval === 0
                     : Math.floor(steps / checkpointEvery) >
@@ -295,6 +298,8 @@ export async function train(
             }
             if (capped()) stopReason = "wall-cap";
         }
+        // The cap can also expire while collecting losses or draining the last rollout.
+        if (stopReason === "wall-cap" && evaluatedSteps < steps) await evaluate(++evaluationIndex);
         writeSync(fd, headerBytes({ ...header, complete: true }), 0, 256, 0);
         console.log(
             JSON.stringify({

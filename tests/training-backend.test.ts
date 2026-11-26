@@ -11,7 +11,7 @@ import { train, trainCommand } from "../src/train";
 import type { TrainingBackend, TrainingBackendFactory } from "../src/training-backend";
 import { GO1_SCHEDULE } from "../src/training-schedule";
 
-async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery = 4) {
+async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery = 4, lossMs = 0) {
     const out = await mkdtemp(join(tmpdir(), "race-training-"));
     const shape = {
         observations: 5,
@@ -65,7 +65,10 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
                     learn: async () => {
                         time += 10;
                     },
-                    losses: async () => ({}),
+                    losses: async () => {
+                        time += lossMs;
+                        return {};
+                    },
                     drain: async () => new Uint8Array(),
                     synchronize: async () => {},
                     setRaceTarget(next) {
@@ -167,11 +170,18 @@ test("plateau compares three evaluations with the earlier best and only stops af
     expect(improved.summary).toMatchObject({ stopReason: "plateau", endSteps: 20 });
 });
 
-test("wall cap can stop between checkpoints without doing an off-cadence evaluation", async () => {
-    const stopped = await raceTraining([], 0.025, 8);
-    expect(stopped.summary).toMatchObject({ stopReason: "wall-cap", endSteps: 12 });
-    expect(stopped.evaluations.map((e) => e.steps)).toEqual([0, 8]);
-});
+test.each([
+    ["during an update", 0.025, 0],
+    ["after the checkpoint decision", 0.04, 6],
+] as const)(
+    "wall cap checkpoints and evaluates the final update when it expires %s",
+    async (_, cap, lossMs) => {
+        const stopped = await raceTraining([], cap, 8, lossMs);
+        expect(stopped.summary).toMatchObject({ stopReason: "wall-cap", endSteps: 12 });
+        expect(stopped.evaluations.map((e) => e.steps)).toEqual([0, 8, 12]);
+        expect(stopped.checkpoints).toHaveLength(2);
+    },
+);
 
 test("train --reward race keeps the joystick schedule and requires a cap with --plateau", async () => {
     const out = await mkdtemp(join(tmpdir(), "race-command-"));
