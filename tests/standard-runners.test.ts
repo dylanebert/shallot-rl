@@ -31,19 +31,19 @@ for (const [run, policy, frames, golden] of [
         runStandardGo1,
         zeroPolicy(12, 1),
         1200,
-        "c953cc65148c0958f1253ee1619181ceb6304db2b9cef05d3574c0d1e4d4a2ce",
+        "17c45f388603dcf225875dbf1a6f6352de01c5a56ea7c5e146bde0e8c21d2929",
     ],
     [
         runStandardOp3,
         zeroPolicy(OP3_ACTIONS, 1.83),
         1623,
-        "756ae28fcf0d185df3c5d4cb9bc221c777c5a838e121cb353a51d70107f70e8a",
+        "5aa4e836d3b00b81d5a5cb5172f90f927770717cab21607b0a2bf52f6f12786d",
     ],
     [
         runStandardBerkeley,
         zeroPolicy(BERKELEY_TASK.joints.length, 1),
         1200,
-        "fb37a8fa1a1d86d5f30e7f439b0c1adb56d87c6303abee1ca42d222c276ca0c0",
+        "c4ae770a92a9a45ad1ae6fabad4111a04337c2d818e14d84438618e59315b6ca",
     ],
     [
         runStandardAnt,
@@ -164,7 +164,8 @@ test("runStandardOp3 holds the command within training noise and rolls zero-padd
 });
 
 test("a passive Berkeley controller does not push any link", async () => {
-    const policy = zeroPolicy(BERKELEY_TASK.joints.length, 1);
+    const action = new Float32Array(BERKELEY_TASK.joints.length).fill(1);
+    const policy = { ...zeroPolicy(action.length, 1), actions: () => action };
     let entities: number[] = [];
     const app = await createApp({
         defaults: false,
