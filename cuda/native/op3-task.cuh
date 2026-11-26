@@ -145,7 +145,12 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     const auto& p=w.p;
     const auto up=gravity(w), g=gyro(w), v=w.velocity(1,V{});
     const auto local=rotateQ(humanoid::inverse(w.q(1)),v), spin=w.spin(1);
-    const auto cmd=vec<double>(h.command);
+    auto cmd=vec<double>(h.command);
+    if (p.forward.race()) {
+        const auto facing = rotateQ(w.q(1), V{1,0,0});
+        const double heading = p.forward.relativeHeading(facing.x, facing.z);
+        cmd = V{p.forward.target * cos(heading), p.forward.target * sin(heading), 0};
+    }
     for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
     const auto pos = w.point(1,V{});
     const bool invalidHeight=p.forward.enabled && !isfinite(pos.y);
@@ -186,7 +191,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
         const double scaled=t[k]*p.weights[k];
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
-    out.reward=float(p.forward.enabled ? p.forward.score(v.x,v.z,!fallen && !sensorInvalid,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
+    out.reward=float(p.forward.enabled && !p.forward.race() ? p.forward.score(v.x,v.z,!fallen && !sensorInvalid,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));
     out.steps=++h.episode;
     out.terminated=done; out.truncated=!done && h.episode>=p.episode;
     if(out.terminated || out.truncated) reset(b,i,h,p);
@@ -273,7 +278,8 @@ napi_value execute(napi_env env,napi_callback_info info) {
     if(argc<2) throw std::runtime_error("Expected OP3 handle and operation");
     void* handle;
     check(napi_get_value_external(env,a[0],&handle));
-    auto b=static_cast<Task*>(handle)->b;
+    auto& t=*static_cast<Task*>(handle);
+    auto b=t.b;
     const unsigned blocks=(b.worlds+127)/128;
     switch(number(env,a[1])) {
         case 0:
@@ -293,6 +299,7 @@ napi_value execute(napi_env env,napi_callback_info info) {
             }
             break;
         }
+        case 5: setRaceTarget(env, a[2], &t.params->forward); break;
         default: throw std::runtime_error("Unknown OP3 operation");
     }
     check(cudaGetLastError());

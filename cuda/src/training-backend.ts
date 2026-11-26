@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
+import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics/rows";
 import {
     BERKELEY_RESULT,
+    BERKELEY_TASK,
+    type ForwardReward,
     frameBytes,
+    GO1_TASK,
     recordHeaderFromCounts,
     type TrainingBackendFactory,
     trainingLosses,
@@ -13,7 +17,7 @@ import { CudaCartpoleTask } from "./cartpole-task";
 import { CudaGo1Task } from "./go1-task";
 import { CudaHumanoidTask } from "./humanoid-task";
 import { CUDALearner } from "./learner";
-import { native } from "./native";
+import { native, type RaceEvaluation } from "./native";
 import { CudaOp3Task } from "./op3-task";
 import { encodeCheckpoint, initialTrainingState } from "./training-state";
 
@@ -77,22 +81,69 @@ export function createRecorder(
     };
 }
 
-export function createEvaluator(task: CudaTask, seed: number, deterministic = false) {
+function raceEvaluation(task: CudaTask, forward?: ForwardReward) {
+    if (!forward?.race) return;
+    if (
+        !(
+            task instanceof CudaGo1Task ||
+            task instanceof CudaOp3Task ||
+            task instanceof CudaBerkeleyTask
+        )
+    )
+        throw new Error("CUDA race evaluation requires a locomotion task with a course");
+    const go1 = task instanceof CudaGo1Task ? go1Model() : undefined;
+    const root = go1 ? go1.findIndex((body) => body.parent < 0) : 0;
+    const center =
+        go1?.[root].center ??
+        (task instanceof CudaOp3Task ? task.params.centers[0] : BERKELEY_TASK.centers[0]);
+    const dt =
+        task instanceof CudaGo1Task
+            ? GO1_TASK.controlDt
+            : task instanceof CudaOp3Task
+              ? task.params.dt
+              : BERKELEY_TASK.dt;
+    const heading = forward.heading ?? 0;
+    const args: RaceEvaluation = [
+        task.physics.devicePointers().bodies + BigInt((root + 1) * BODY_LAYOUT.stride * 4),
+        task.bodyCount * BODY_LAYOUT.stride,
+        center[0],
+        center[1],
+        center[2],
+        Math.cos(heading),
+        Math.sin(heading),
+    ];
+    return { args, dt };
+}
+
+export function createEvaluator(
+    task: CudaTask,
+    seed: number,
+    deterministic = false,
+    forward?: ForwardReward,
+) {
     const { worlds, actionWidth: width, resultLayout: R } = task;
     const { actions, results } = task.devicePointers();
     const stride = 3 * width + 1;
     const output = native.deviceBuffer(worlds * stride);
-    const state = native.deviceBuffer(3 * worlds);
+    const race = raceEvaluation(task, forward);
+    const stateWords = (race ? 8 : 3) * worlds;
+    const state = native.deviceBuffer(stateWords);
     const read = () => {
-        const data = native.deviceBuffer(3 * worlds, state);
+        const data = native.deviceBuffer(stateWords, state);
         return {
             returns: data.subarray(0, worlds),
             lengths: new Uint32Array(data.buffer, data.byteOffset + worlds * 4, worlds),
             endReasons: new Uint32Array(data.buffer, data.byteOffset + 2 * worlds * 4, worlds),
+            distances: race
+                ? new Float64Array(data.buffer, data.byteOffset + 6 * worlds * 4, worlds)
+                : undefined,
         };
     };
     return {
-        reset: (index: number) => task.reset((seed + Math.imul(index, 0x9e3779b9)) >>> 0),
+        reset(index: number) {
+            task.reset((seed + Math.imul(index, 0x9e3779b9)) >>> 0);
+            if (race) native.evaluationStart(worlds, state, ...race.args);
+        },
         step(
             learner: CUDALearner | undefined,
             index: number,
@@ -131,13 +182,15 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
                     R.truncated,
                     step,
                     state,
+                    ...(race?.args ?? []),
                 );
                 inspect?.();
             });
         },
         read,
         score(horizon?: number) {
-            const { returns, lengths, endReasons } = read();
+            const { returns, lengths, endReasons, distances } = read();
+            const elapsedSteps = lengths.reduce((sum, length) => sum + length, 0);
             const episodeReward = returns.reduce((sum, value) => sum + value, 0) / worlds;
             const rewardPerStep = horizon
                 ? episodeReward / horizon
@@ -148,7 +201,14 @@ export function createEvaluator(task: CudaTask, seed: number, deterministic = fa
             return {
                 episodeReward,
                 rewardPerStep,
-                meanEpisodeLength: lengths.reduce((sum, length) => sum + length, 0) / worlds,
+                meanEpisodeLength: elapsedSteps / worlds,
+                ...(race && distances
+                    ? {
+                          forwardSpeed:
+                              distances.reduce((sum, distance) => sum + distance, 0) /
+                              (elapsedSteps * race.dt),
+                      }
+                    : {}),
                 fallShare: share(1),
                 lateralBoundShare: share(2),
                 timeLimitShare: share(3),
@@ -231,7 +291,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({
                   : new Environment(count);
     const env = environment(worlds);
     const evalTask = environment(128, true);
-    const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0);
+    const evaluator = createEvaluator(evalTask, (seed ^ 0xa511e9b3) >>> 0, false, forwardReward);
     const recorder = createRecorder(env, steps * chunks, seed);
     const R = env.resultLayout;
     const draw = { seed, counter: 0 };
@@ -286,12 +346,19 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         async checkpoint() {
             return encodeCheckpoint(shape, learner.readCheckpointState());
         },
+        setRaceTarget(target) {
+            if (!forwardReward?.race || !("setRaceTarget" in env) || !("setRaceTarget" in evalTask))
+                throw new Error("CUDA backend has no race target");
+            env.setRaceTarget(target);
+            evalTask.setRaceTarget(target);
+        },
         async evaluateZeroAction() {
             evaluator.reset(0);
             evalTask.setActions(new Float32Array(evalTask.worlds * evalTask.actionWidth));
             for (let step = 0; step < evalTask.episodeSteps; step++)
                 evaluator.step(undefined, 0, step);
-            return evaluator.score(horizon).episodeReward;
+            const { episodeReward, forwardSpeed } = evaluator.score(horizon);
+            return forwardSpeed === undefined ? episodeReward : { episodeReward, forwardSpeed };
         },
         async evaluate(index) {
             evaluator.reset(index);

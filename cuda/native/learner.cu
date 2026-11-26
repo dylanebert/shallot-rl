@@ -1234,8 +1234,32 @@ static napi_value CopyDevice(napi_env env, napi_callback_info info) {
     });
 }
 
+struct RaceEvaluation {
+    const float* root;
+    int stride;
+    double x, y, z, axisX, axisZ;
+};
+
+// Physics stores the center of mass; score the model's root origin instead.
+__device__ double coursePosition(RaceEvaluation race, int world) {
+    const float* row = race.root + size_t(world) * race.stride;
+    const double x = row[4], y = row[5], z = row[6], w = row[7];
+    const double tx = 2 * (y * race.z - z * race.y);
+    const double ty = 2 * (z * race.x - x * race.z);
+    const double tz = 2 * (x * race.y - y * race.x);
+    const double originX = row[0] - (race.x + w * tx + y * tz - z * ty);
+    const double originZ = row[2] - (race.z + w * tz + x * ty - y * tx);
+    return race.axisX * originX + race.axisZ * originZ;
+}
+
+__global__ void evaluationStart(int worlds, RaceEvaluation race, double* starts) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < worlds) starts[i] = coursePosition(race, i);
+}
+
 __global__ void evaluationSum(int worlds, const uint32_t* results, int stride,
-                              int reward, int terminated, int truncated, int step, uint32_t* state) {
+                              int reward, int terminated, int truncated, int step, uint32_t* state,
+                              RaceEvaluation race) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= worlds || (step && state[2 * worlds + i])) return;
     const uint32_t* row = results + size_t(i) * stride;
@@ -1244,16 +1268,41 @@ __global__ void evaluationSum(int worlds, const uint32_t* results, int stride,
     state[worlds + i] = step ? state[worlds + i] + 1 : 1;
     // 0: active, 1: fall, 2: lateral bound, 3: time limit, 4: other task failure.
     state[2 * worlds + i] = row[terminated] ? row[terminated] : row[truncated] ? 3 : 0;
+    if (race.root) {
+        // Pad to four 32-bit planes to align the two double planes for any world count.
+        auto* position = reinterpret_cast<double*>(state + 4 * worlds);
+        const double distance = coursePosition(race, i) - position[i];
+        position[worlds + i] = isfinite(distance) ? distance : 0.0;
+    }
+}
+
+static RaceEvaluation raceEvaluation(napi_env env, const napi_value* a) {
+    if (isUndefined(env, a[0])) return {};
+    RaceEvaluation race{reinterpret_cast<const float*>(pointer(env, a[0])), integer(env, a[1])};
+    double* fields[] = {&race.x, &race.y, &race.z, &race.axisX, &race.axisZ};
+    for (int i = 0; i < 5; ++i) NAPI(napi_get_value_double(env, a[2+i], fields[i]));
+    return race;
+}
+
+static napi_value EvaluationStart(napi_env env, napi_callback_info info) {
+    return guard(env, [&] {
+        auto a = arguments<9>(env, info);
+        const int worlds = integer(env, a[0]);
+        evaluationStart<<<blocks(worlds), 256, 0, cudaStreamLegacy>>>(worlds,
+            raceEvaluation(env, a.data() + 2), reinterpret_cast<double*>(pointer(env, a[1]) + 4 * worlds));
+        CUDA(cudaGetLastError());
+        return (napi_value)nullptr;
+    });
 }
 
 static napi_value EvaluationSum(napi_env env, napi_callback_info info) {
     return guard(env, [&] {
-        auto a = arguments<8>(env, info);
+        auto a = arguments<15, 8>(env, info);
         int worlds = integer(env, a[0]);
         evaluationSum<<<blocks(worlds), 256, 0, cudaStreamLegacy>>>(worlds,
             reinterpret_cast<uint32_t*>(pointer(env, a[1])), integer(env, a[2]),
             integer(env, a[3]), integer(env, a[4]), integer(env, a[5]), integer(env, a[6]),
-            reinterpret_cast<uint32_t*>(pointer(env, a[7])));
+            reinterpret_cast<uint32_t*>(pointer(env, a[7])), raceEvaluation(env, a.data() + 8));
         CUDA(cudaGetLastError());
         return (napi_value)nullptr;
     });
@@ -1312,6 +1361,7 @@ NAPI_MODULE_INIT() {
         {"actorTestBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"deviceBuffer", nullptr, ActorTestBuffer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"copyDevice", nullptr, CopyDevice, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"evaluationStart", nullptr, EvaluationStart, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"evaluationSum", nullptr, EvaluationSum, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"deviceDescription", nullptr, DeviceDescription, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"synchronize", nullptr, Synchronize, nullptr, nullptr, nullptr, napi_default, nullptr},

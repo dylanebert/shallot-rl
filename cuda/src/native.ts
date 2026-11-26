@@ -101,6 +101,7 @@ export interface Native {
     deviceBuffer(count: number, pointer: bigint): Float32Array;
     deviceBuffer(count: 0, pointer: bigint): void;
     copyDevice(destination: bigint, offset: number, source: bigint, words: number): void;
+    evaluationStart(worlds: number, state: bigint, ...race: RaceEvaluation): void;
     evaluationSum(
         worlds: number,
         results: bigint,
@@ -110,6 +111,7 @@ export interface Native {
         truncated: number,
         step: number,
         state: bigint,
+        ...race: RaceEvaluation | []
     ): void;
     deviceDescription(): { device: string; driver: number; cudaRuntime: number; cublasLt: number };
     synchronize(): void;
@@ -119,6 +121,16 @@ export interface Native {
     profile(learner: Handle): Record<string, { ms: number; count: number }>;
     destroy(learner: Handle): void;
 }
+
+export type RaceEvaluation = [
+    root: bigint,
+    stride: number,
+    centerX: number,
+    centerY: number,
+    centerZ: number,
+    axisX: number,
+    axisZ: number,
+];
 
 if (!existsSync(path)) throw new Error(`${path} is missing; run bun run build`);
 export const native: Native = createRequire(import.meta.url)(path);

@@ -39,6 +39,60 @@ function sameWords(actual: Uint32Array, expected: Uint32Array, label: string) {
 }
 
 cudaTest(
+    "CUDA retargets both Go1 worlds without changing learner state",
+    async () => {
+        const { createTrainingBackend } = await import("../src");
+        const backend = await createTrainingBackend({
+            task: "go1",
+            seed,
+            shape,
+            forwardReward: { race: { target: 0.4 } },
+            schedule: {
+                worlds,
+                requestedSteps: worlds * shape.steps,
+                updatesPerReset: 1,
+                resetsPerEval: 1,
+                iterations: 1,
+                rewardHorizon: GO1_TASK.episodeSteps,
+            },
+        });
+        try {
+            await backend.reset();
+            await backend.rollout();
+            await backend.learn();
+            await backend.drain();
+            const checkpoint = await backend.checkpoint();
+            const header = backend.recordHeader!;
+            const rollout = async () => {
+                backend.resetEnvironment(seed);
+                await backend.rollout();
+                const data = await backend.drain();
+                return readFrame(header, data.subarray(0, frameBytes(header)));
+            };
+            const near = await rollout();
+            const zeroNear = await backend.evaluateZeroAction();
+            await backend.setRaceTarget!(4);
+            sameWords(
+                new Uint32Array(await backend.checkpoint()),
+                new Uint32Array(checkpoint),
+                "retarget checkpoint",
+            );
+            const far = await rollout();
+            const zeroFar = await backend.evaluateZeroAction();
+            expect(far.map((world) => world.action)).toEqual(near.map((world) => world.action));
+            expect(far[0].reward).toBeLessThan(near[0].reward);
+            if (typeof zeroNear === "number" || typeof zeroFar === "number")
+                throw new Error("Expected race speed");
+            expect(zeroFar.episodeReward).toBeLessThan(zeroNear.episodeReward);
+            expect(zeroFar.forwardSpeed).toBe(zeroNear.forwardSpeed);
+        } finally {
+            backend.dispose?.();
+        }
+    },
+    30_000,
+);
+
+cudaTest(
     "CUDA training checkpoint loads and matches deterministic actions on Go1 Results",
     async () => {
         const { createTrainingBackend, CUDALearner, CudaGo1Task } = await import("../src");

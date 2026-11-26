@@ -323,7 +323,12 @@ __global__ void transition(TaskBuffers b) {
     const auto local = rotate(inverse(q), imu);
     const auto spin = zup(w.omega<float>(torso));
     const auto gyro = rotate(inverse(q), w.omega<float>(torso));
-    const Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
+    Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
+    if (p.forward.race()) {
+        const auto facing = rotate(q, Vec<double>{1, 0, 0});
+        const double heading = p.forward.relativeHeading(facing.x, facing.z);
+        cmd = Vec<float>{float(p.forward.target * cos(heading)), float(p.forward.target * sin(heading)), 0};
+    }
     const float length = sqrtf(dot(cmd, cmd));
     const auto pos = xyz<double>(w.body(torso, bodyPosition)) - rotate(q, vec<double>(p.pose[torso - 1].center));
     if (p.forward.enabled) {
@@ -380,7 +385,7 @@ __global__ void transition(TaskBuffers b) {
         reward += out.terms[k];
     }
     out.reward = clamp(reward, 0, float(p.rewardCap));
-    if (p.forward.enabled) {
+    if (p.forward.enabled && !p.forward.race()) {
         const auto velocity = xyz<double>(w.body(torso, bodyLinear)) - cross(w.omega<double>(torso), rotate(q, vec<double>(p.pose[torso - 1].center)));
         double effort = 0;
         for (float a : h.action) effort += double(a) * a;

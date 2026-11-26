@@ -1,6 +1,7 @@
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <node_api.h>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>

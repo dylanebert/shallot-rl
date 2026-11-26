@@ -1,28 +1,46 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { CudaGo1Batch, type Go1DevicePointers } from "@dylanebert/shallot-gpu-physics/cuda";
-import { BODY_LAYOUT, GO1_HOME, GO1_KP, go1Model } from "@dylanebert/shallot-gpu-physics/rows";
+import {
+    CudaGo1Batch,
+    CudaPositionBatch,
+    type Go1DevicePointers,
+} from "@dylanebert/shallot-gpu-physics/cuda";
+import {
+    BODY_LAYOUT,
+    GO1_HOME,
+    GO1_KP,
+    go1Joints,
+    go1Model,
+    go1Rows,
+} from "@dylanebert/shallot-gpu-physics/rows";
 import {
     type ForwardReward,
     forwardMinimumHeight,
-    forwardParameters,
     go1Task,
     GO1_HISTORY_LAYOUT as H,
     GO1_RESULT_LAYOUT as R,
     GO1_TASK as task,
 } from "@dylanebert/shallot-rl/tasks";
+import { cudaForwardParameters } from "./forward-reward";
 
 // Offsets in float64 lanes. The native addon verifies the row at create.
 function parameters(forward?: ForwardReward, distinctEndReasons = false) {
     const model = go1Model();
     const torso = model.findIndex((b) => b.parent < 0) + 1;
-    const { command, reset, observationNoise: noise, floor, reward } = task;
+    const {
+        command,
+        reset,
+        observationNoise: noise,
+        floor,
+        reward,
+        forwardReward,
+    } = go1Task(forward);
     const lever = (body: number, site: readonly number[]) =>
         site.map((x, i) => x - model[body - 1].center[i]);
     const w = reward.weights;
     const fields = {
-        forward: forwardParameters(
-            go1Task(forward).forwardReward,
+        forward: cudaForwardParameters(
+            forwardReward,
             distinctEndReasons,
             forwardMinimumHeight(model[torso - 1].position[1]),
         ),
@@ -142,6 +160,7 @@ const Command = {
     ReadEvents: 14,
     DevicePointers: 15,
     BorrowEvent: 16,
+    SetRaceTarget: 17,
 } as const;
 interface Addon {
     createTask(
@@ -165,7 +184,7 @@ interface Addon {
 
 /** Flat Go1 joystick task and its physics batch, ordered on CUDA's legacy stream. */
 export class CudaGo1Task {
-    readonly physics: CudaGo1Batch;
+    readonly physics: CudaPositionBatch;
     readonly bodyCount = go1Model().length + 1;
     readonly actionWidth = GO1_HOME.length;
     readonly resultLayout = R;
@@ -187,7 +206,16 @@ export class CudaGo1Task {
         this.addon = createRequire(import.meta.url)(path);
         const { row, layout, bodyWords } = parameters(forward, distinctEndReasons);
         this.bodyWords = bodyWords;
-        this.physics = new CudaGo1Batch(worlds);
+        if (forward?.race) {
+            const model = go1Model();
+            this.physics = new CudaPositionBatch(
+                worlds,
+                go1Rows(go1Task(forward).floor.halfExtent),
+                go1Joints(model),
+                GO1_HOME,
+                (i) => ({ ...model[i].hinge!, midpoint: model[i].midpoint, kp: GO1_KP }),
+            );
+        } else this.physics = new CudaGo1Batch(worlds);
         try {
             this.handle = this.addon.createTask(
                 worlds,
@@ -221,6 +249,10 @@ export class CudaGo1Task {
         this.command(Command.Initialize, seed);
         this.physics.resetFromDevice();
         this.command(Command.CacheFirst);
+    }
+
+    setRaceTarget(target: number) {
+        this.command(Command.SetRaceTarget, target);
     }
 
     setActions(actions: Float32Array) {

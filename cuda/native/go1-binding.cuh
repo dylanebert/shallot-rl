@@ -363,6 +363,9 @@ napi_value taskCommand(napi_env env, napi_callback_info info) {
         check(napi_create_bigint_uint64(env, reinterpret_cast<uintptr_t>(t.events[i]), &out));
         return out;
     }
+    case 17:
+        setRaceTarget(env, a[2], &t.params->forward);
+        break;
     default:
         throw std::runtime_error("Unknown Go1 task command");
     }

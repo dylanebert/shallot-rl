@@ -5,15 +5,16 @@ import {
     berkeleyTask,
     type ForwardReward,
     forwardMinimumHeight,
-    forwardParameters,
     BERKELEY_TASK as T,
 } from "@dylanebert/shallot-rl/tasks";
+import { cudaForwardParameters } from "./forward-reward";
 import { native } from "./native";
 
 function parameters(forward?: ForwardReward, distinctEndReasons = false) {
+    const p = berkeleyTask(forward);
     const fields = {
-        forward: forwardParameters(
-            berkeleyTask(forward).forwardReward,
+        forward: cudaForwardParameters(
+            p.forwardReward,
             distinctEndReasons,
             forwardMinimumHeight(T.root[1]),
         ),
@@ -39,7 +40,7 @@ function parameters(forward?: ForwardReward, distinctEndReasons = false) {
             ...T.noise.angle,
             ...Array(12).fill(T.noise.rate),
         ],
-        floorExtent: T.floor.halfExtent,
+        floorExtent: p.floor.halfExtent,
         floorBottom: T.floor.bottom,
         floorTop: T.floor.top,
         footExtent: T.foot.halfExtents,
@@ -117,7 +118,10 @@ export class CudaBerkeleyTask {
         distinctEndReasons = false,
     ) {
         this.addon = require(new URL("../build/go1.node", import.meta.url).pathname);
-        this.physics = new CudaBerkeleyHumanoidBatch(worlds);
+        this.physics = new CudaBerkeleyHumanoidBatch(
+            worlds,
+            forward?.race ? berkeleyTask(forward).floor.halfExtent : undefined,
+        );
         try {
             this.actions = native.actorTestBuffer(worlds * this.actionWidth);
             this.results = native.deviceBuffer(worlds * BERKELEY_RESULT.stride);
@@ -149,6 +153,10 @@ export class CudaBerkeleyTask {
         this.physics.resetFromDevice();
         this.command(3);
     }
+    setRaceTarget(target: number) {
+        this.command(8, target);
+    }
+
     setActions(actions: Float32Array) {
         if (actions.length !== this.worlds * this.actionWidth)
             throw new Error("Invalid Berkeley action shape");

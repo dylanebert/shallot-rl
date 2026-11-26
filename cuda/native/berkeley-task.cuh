@@ -229,7 +229,12 @@ __device__ bool invalid(V v, bool forward) {
 __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& out) {
     const auto s = sample(w);
     const auto& p = w.p;
-    const V cmd = vec<double>(h.command);
+    V cmd = vec<double>(h.command);
+    if (p.forward.race()) {
+        const auto facing = rotateSample(w.q(1), V{1, 0, 0});
+        const double heading = p.forward.relativeHeading(facing.x, facing.z);
+        cmd = V{p.forward.target * cos(heading), p.forward.target * sin(heading), 0};
+    }
     const double norm = sqrt(dot(cmd, cmd));
     const bool moving = norm > p.threshold;
     const bool forward = p.forward.enabled;
@@ -285,7 +290,7 @@ __device__ void transition(Buffers b, unsigned i, World w, History& h, Result& o
         out.rawTerms[k] = float(term[k]);
         total += weighted;
     }
-    out.reward = float(p.forward.enabled ? p.forward.score(s.imu.x,s.imu.z,healthy,effort) : bound(total, 0, p.rewardCap));
+    out.reward = float(p.forward.enabled && !p.forward.race() ? p.forward.score(s.imu.x,s.imu.z,healthy,effort) : bound(total, 0, p.rewardCap));
     out.steps = ++h.steps;
     out.terminated = termination;
     out.truncated = !termination && h.steps >= unsigned(p.episodeSteps);
@@ -462,6 +467,7 @@ napi_value execute(napi_env env, napi_callback_info info) {
             }
             break;
         }
+        case 8: setRaceTarget(env, a[2], &t.params->forward); break;
         default: throw std::runtime_error("Unknown Berkeley task command");
     }
     check(cudaGetLastError());

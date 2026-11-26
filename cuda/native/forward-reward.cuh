@@ -1,7 +1,9 @@
 #pragma once
 
 struct ForwardReward {
-    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight;
+    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight, target;
+    __device__ bool race() const { return isfinite(target); }
+    __device__ double relativeHeading(double x, double z) const { return atan2(z, x) - heading; }
     // Rollout records keep the existing binary termination flag.
     __device__ unsigned termination(bool fallen, bool lateral, bool other = false) const {
         if (!distinctEndReasons) return fallen || lateral || other;
@@ -16,3 +18,10 @@ struct ForwardReward {
         return weight * ((isfinite(speed) ? speed : 0) + double(healthy)) - controlWeight * effort;
     }
 };
+
+static void setRaceTarget(napi_env env, napi_value value, ForwardReward* forward) {
+    double target;
+    check(napi_get_value_double(env, value, &target));
+    if (!std::isfinite(target)) throw std::runtime_error("Race target must be finite");
+    check(cudaMemcpy(&forward->target, &target, sizeof(target), cudaMemcpyHostToDevice));
+}
