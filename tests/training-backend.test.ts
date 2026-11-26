@@ -8,7 +8,11 @@ import { ppoLayout } from "../src/ppo";
 import { HEADER_BYTES, parseHeader, recordHeaderFromCounts } from "../src/record";
 import { CARTPOLE } from "../src/task";
 import { train, trainCommand } from "../src/train";
-import type { TrainingBackend, TrainingBackendFactory } from "../src/training-backend";
+import {
+    summarizeCourseEpisodes,
+    type TrainingBackend,
+    type TrainingBackendFactory,
+} from "../src/training-backend";
 import { GO1_SCHEDULE } from "../src/training-schedule";
 import { raceStarts } from "./race-starts";
 
@@ -41,6 +45,8 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
     });
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
+        const score = (displacement: number, reward: number) =>
+            summarizeCourseEpisodes([[displacement, reward]], 8);
         await train(0, out, undefined, CARTPOLE, schedule.iterations, schedule, {
             checkpointEvery,
             wallCap,
@@ -85,14 +91,13 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
                     },
                     evaluateZeroAction: async () => {
                         events.push(["baseline", target]);
-                        return { episodeReward: target * 10, forwardSpeed: -target };
+                        return score(-target * 8, target * 10);
                     },
                     evaluate: async (i) => {
                         events.push(["evaluate", target]);
                         return {
-                            episodeReward: 15,
+                            ...score((speeds[i] ?? 0) * 8, 15),
                             rewardPerStep: 1,
-                            forwardSpeed: speeds[i] ?? 0,
                             meanEpisodeLength: 15,
                             fallShare: 0.25,
                             lateralBoundShare: 0.25,

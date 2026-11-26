@@ -549,7 +549,7 @@ test.each(contactCases)(
 );
 
 test.each(bodies)(
-    "%s CUDA race speed uses reset-to-terminal displacement and elapsed time",
+    "%s CUDA race speed uses reset-to-terminal displacement and the full time limit",
     (body) => {
         const race = raceFor(body);
         const task = makeTask(body, 2, race);
@@ -624,7 +624,7 @@ test.each(bodies)(
             expect(distances?.[0]).toBeCloseTo(expected[0], 6);
             expect(distances?.[1]).toBeCloseTo(expected[1], 6);
             expect(evaluator.score().forwardSpeed).toBeCloseTo(
-                (expected[0] + expected[1]) / (3 * dt),
+                (expected[0] + expected[1]) / (2 * task.episodeSteps * dt),
                 5,
             );
         } finally {

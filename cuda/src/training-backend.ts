@@ -206,7 +206,7 @@ export function createEvaluator(
                     ? {
                           forwardSpeed:
                               distances.reduce((sum, distance) => sum + distance, 0) /
-                              (elapsedSteps * race.dt),
+                              (worlds * task.episodeSteps * race.dt),
                       }
                     : {}),
                 fallShare: share(1),

@@ -47,6 +47,7 @@ if (
 )
     throw new Error("Checkpoint dimensions do not match the body");
 const { run, task, spec } = config;
+const timeLimitSeconds = task.episodeSteps * ("controlDt" in task ? task.controlDt : task.dt);
 const { start } = task.raceCurriculum;
 const target = policy?.forwardReward?.race?.target ?? start;
 const forwardReward = policy?.forwardReward ?? { race: { target, start } };
@@ -60,7 +61,7 @@ async function evaluate(actions: RunnerPolicy["actions"]) {
     });
     if (measured.length !== episodes)
         throw new Error(`Expected ${episodes} episodes, measured ${measured.length}`);
-    return summarizeCourseEpisodes(measured);
+    return summarizeCourseEpisodes(measured, timeLimitSeconds);
 }
 
 const started = performance.now();

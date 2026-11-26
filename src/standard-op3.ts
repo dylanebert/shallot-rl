@@ -366,7 +366,6 @@ export function* controlStandardOp3(
                         root.origin[0] - start[0],
                         root.origin[2] - start[2],
                     ),
-                    step * p.dt,
                     total + reward - reportedReward,
                 );
                 reportedReward = total + reward;

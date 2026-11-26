@@ -3,18 +3,22 @@ import type { RecordHeader } from "./record";
 import type { TrainingSchedule } from "./training-schedule";
 
 /** Root displacement along the course from reset to the final pre-reset frame. */
-export type CourseEpisode = readonly [displacement: number, seconds: number, episodeReward: number];
+export type CourseEpisode = readonly [displacement: number, episodeReward: number];
 
-export function summarizeCourseEpisodes(episodes: readonly CourseEpisode[]) {
+export function summarizeCourseEpisodes(
+    episodes: readonly CourseEpisode[],
+    timeLimitSeconds: number,
+) {
     let displacement = 0;
-    let seconds = 0;
     let reward = 0;
-    for (const [dx, elapsed, episodeReward] of episodes) {
+    for (const [dx, episodeReward] of episodes) {
         displacement += dx;
-        seconds += elapsed;
         reward += episodeReward;
     }
-    return { episodeReward: reward / episodes.length, forwardSpeed: displacement / seconds };
+    return {
+        episodeReward: reward / episodes.length,
+        forwardSpeed: displacement / (episodes.length * timeLimitSeconds),
+    };
 }
 
 export interface TrainingBackendOptions {
@@ -42,9 +46,10 @@ export interface TrainingBackend {
     checkpoint(): Promise<ArrayBuffer>;
     /** Apply the new m/s target to training and evaluation worlds without replacing learner state. */
     setRaceTarget?(target: number): void | Promise<void>;
+    /** When present, forward speed has the same definition as in evaluate. */
     evaluateZeroAction(): Promise<number | { episodeReward: number; forwardSpeed: number }>;
     evaluate(index: number): Promise<{
-        /** Course displacement divided by elapsed seconds, summed over the evaluated episodes. */
+        /** Summed reset-to-terminal course displacement divided by episode count times the time limit in seconds. */
         forwardSpeed?: number;
         meanEpisodeLength: number;
         fallShare: number;

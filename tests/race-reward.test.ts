@@ -8,7 +8,7 @@ import { OP3_ACTIONS, OP3_RESULT, op3Task } from "../src/op3-task";
 import { runStandardBerkeley } from "../src/standard-berkeley";
 import { runStandardGo1 } from "../src/standard-go1";
 import { runStandardOp3 } from "../src/standard-op3";
-import { summarizeCourseEpisodes } from "../src/training-backend";
+import { type CourseEpisode, summarizeCourseEpisodes } from "../src/training-backend";
 import {
     type BerkeleyHistory,
     berkeleyReference,
@@ -54,14 +54,17 @@ test("the race target is appended to the existing forward parameter lanes", () =
     expect(lanes[11]).toBe(forward.race.start);
 });
 
-test("forward speed weights every episode by elapsed seconds, including backward displacement", () => {
+test("forward speed charges every episode its full time limit, including backward displacement", () => {
     expect(
-        summarizeCourseEpisodes([
-            [10, 2, 5],
-            [-1, 1, 1],
-            [9, 6, 9],
-        ]),
-    ).toEqual({ episodeReward: 5, forwardSpeed: 2 });
+        summarizeCourseEpisodes(
+            [
+                [10, 5],
+                [-1, 1],
+                [9, 9],
+            ],
+            6,
+        ),
+    ).toEqual({ episodeReward: 5, forwardSpeed: 1 });
 });
 
 const result = (frame: Uint8Array, stride: number, actions: number) => {
@@ -354,7 +357,7 @@ for (const [body, run, scale, actions, layout, terms, termination, penalty] of [
 }
 
 // Check the final displacement against independently sampled roots in a known reset pose.
-test("standard OP3 reports terminal course displacement and elapsed seconds", async () => {
+test("standard OP3 scores terminal course displacement over the scaled time limit", async () => {
     const forward = race("op3");
     const p = op3Task(1.83, forward);
     const action = new Float32Array(OP3_ACTIONS);
@@ -362,7 +365,7 @@ test("standard OP3 reports terminal course displacement and elapsed seconds", as
     let steps = 0;
     let offset: readonly number[] = [];
     const options = { ...forward, heading: 0, lateralBound: 0.05 };
-    let measured: readonly [number, number, number] | undefined;
+    const measured: CourseEpisode[] = [];
     await runStandardOp3(
         { scale: 1.83, forwardReward: options, actions: () => action },
         1,
@@ -378,12 +381,16 @@ test("standard OP3 reports terminal course displacement and elapsed seconds", as
         held,
         {
             ...atPoint,
-            courseEpisode(dx, seconds, reward) {
-                measured = [dx, seconds, reward];
+            courseEpisode(dx, reward) {
+                measured.push([dx, reward]);
             },
         },
     );
-    expect(measured?.[0]).toBeCloseTo(offset[0] - (atPoint.point[0] + p.root[0]), 4);
-    expect(measured?.[1]).toBeCloseTo(steps * p.dt, 12);
-    expect(measured?.[2]).toBe(summedReward);
+    expect(measured).toHaveLength(1);
+    expect(steps).toBe(p.episodeSteps);
+    const dx = offset[0] - (atPoint.point[0] + p.root[0]);
+    expect(measured[0][0]).toBeCloseTo(dx, 4);
+    const score = summarizeCourseEpisodes(measured, p.episodeSteps * p.dt);
+    expect(score.forwardSpeed).toBeCloseTo(dx / (p.episodeSteps * p.dt), 6);
+    expect(score.episodeReward).toBe(summedReward);
 });

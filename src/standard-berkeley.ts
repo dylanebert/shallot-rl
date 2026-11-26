@@ -455,7 +455,6 @@ export function* controlStandardBerkeley(
             if (axis && !options.continuous && (ended || truncated) && options.courseEpisode) {
                 options.courseEpisode(
                     forwardProjection(axis, s.origin[0] - start[0], s.origin[2] - start[2]),
-                    frameStep * p.dt,
                     total + reward - reportedReward,
                 );
                 reportedReward = total + reward;

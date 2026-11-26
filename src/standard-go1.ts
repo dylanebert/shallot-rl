@@ -469,7 +469,6 @@ export function* controlStandardGo1(
             if (axis && !options.continuous && (done || truncated) && options.courseEpisode) {
                 options.courseEpisode(
                     forwardProjection(axis, now.position[0] - start[0], now.position[2] - start[2]),
-                    steps * task.controlDt,
                     total - reportedReward,
                 );
                 reportedReward = total;
