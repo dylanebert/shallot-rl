@@ -8,6 +8,7 @@
     "packageManager": "bun@1.4.5",
     "engines": { "bun": ">=1.4.3" },
     "exports": {
+        "./checkpoint": "./src/initial-checkpoint.ts",
         "./tasks": "./src/tasks.ts",
         ".": "./src/index.ts",
         "./train": "./src/train.ts",
