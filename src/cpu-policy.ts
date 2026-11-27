@@ -6,12 +6,13 @@ import { type PPOShape, ppoLayout } from "./ppo";
 export class CPUPolicy {
     readonly layout;
     readonly values: Float32Array;
-    constructor(
-        readonly shape: PPOShape,
-        values: Float32Array,
-        readonly scale = 1,
-        readonly forwardReward?: ForwardReward,
-    ) {
+    readonly shape: PPOShape;
+    readonly scale: number;
+    readonly forwardReward?: ForwardReward;
+    constructor(shape: PPOShape, values: Float32Array, scale = 1, forwardReward?: ForwardReward) {
+        this.shape = shape;
+        this.scale = scale;
+        this.forwardReward = forwardReward;
         if (!Number.isFinite(scale) || scale <= 0) throw new Error("Invalid checkpoint scale");
         if (
             !Number.isSafeInteger(shape.observations) ||
