@@ -3,6 +3,52 @@ import { CPUPolicy } from "../src/cpu-policy";
 import { ppoLayout } from "../src/ppo";
 import { flatten, ppoFixture, referenceAction } from "../src/ppo-reference";
 
+test("seeded CPU actions repeat and match the checkpoint's pre-tanh moments", () => {
+    const shape = {
+        observations: 1,
+        actions: 3,
+        policy: [],
+        value: [4],
+        trajectories: 2,
+        minibatches: 1,
+        epochs: 1,
+        steps: 1,
+    };
+    const layout = ppoLayout(shape);
+    const checkpoint = new Float32Array(layout.checkpointEnd);
+    const loc = [0.25, -0.5, 0.125];
+    const scaleLogits = [-20, -1, 0.5];
+    checkpoint.set([...loc, ...scaleLogits], layout.p.layers[0].bias);
+    checkpoint[layout.deviation] = 1;
+    const policy = new CPUPolicy(shape, checkpoint);
+    const observation = [1];
+    const lane = policy.sampled(0);
+    const repeat = policy.sampled(0);
+    const other = policy.sampled(1);
+    const first = lane.actions(observation);
+    expect(first).not.toEqual(other.actions(observation));
+    expect(first).toEqual(repeat.actions(observation));
+    const count = 50_000;
+    const sums = loc.map(() => 0);
+    const squares = loc.map(() => 0);
+    for (let i = 0; i < count; i++) {
+        const draw = lane.actions(observation);
+        expect(draw).toEqual(repeat.actions(observation));
+        for (let j = 0; j < loc.length; j++) {
+            const raw = Math.atanh(draw[j]);
+            sums[j] += raw;
+            squares[j] += raw * raw;
+        }
+    }
+    for (let j = 0; j < loc.length; j++) {
+        const mean = sums[j] / count;
+        const deviation = Math.sqrt(squares[j] / count - mean * mean);
+        const expected = Math.log1p(Math.exp(scaleLogits[j])) + 0.001;
+        expect(Math.abs(mean - loc[j]) / expected).toBeLessThan(0.015);
+        expect(Math.abs(deviation / expected - 1)).toBeLessThan(0.015);
+    }
+});
+
 for (const [observations, actions, tolerance] of [
     [5, 1, 2e-5],
     [67, 21, 5e-6],

@@ -43,6 +43,38 @@ export class CPUPolicy {
         return this.actions(observation)[0];
     }
     actions(observation: ArrayLike<number>): Float32Array {
+        const input = this.logits(observation);
+        return Float32Array.from({ length: this.shape.actions }, (_, i) =>
+            Math.fround(saturatedTanh(input[i])),
+        );
+    }
+    /** Each lane gets its own stream; the seed is interpreted as a uint32. */
+    sampled(seed: number): RunnerPolicy {
+        let state = seed >>> 0;
+        // Mulberry32, with open-interval uniforms for Box–Muller.
+        const uniform = () => {
+            state = (state + 0x6d2b79f5) >>> 0;
+            let x = Math.imul(state ^ (state >>> 15), state | 1);
+            x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+            return (((x ^ (x >>> 14)) >>> 0) + 0.5) / 2 ** 32;
+        };
+        return {
+            scale: this.scale,
+            forwardReward: this.forwardReward,
+            actions: (observation) => {
+                const logits = this.logits(observation);
+                const width = this.shape.actions;
+                return Float32Array.from({ length: width }, (_, j) => {
+                    const s = logits[width + j];
+                    const scale = Math.max(0, s) + Math.log1p(Math.exp(-Math.abs(s))) + 0.001;
+                    const noise =
+                        Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+                    return Math.tanh(logits[j] + scale * noise);
+                });
+            },
+        };
+    }
+    private logits(observation: ArrayLike<number>): Float32Array {
         if (observation.length !== this.shape.observations)
             throw new Error("Observation size mismatch");
         const f = Math.fround,
@@ -63,9 +95,7 @@ export class CPUPolicy {
             }
             input = output;
         }
-        return Float32Array.from({ length: this.shape.actions }, (_, i) =>
-            f(saturatedTanh(input[i])),
-        );
+        return input;
     }
 }
 
