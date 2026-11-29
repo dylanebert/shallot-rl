@@ -219,7 +219,7 @@ if (
 } else {
     const help = command === "--help" || command === "-h" || command === "help";
     (help ? console.log : console.error)(
-        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count] [--checkpoint-every environment-steps] [--scale factor (ant or op3)]\nbun run cli standard <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
+        "Train in shallot-rl-cuda: bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [--seed 0] [--out directory] [--threshold reward-per-step] [--iterations count] [--checkpoint-every environment-steps] [--snapshot-every environment-steps] [--scale factor (ant or op3)]\nbun run cli standard <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> --checkpoint <checkpoint.bin> [--episodes 1] [--seed 0] [--record standard.slrl]\nbun run cli watch <record-or-run-directory> [--port 3000]",
     );
     if (!help) process.exitCode = 1;
 }

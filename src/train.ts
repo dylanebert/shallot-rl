@@ -47,10 +47,11 @@ export async function train(
         scale?: number;
         forwardReward?: ForwardReward;
         checkpointEvery?: number;
+        snapshotEvery?: number;
         wallCap?: number;
     },
 ) {
-    const { checkpointEvery, wallCap } = factory;
+    const { checkpointEvery, snapshotEvery, wallCap } = factory;
     const race = factory.forwardReward?.race;
     let target = race?.target;
     const curriculum =
@@ -296,6 +297,12 @@ export async function train(
             if (!evaluating) {
                 await drain();
                 reset?.();
+                if (
+                    snapshotEvery !== undefined &&
+                    Math.floor(steps / snapshotEvery) >
+                        Math.floor((steps - samples) / snapshotEvery)
+                )
+                    await saveCheckpoint();
             }
             if (capped()) stopReason = "wall-cap";
         }
@@ -347,6 +354,7 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
             name !== "--threshold" &&
             name !== "--iterations" &&
             name !== "--checkpoint-every" &&
+            name !== "--snapshot-every" &&
             !(name === "--scale" && supportsScale) &&
             !(
                 supportsForward &&
@@ -426,6 +434,9 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
     const checkpointEvery = options.has("--checkpoint-every")
         ? integer("checkpoint-every", 0)
         : undefined;
+    const snapshotEvery = options.has("--snapshot-every")
+        ? integer("snapshot-every", 0)
+        : undefined;
     if (iterations > iterationLimit)
         throw new Error(`Iterations must be at most ${iterationLimit}`);
     const task =
@@ -451,7 +462,15 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         task,
         iterations,
         reward === "forward" && "shape" in schedule ? forwardSchedule(schedule, scale) : schedule,
-        { taskName: target, create: createBackend, scale, forwardReward, checkpointEvery, wallCap },
+        {
+            taskName: target,
+            create: createBackend,
+            scale,
+            forwardReward,
+            checkpointEvery,
+            snapshotEvery,
+            wallCap,
+        },
     );
 }
 

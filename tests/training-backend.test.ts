@@ -16,7 +16,13 @@ import {
 import { GO1_SCHEDULE } from "../src/training-schedule";
 import { raceStarts } from "./race-starts";
 
-async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery = 4, lossMs = 0) {
+async function raceTraining(
+    speeds: number[],
+    wallCap?: number,
+    checkpointEvery = 4,
+    lossMs = 0,
+    snapshotEvery?: number,
+) {
     const out = await mkdtemp(join(tmpdir(), "race-training-"));
     const shape = {
         observations: 5,
@@ -49,11 +55,13 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
             summarizeCourseEpisodes([[displacement, reward]], 8);
         await train(0, out, undefined, CARTPOLE, schedule.iterations, schedule, {
             checkpointEvery,
+            snapshotEvery,
             wallCap,
             taskName: "go1",
             forwardReward: { race: { target: 1.39, start: 0.5 } },
             create(options) {
                 let target = options.forwardReward!.race!.target;
+                let updates = 0;
                 return {
                     description: {},
                     recordHeader: recordHeaderFromCounts({
@@ -70,6 +78,7 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
                     resetEnvironment() {},
                     dispose() {},
                     learn: async () => {
+                        updates++;
                         time += 10;
                     },
                     losses: async () => {
@@ -86,6 +95,7 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
                         events.push(["checkpoint", target]);
                         const layout = ppoLayout(shape);
                         const state = new Float32Array(layout.checkpointEnd + 4);
+                        state[0] = updates * target;
                         state.fill(1, layout.deviation, layout.deviation + shape.observations);
                         return state.buffer;
                     },
@@ -118,13 +128,16 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
                 return {
                     metadata: await Bun.file(`${path}.json`).json(),
                     policy: await loadPolicy(`${path}.bin`),
+                    bytes: await Bun.file(`${path}.bin`).bytes(),
                 };
             }),
         );
+        const snapshot = Bun.file(join(out, "checkpoint-12.json"));
         return {
             events,
             evaluations,
             checkpoints,
+            snapshot: (await snapshot.exists()) ? await snapshot.json() : undefined,
             warningCount: warn.mock.calls.length,
             summary: JSON.parse(lines.at(-1)!),
         };
@@ -135,6 +148,21 @@ async function raceTraining(speeds: number[], wallCap?: number, checkpointEvery 
         await rm(out, { recursive: true, force: true });
     }
 }
+
+test("snapshots preserve race evaluations, target changes and evaluation checkpoints", async () => {
+    const speeds = [0, 1.39, 0, 0];
+    const sparse = await raceTraining(speeds, undefined, 8);
+    const dense = await raceTraining(speeds, undefined, 8, 0, 4);
+    expect(dense.evaluations).toEqual(sparse.evaluations);
+    expect(dense.events.filter(([event]) => event !== "checkpoint")).toEqual(
+        sparse.events.filter(([event]) => event !== "checkpoint"),
+    );
+    expect(dense.checkpoints.map(({ bytes }) => bytes)).toEqual(
+        sparse.checkpoints.map(({ bytes }) => bytes),
+    );
+    expect(dense.snapshot.forwardReward.race.target).toBe(sparse.evaluations[2].target);
+    expect(dense.snapshot.forwardReward.race.target).toBeGreaterThan(sparse.evaluations[1].target);
+});
 
 test("race target rises after evaluation, re-measures the baseline, and labels the trained checkpoint", async () => {
     const reached = 1.39 - 0.25;
