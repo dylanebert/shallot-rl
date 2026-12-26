@@ -233,7 +233,7 @@ test.each(
 
 const standstillTarget = 0.0099999999;
 const courseCases = bodies.flatMap((body) =>
-    (["forward", "race", "retargeted race", "standstill race"] as const).map(
+    (["forward", "race", "retargeted race", "standstill race", "facing race"] as const).map(
         (mode) => [body, mode] as const,
     ),
 );
@@ -247,7 +247,11 @@ test.each(courseCases)(
                 ? forward
                 : {
                       ...forward,
-                      race: { target: still ? standstillTarget : raceStart, start: raceStart },
+                      race: {
+                          target: still ? standstillTarget : raceStart,
+                          start: raceStart,
+                          ...(mode === "facing race" ? { facing: 0.05 } : {}),
+                      },
                   };
         const scored =
             mode === "retargeted race"

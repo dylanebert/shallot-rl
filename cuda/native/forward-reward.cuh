@@ -1,8 +1,13 @@
 #pragma once
 
 struct ForwardReward {
-    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight, target, start;
-    __device__ double linearScale() const { return race() ? target / start : 1.; }
+    double enabled, heading, axisX, axisZ, bound, yawNoise, weight, controlWeight, distinctEndReasons, minimumHeight, target, start, facing;
+    // The heading price multiplies tracking pay, so it keeps its share as the target rises.
+    __device__ double linearScale(double headingError) const {
+        if (!race()) return 1.;
+        const double e = atan2(sin(headingError), cos(headingError)) / facing;
+        return target / start * exp(-e * e);
+    }
     __device__ bool race() const { return isfinite(target); }
     __device__ double relativeHeading(double x, double z) const { return atan2(z, x) - heading; }
     // Rollout records keep the existing binary termination flag.

@@ -54,6 +54,17 @@ export function forwardSchedule(schedule: TrainingSchedule & { shape: PPOShape }
     return { ...schedule, shape: { ...schedule.shape, ...raceHorizon(scale, ANT_PPO_SHAPE) } };
 }
 
+/**
+ * A race asks for speeds a body needs about 2 s to reach, and the joystick's 0.55 s horizon scored standing
+ * above running from a reset. High-speed locomotion trains at 0.99 a step at 50 Hz, which is this at 60 Hz.
+ */
+const raceDiscount = 0.9917;
+
+export function raceTrainingSchedule(schedule: TrainingSchedule & { shape: PPOShape }, scale = 1) {
+    const discounting = raceDiscount ** (1 / Math.sqrt(scale));
+    return { ...schedule, shape: { ...schedule.shape, discounting } };
+}
+
 function raceSchedule(
     scale: number,
     config: {

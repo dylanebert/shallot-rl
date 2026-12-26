@@ -5,8 +5,9 @@ export function cudaForwardParameters(
     distinctEndReasons: boolean,
     minimumHeight: number,
 ) {
-    const lanes = new Float64Array(12);
+    const lanes = new Float64Array(13);
     lanes[10] = NaN;
+    lanes[12] = Infinity; // Facing is free unless the race prices it.
     lanes.set(forwardParameters(forward, distinctEndReasons, minimumHeight));
     return lanes;
 }

@@ -8,6 +8,7 @@ import type { ForwardReward } from "./forward-reward";
 import { go1Task } from "./go1-task";
 import { op3Task } from "./op3-task";
 import { PPO_DEFAULTS, ppoLayout } from "./ppo";
+import { raceFacing } from "./race-reward";
 import { headerBytes } from "./record";
 import { BERKELEY, CARTPOLE, GO1, HUMANOID, OP3, type Task } from "./task";
 import type { TrainingBackendFactory } from "./training-backend";
@@ -18,6 +19,7 @@ import {
     GO1_SCHEDULE,
     LEGACY_SCHEDULE,
     op3Schedule,
+    raceTrainingSchedule,
     type TrainingSchedule,
 } from "./training-schedule";
 
@@ -409,7 +411,10 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
     const start = reward === "race" ? curriculumForTask(target, scale).start : undefined;
     const forwardReward =
         start !== undefined
-            ? { lateralBound, race: { target: start, start } }
+            ? {
+                  lateralBound,
+                  race: { target: start, start, facing: raceFacing },
+              }
             : reward === "forward"
               ? { lateralBound }
               : undefined;
@@ -461,7 +466,11 @@ export async function trainCommand(args: string[], createBackend: TrainingBacken
         Number.isNaN(threshold) ? undefined : threshold,
         task,
         iterations,
-        reward === "forward" && "shape" in schedule ? forwardSchedule(schedule, scale) : schedule,
+        reward === "forward" && "shape" in schedule
+            ? forwardSchedule(schedule, scale)
+            : reward === "race" && "shape" in schedule
+              ? raceTrainingSchedule(schedule, scale)
+              : schedule,
         {
             taskName: target,
             create: createBackend,

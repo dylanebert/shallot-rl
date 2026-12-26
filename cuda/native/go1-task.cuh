@@ -325,10 +325,10 @@ __global__ void transition(TaskBuffers b) {
     const auto gyro = rotate(inverse(q), w.omega<float>(torso));
     Vec<float> cmd{h.command[0], h.command[1], h.command[2]};
     double length = sqrtf(dot(cmd, cmd));
-    double threshold = float(p.moving);
+    double threshold = float(p.moving), headingError = 0;
     if (p.forward.race()) {
         const auto facing = rotate(q, Vec<double>{1, 0, 0});
-        const double heading = p.forward.relativeHeading(facing.x, facing.z);
+        const double heading = headingError = p.forward.relativeHeading(facing.x, facing.z);
         const double x = p.forward.target * cos(heading), y = p.forward.target * sin(heading);
         cmd = Vec<float>{float(x), float(y), 0};
         length = hypot(x, y);
@@ -386,7 +386,7 @@ __global__ void transition(TaskBuffers b) {
     float reward = 0;
     for (int k = 0; k < rewardTerms; k++) {
         out.terms[k] = r[k] * float(p.weights[k]) * float(p.rewardDt);
-        if (k == 0 && p.forward.race()) out.terms[k] *= p.forward.linearScale();
+        if (k == 0 && p.forward.race()) out.terms[k] *= p.forward.linearScale(headingError);
         reward += out.terms[k];
     }
     out.reward = clamp(reward, 0, float(p.rewardCap));

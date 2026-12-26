@@ -32,6 +32,7 @@ import {
     forwardYawNoise,
     outsideLateralBound,
     raceCommand,
+    raceTracking,
     sidewaysProjection,
 } from "./forward-reward";
 import { OP3_ACTIONS, OP3_FRAME, OP3_OBSERVATIONS, op3Task, OP3_RESULT as R } from "./op3-task";
@@ -346,7 +347,9 @@ export function* controlStandardOp3(
                 (weight, i) =>
                     weight *
                     raw[i] *
-                    (i === 0 && forward?.race ? forward.race.target / forward.race.start : 1),
+                    (i === 0
+                        ? raceTracking(forward?.race, rotate(root.q, [1, 0, 0]), courseHeading)
+                        : 1),
             );
             const reward = Math.fround(
                 courseAxis && !forward?.race

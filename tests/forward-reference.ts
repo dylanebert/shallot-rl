@@ -22,6 +22,13 @@ export function forwardReference(
         raceCommand: option.race
             ? ([option.race.target * command[0], option.race.target * command[1], 0] as const)
             : undefined,
+        /** Written from cos and sin, apart from the source's angle arithmetic. */
+        raceTracking: option.race
+            ? (option.race.target / option.race.start) *
+              Math.exp(
+                  -((Math.atan2(command[1], command[0]) / (option.race.facing ?? Infinity)) ** 2),
+              )
+            : 1,
         invalid,
         reward: option.race
             ? undefined

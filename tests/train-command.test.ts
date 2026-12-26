@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANT_PPO_SHAPE } from "../src/ant-task";
+import { BERKELEY_TASK, berkeleyTask } from "../src/berkeley-task";
 import { recordHeaderFromCounts } from "../src/record";
 import { trainCommand } from "../src/train";
 import {
@@ -96,6 +97,31 @@ for (const [task, scale, schedule] of [
                         throw stop;
                     },
                 ),
+            ).rejects.toBe(stop);
+        } finally {
+            await rm(out, { recursive: true, force: true });
+        }
+    });
+}
+
+for (const [task, scale, schedule] of [
+    ["go1", 1, GO1_SCHEDULE],
+    ["op3", 1.83, op3Schedule(1.83, 1623)],
+    ["berkeley-humanoid", 1, BERKELEY_SCHEDULE],
+] as const) {
+    test(`${task} race training looks 2 s ahead in body time and prices facing`, async () => {
+        const out = await mkdtemp(join(tmpdir(), "train-race-"));
+        const stop = new Error("stop after backend creation");
+        const flags = scale === 1 ? [] : ["--scale", String(scale)];
+        try {
+            await expect(
+                trainCommand([task, ...flags, "--reward", "race", "--out", out], (options) => {
+                    const discounting = 0.9917 ** (1 / Math.sqrt(scale));
+                    expect(options.shape).toEqual({ ...schedule.shape, discounting });
+                    expect(options.schedule).toEqual({ ...schedule, shape: options.shape });
+                    expect(options.forwardReward?.race?.facing).toBe(0.25);
+                    throw stop;
+                }),
             ).rejects.toBe(stop);
         } finally {
             await rm(out, { recursive: true, force: true });
@@ -240,4 +266,10 @@ test("train command rejects unknown tasks, removed options and invalid flags bef
             }),
         ).rejects.toThrow(message);
     }
+});
+
+test("Berkeley is pushed on the joystick task and not in the race", () => {
+    expect(berkeleyTask({ race: { target: 1, start: 1 } }).pushes.magnitude).toEqual([0, 0]);
+    expect(berkeleyTask().pushes).toEqual(BERKELEY_TASK.pushes);
+    expect(berkeleyTask({ lateralBound: 1 }).pushes).toEqual(BERKELEY_TASK.pushes);
 });

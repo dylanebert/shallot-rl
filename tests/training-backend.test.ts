@@ -260,10 +260,9 @@ test.each([
         const out = await mkdtemp(join(tmpdir(), "race-command-"));
         const done = new Error("checked backend options");
         const create: TrainingBackendFactory = (options) => {
-            if (body === "go1") expect(options.schedule).toBe(GO1_SCHEDULE);
             expect(options.forwardReward).toEqual({
                 lateralBound: 0.72,
-                race: { target: start, start },
+                race: { target: start, start, facing: 0.25 },
             });
             throw done;
         };

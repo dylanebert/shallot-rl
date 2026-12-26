@@ -42,6 +42,10 @@ export function berkeleyTask(forwardReward?: ForwardReward) {
         floor: forwardReward?.race
             ? { ...BERKELEY_TASK.floor, halfExtent: raceGroundHalfExtent }
             : BERKELEY_TASK.floor,
+        // The race pushes no one, and no other body's task does.
+        pushes: forwardReward?.race
+            ? { ...BERKELEY_TASK.pushes, magnitude: [0, 0] as const }
+            : BERKELEY_TASK.pushes,
         raceCurriculum: raceCurriculum(0.92, BERKELEY_TASK.reward.trackingSigma),
     };
 }

@@ -31,6 +31,7 @@ import {
     forwardYawNoise,
     outsideLateralBound,
     raceCommand,
+    raceTracking,
     sidewaysProjection,
 } from "./forward-reward";
 import { GO1_RESULT_LAYOUT as R } from "./go1-layout";
@@ -387,7 +388,7 @@ export function* controlStandardGo1(
             const speed = now.feet.map(({ velocity }) => Math.hypot(velocity[0], velocity[1]));
             const terms = [
                 weight.linearTracking *
-                    (forward?.race ? forward.race.target / forward.race.start : 1) *
+                    raceTracking(forward?.race, now.heading, courseHeading) *
                     Math.exp(
                         (-1 / scoring.trackingSigma) *
                             ((scored[0] - now.linear[0]) ** 2 + (scored[1] - now.linear[1]) ** 2),

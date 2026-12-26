@@ -6,8 +6,22 @@ export type ForwardReward = {
     heading?: number;
     /** Maximum sideways displacement from the episode's spawn, in world meters. */
     lateralBound?: number;
-    race?: { target: number; start: number };
+    /** `facing` is the heading error in radians that cuts tracking pay to 1/e; absent, facing is free. */
+    race?: { target: number; start: number; facing?: number };
 };
+
+/** Weight of linear tracking: it grows with the target, and the facing price grows with it. */
+export function raceTracking(
+    race: ForwardReward["race"],
+    facing: ArrayLike<number>,
+    heading: number,
+) {
+    if (!race) return 1;
+    const angle = Math.atan2(facing[2], facing[0]) - heading;
+    const error = Math.atan2(Math.sin(angle), Math.cos(angle));
+    const price = race.facing === undefined ? 1 : Math.exp(-((error / race.facing) ** 2));
+    return (race.target / race.start) * price;
+}
 
 export function raceCommand(target: number, facing: ArrayLike<number>, heading: number) {
     // The joystick's positive lateral axis is -Z when facing world +X.
@@ -42,7 +56,13 @@ export function forwardParameters(
         ant.controlWeight,
         Number(distinctEndReasons),
         minimumHeight,
-        ...(options?.race ? [options.race.target, options.race.start] : []),
+        ...(options?.race
+            ? [
+                  options.race.target,
+                  options.race.start,
+                  ...(options.race.facing === undefined ? [] : [options.race.facing]),
+              ]
+            : []),
     );
 }
 

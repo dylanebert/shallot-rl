@@ -181,11 +181,10 @@ export function op3Reference(p: Task, s: Op3Sample, h: Op3History, action: V, un
         energy: sum(s.forces.map((f, i) => Math.abs(f) * Math.abs(s.rates[i]))),
     };
     const scaled = Object.entries(raw).map(([key, term]) => {
-        const race = p.forwardReward?.race;
         return (
             term *
             r.weights[key as keyof typeof raw] *
-            (key === "trackingLinear" && race ? race.target / race.start : 1)
+            (key === "trackingLinear" ? (course?.raceTracking ?? 1) : 1)
         );
     });
     return {

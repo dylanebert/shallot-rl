@@ -146,9 +146,10 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     const auto up=gravity(w), g=gyro(w), v=w.velocity(1,V{});
     const auto local=rotateQ(humanoid::inverse(w.q(1)),v), spin=w.spin(1);
     auto cmd=vec<double>(h.command);
+    double headingError=0;
     if (p.forward.race()) {
         const auto facing = rotateQ(w.q(1), V{1,0,0});
-        const double heading = p.forward.relativeHeading(facing.x, facing.z);
+        const double heading = headingError = p.forward.relativeHeading(facing.x, facing.z);
         cmd = V{p.forward.target * cos(heading), p.forward.target * sin(heading), 0};
     }
     for(int k=0;k<3;++k) out.command[k]=float(h.command[k]);
@@ -188,7 +189,7 @@ __device__ void transition(Buffers b,unsigned i,World w,History& h,Result& out) 
     double total=0;
     for(int k=0;k<terms;++k) {
         out.rawTerms[k]=float(t[k]);
-        const double scaled=t[k]*p.weights[k]*(k == 0 ? p.forward.linearScale() : 1.);
+        const double scaled=t[k]*p.weights[k]*(k == 0 ? p.forward.linearScale(headingError) : 1.);
         out.scaledTerms[k]=float(scaled); total+=scaled;
     }
     out.reward=float(p.forward.enabled && !p.forward.race() ? p.forward.score(v.x,v.z,!fallen && !sensorInvalid,effort) : fmin(p.cap,fmax(0.,total*p.rewardDt)));

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { BERKELEY_RESULT, berkeleyTask } from "../src/berkeley-task";
-import { forwardParameters, raceCommand } from "../src/forward-reward";
+import { forwardParameters, raceCommand, raceTracking } from "../src/forward-reward";
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
 import { go1Task } from "../src/go1-task";
 import { OP3_ACTIONS, OP3_RESULT, op3Task } from "../src/op3-task";
@@ -43,6 +43,25 @@ test("the held target earns full linear tracking both straight and 90 degrees fr
         expect(Math.exp(-((x - local[0]) ** 2 + (y - local[1]) ** 2) / 0.25)).toBeCloseTo(1, 12);
         expect(yaw).toBe(0);
     }
+});
+
+test("a priced facing keeps its share of tracking pay at every target, on either side", () => {
+    const at = (degrees: number, target: number) => {
+        const a = (degrees * Math.PI) / 180;
+        const race = { target, start: 0.5, facing: 0.25 };
+        const straight = raceTracking(race, [1, 0, 0], 0);
+        return raceTracking(race, [Math.cos(a), 0, Math.sin(a)], 0) / straight;
+    };
+    for (const target of [0.5, 5.56]) {
+        expect(at(10, target)).toBeCloseTo(0.614, 3);
+        expect(at(-10, target)).toBeCloseTo(0.614, 3);
+        expect(at(2, target)).toBeGreaterThan(0.98);
+    }
+    // Free by default, and the short way round when the course heading wraps.
+    expect(raceTracking({ target: 1, start: 0.5 }, [0, 0, 1], 0)).toBe(2);
+    expect(raceTracking({ target: 1, start: 1, facing: 0.25 }, [-1, 0, 0], -Math.PI)).toBeCloseTo(
+        1,
+    );
 });
 
 test("the race target is appended to the existing forward parameter lanes", () => {

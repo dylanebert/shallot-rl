@@ -37,6 +37,7 @@ import {
     forwardYawNoise,
     outsideLateralBound,
     raceCommand,
+    raceTracking,
     sidewaysProjection,
 } from "./forward-reward";
 import type { ControllerOptions, StandardRunOptions, StandardWorld } from "./standard-controller";
@@ -441,7 +442,7 @@ export function* controlStandardBerkeley(
                     : w *
                       raw[i] *
                       r.dt *
-                      (i === 0 && forward?.race ? forward.race.target / forward.race.start : 1),
+                      (i === 0 ? raceTracking(forward?.race, s.facing, courseHeading) : 1),
             );
             const reward = Math.fround(
                 axis && !forward?.race
