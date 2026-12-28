@@ -5,7 +5,7 @@
     "": {
       "name": "@dylanebert/shallot-rl-cuda",
       "dependencies": {
-        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#a1c01c2415939981fcfdabba4b951e033463f731",
+        "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#7a77fe5cdf754a1e222b287ac37e4ccc3c9d0a20",
       },
       "devDependencies": {
         "@biomejs/biome": "^2.5.13",
@@ -59,9 +59,9 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.8", "", { "os": "win32", "cpu": "x64" }, "sha512-cD6HvGczZUiAYsY8s2TxxXj2AHFzEdMomvVJfEjzOjBM45nGqIDfBpbtvwGQzDCN8X2yKKk9u1jnDZisT2nxIg=="],
 
-    "@dylanebert/shallot": ["@dylanebert/shallot@0.10.3", "", { "dependencies": { "@types/node": "^26.6.5", "@webgpu/types": "^0.1.74", "unplugin-typegpu": "~0.12.6" }, "peerDependencies": { "playwright": "^1.64.1", "typegpu": "~0.12.8", "vite": "^8.0.0", "webgpu": "^0.6.2", "wrangler": "4.151.3" }, "optionalPeers": ["playwright", "webgpu", "wrangler"], "bin": { "shallot": "dist/cli/shallot.js" } }, "sha512-StYERJ59o8Yhnng602pXCYpvryVwwUWLY7mJ1Eh/dy+HCwrmg+Ooy1BxZQqRMwInjnnaii97GWZaeRkjtGI86A=="],
+    "@dylanebert/shallot": ["@dylanebert/shallot@0.11.1", "", { "dependencies": { "@types/node": "^26.6.6", "@webgpu/types": "^0.1.74", "unplugin-typegpu": "~0.12.8" }, "peerDependencies": { "playwright": "^1.65.1", "typegpu": "~0.12.8", "vite": "^8.0.0", "webgpu": "^0.6.2", "wrangler": "4.151.3" }, "optionalPeers": ["playwright", "webgpu", "wrangler"], "bin": { "shallot": "dist/cli/shallot.js" } }, "sha512-dOON0Fpuuj0g3YvsyUK8znEmQGYL7YWG4dchtOMufZDeRHZC/I2F5j1KLgnGfrjq0C4tWD3Rz7Q65Hj5ksSmtg=="],
 
-    "@dylanebert/shallot-gpu-physics": ["@dylanebert/shallot-gpu-physics@git+https://github.com/dylanebert/shallot-gpu-physics.git/#a1c01c2415939981fcfdabba4b951e033463f731", { "dependencies": { "node-api-headers": "1.9.0" }, "peerDependencies": { "@dylanebert/shallot": "^0.10.3" } }, "a1c01c2415939981fcfdabba4b951e033463f731"],
+    "@dylanebert/shallot-gpu-physics": ["@dylanebert/shallot-gpu-physics@git+https://github.com/dylanebert/shallot-gpu-physics.git/#7a77fe5cdf754a1e222b287ac37e4ccc3c9d0a20", { "dependencies": { "node-api-headers": "1.9.0" }, "peerDependencies": { "@dylanebert/shallot": "^0.11.1" } }, "7a77fe5cdf754a1e222b287ac37e4ccc3c9d0a20"],
 
     "@dylanebert/shallot-rl": ["@dylanebert/shallot-rl@link:..", {}],
 
@@ -210,8 +210,6 @@
     "unplugin-typegpu": ["unplugin-typegpu@0.12.8", "", { "dependencies": { "@babel/parser": "^7.29.0", "@babel/traverse": "^7.29.0", "@babel/types": "^7.29.0", "@jridgewell/remapping": "^2.3.5", "ast-kit": "^2.2.0", "defu": "^6.1.4", "magic-string": "^0.30.21", "pathe": "^2.0.3", "picomatch": "^4.0.4", "tinyest": "~0.3.4", "tinyest-for-wgsl": "~0.4.3", "unplugin": "^3.0.0" }, "peerDependencies": { "typegpu": "^0.12.10" } }, "sha512-ItKC6dCCXEO7MWP9i1mke1BS40ygEAjn/LPSywGSLgDxBTfwmjfICd5kCHjuBBoMZ0hpNaUM169ZXfadDXrH8w=="],
 
     "vite": ["vite@8.3.8", "", { "dependencies": { "lightningcss": "^1.33.0", "picomatch": "^4.0.7", "postcss": "^8.5.32", "rolldown": "~1.2.18", "tinyglobby": "^0.2.17" }, "optionalDependencies": { "fsevents": "~2.3.3" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "@vitejs/devtools": "^0.7.1 || ^0.8.0", "esbuild": "^0.27.0 || ^0.28.0", "jiti": ">=1.21.0", "less": "^4.0.0", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "@vitejs/devtools", "esbuild", "jiti", "less", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-LzOn3h9rG/0vhLdXrV4yJ4QFA9eEoqCl+Yx+kGJd7aB9w6nfNgVHKSYwLPZUHrz4ZGa+t+kXjV9itvcHDLQouA=="],
-
-    "webgpu": ["webgpu@0.6.2", "", { "dependencies": { "@webgpu/types": "^0.1.72", "debug": "^4.4.0" } }, "sha512-3L4GfmqJLvYUIEWJngEQY+2HQiUlAFkg8+P8NDDj3Xx5hHHIFO/r8JW+ynfqBj7kHN4mbnwO74uB+lrRtLhp4Q=="],
 
     "webpack-virtual-modules": ["webpack-virtual-modules@0.6.2", "", {}, "sha512-66/V2i5hQanC51vBQKPH4aI8NMAcBW59FVBs+rC7eGHupMyfn34q7rZIE+ETlJ+XTevqfUhVVBgSUNSW2flEUQ=="],
   }
