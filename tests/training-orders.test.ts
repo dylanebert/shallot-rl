@@ -40,6 +40,8 @@ interface Plan {
     cost: number;
     /** The backend call that throws. */
     failAt?: number;
+    /** Answers in place of the backend's own. */
+    wrong?: Partial<TrainingBackend>;
 }
 
 let root: string;
@@ -138,6 +140,7 @@ async function run(plan: Plan, out: string) {
         },
         synchronize: async () => call(),
         dispose: () => void seen.disposed++,
+        ...plan.wrong,
     };
     const { iterations, updatesPerReset, resetsPerEval } = plan;
     const schedule = {
@@ -326,6 +329,37 @@ test("a run that fails anywhere releases its backend and leaves a record marked 
             expect(got.checkpoints.has(steps)).toBe(true);
     }
 }, 20_000);
+
+test("a run stops at an answer it could not score or save", async () => {
+    const sound = {
+        episodeReward: 2,
+        rewardPerStep: 1,
+        meanEpisodeLength: 1,
+        fallShare: 0,
+        lateralBoundShare: 0,
+        timeLimitShare: 1,
+        losses: {},
+    };
+    for (const [wrong, message] of [
+        [{ evaluateZeroAction: async () => NaN }, "Non-finite zero-action episode reward"],
+        [{ evaluateZeroAction: async () => 1 }, "Race requires finite zero-action forward speed"],
+        [{ evaluate: async () => sound }, "Race requires finite evaluated forward speed"],
+        [
+            { evaluate: async () => ({ ...sound, forwardSpeed: 1, rewardPerStep: NaN }) },
+            "Non-finite evaluation rewardPerStep; refusing to report evaluation reward",
+        ],
+        [{ checkpoint: async () => new ArrayBuffer(8) }, "Invalid checkpoint size"],
+    ] as [Partial<TrainingBackend>, string][]) {
+        const plan = { ...planned(1), race: true, wallCap: undefined, wrong };
+        const got = await run(plan, join(root, message));
+        expect(got.error).toEqual(new Error(message));
+        expect({ disposed: got.seen.disposed, complete: got.complete }).toEqual({
+            disposed: 1,
+            complete: false,
+        });
+        expect(got.checkpoints.size).toBe(0);
+    }
+});
 
 test("a directory that holds a run is refused before a backend is made, and kept", async () => {
     const plan = { ...planned(1), wallCap: undefined };

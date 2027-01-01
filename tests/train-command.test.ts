@@ -259,6 +259,22 @@ test("train command rejects unknown tasks, removed options and invalid flags bef
         [["cartpole", "--iterations", "91"], "Iterations must be at most 90"],
         [["go1", "--checkpoint-every", "0"], "Invalid --checkpoint-every"],
         [["go1", "--threshold", "NaN"], "Threshold must be between zero and one"],
+        [["go1", "--snapshot-every", "0"], "Invalid --snapshot-every"],
+        [["go1", "--scale", "1.83"], "Unknown training option: --scale"],
+        [["op3", "--scale", "0"], "Invalid OP3 scale"],
+        [["ant", "--reward", "race"], "Unknown training option: --reward"],
+        [["go1", "--reward", "walk"], "Expected --reward forward or race"],
+        [["go1", "--lateral-bound", "1"], "--lateral-bound requires --reward"],
+        [["go1", "--reward", "race", "--lateral-bound", "-1"], "--lateral-bound requires"],
+        [["go1", "--reward", "race", "--wall-cap", "9"], "Use --plateau with --reward race"],
+        [
+            ["go1", "--reward", "forward", "--plateau", "--wall-cap", "9"],
+            "Use --plateau with --reward race",
+        ],
+        [
+            ["go1", "--reward", "race", "--plateau", "--wall-cap", "0"],
+            "Use --plateau with --reward race",
+        ],
     ] as const) {
         await expect(
             trainCommand([...args], () => {
