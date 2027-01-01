@@ -191,6 +191,7 @@ export class CudaGo1Task {
     readonly episodeSteps = task.episodeSteps;
     private readonly addon: Addon;
     private handle?: object;
+    private disposed = false;
     private readonly bodyWords: number;
 
     constructor(
@@ -379,6 +380,8 @@ export class CudaGo1Task {
     }
 
     dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
         if (this.handle) {
             this.command(Command.Dispose);
             this.handle = undefined;
