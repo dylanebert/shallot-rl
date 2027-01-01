@@ -268,7 +268,6 @@ export const createTrainingBackend: TrainingBackendFactory = ({
         driver,
         cudaDriverApi,
         packageVersion: pkg.version,
-        shallotRl: pkg.devDependencies["@dylanebert/shallot-rl"].split("#")[1],
         shallotGpuPhysics: pkg.dependencies["@dylanebert/shallot-gpu-physics"].split("#")[1],
     };
     const Environment = {
@@ -323,12 +322,7 @@ export const createTrainingBackend: TrainingBackendFactory = ({
                 const args = { ...fields, step, counter: draw.counter };
                 if (requiresCritic(env)) env.captureValueInto(step, steps, shard);
                 learner.rolloutBefore(args);
-                if (requiresCritic(env) || env instanceof CudaOp3Task || env instanceof CudaAntTask)
-                    env.step(recorder.capture);
-                else {
-                    env.step();
-                    recorder.capture();
-                }
+                env.step(recorder.capture);
                 learner.rolloutAfter(args);
             }
             if (requiresCritic(env)) env.captureValueInto(steps, steps, shard);

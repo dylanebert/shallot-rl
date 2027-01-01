@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { BODY_LAYOUT, go1Model } from "@dylanebert/shallot-gpu-physics";
 import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
 import {
+    BERKELEY_PPO_SHAPE,
+    BERKELEY_RESULT,
+    BERKELEY_TASK,
     CPUPolicy,
     frameBytes,
     GO1_PPO_SHAPE,
@@ -40,21 +43,27 @@ function sameWords(actual: Uint32Array, expected: Uint32Array, label: string) {
 }
 
 cudaTest(
-    "CUDA retargets both Go1 worlds without changing learner state",
+    "CUDA retargets training and evaluation worlds without changing learner state",
     async () => {
         const { createTrainingBackend } = await import("../src");
         const backend = await createTrainingBackend({
-            task: "go1",
+            task: "berkeley-humanoid",
             seed,
-            shape,
-            forwardReward: { race: { target: raceStarts.go1, start: raceStarts.go1 } },
+            shape: {
+                ...BERKELEY_PPO_SHAPE,
+                trajectories: worlds,
+                steps: 3,
+                epochs: 1,
+                minibatches: 1,
+            },
+            forwardReward: { race: { target: raceStarts.berkeley, start: raceStarts.berkeley } },
             schedule: {
                 worlds,
-                requestedSteps: worlds * shape.steps,
+                requestedSteps: worlds * 3,
                 updatesPerReset: 1,
                 resetsPerEval: 1,
                 iterations: 1,
-                rewardHorizon: GO1_TASK.episodeSteps,
+                rewardHorizon: BERKELEY_TASK.episodeSteps,
             },
         });
         try {
@@ -68,7 +77,14 @@ cudaTest(
                 backend.resetEnvironment(seed);
                 await backend.rollout();
                 const data = await backend.drain();
-                return readFrame(header, data.subarray(0, frameBytes(header)));
+                const frame = data.slice(0, frameBytes(header));
+                // The reward is clamped at zero; the tracking term under it is not.
+                const first = frame.length - header.worlds * header.resultBytes;
+                const result = new Float32Array(frame.buffer, first, header.resultBytes / 4);
+                return {
+                    actions: readFrame(header, frame).map((world) => world.actions),
+                    tracking: result[BERKELEY_RESULT.scaledTerms],
+                };
             };
             const near = await rollout();
             const zeroNear = await backend.evaluateZeroAction();
@@ -80,8 +96,8 @@ cudaTest(
             );
             const far = await rollout();
             const zeroFar = await backend.evaluateZeroAction();
-            expect(far.map((world) => world.action)).toEqual(near.map((world) => world.action));
-            expect(far[0].reward).toBeLessThan(near[0].reward);
+            expect(far.actions).toEqual(near.actions);
+            expect(far.tracking).not.toBe(near.tracking);
             if (typeof zeroNear === "number" || typeof zeroFar === "number")
                 throw new Error("Expected race speed");
             expect(zeroFar.episodeReward).toBeLessThan(zeroNear.episodeReward);
@@ -200,6 +216,20 @@ cudaTest(
                         error = Math.max(error, Math.abs(expected[j] - actions[w * a + j]));
                 }
                 expect(error).toBeLessThan(2e-5);
+                // An epoch reset restarts the worlds, not the learner's stream of action noise.
+                await backend.drain();
+                backend.resetEnvironment(seed);
+                await backend.rollout();
+                const header = backend.recordHeader;
+                const [frame] = readFrame(
+                    header,
+                    (await backend.drain()).subarray(0, frameBytes(header)),
+                );
+                env.reset(seed);
+                twin.rolloutBefore({ ...fields, step: 0, counter: 1 });
+                expect(frame.actions).toEqual(
+                    Array.from(native.deviceBuffer(worlds * a, fields.actions).subarray(0, a)),
+                );
                 console.log(`checkpoint deterministic action max abs ${error}`);
             } finally {
                 twin.dispose();
@@ -375,6 +405,13 @@ cudaTest(
             );
             expect(run(0)).toEqual(score);
             expect(run(1).rewardPerStep).not.toBe(score.rewardPerStep);
+            // Each evaluation has its own starts, and the same ones again.
+            const starts = [0, 1, 0].map((index) => {
+                evaluator.reset(index);
+                return task.readResults().subarray(0, 5).join();
+            });
+            expect(starts[1]).not.toBe(starts[0]);
+            expect(starts[2]).toBe(starts[0]);
             forceEnd = true;
             let first = 0;
             const early = run(0, (step) => {
@@ -439,23 +476,23 @@ cudaTest(
             task.reset(seed);
             for (let step = 0; step < 605; step++) {
                 task.setActions(Float32Array.of(Math.sin(step * 0.03), -0.25, 0, 0));
-                // Legacy training records the autoreset bodies and observations.
-                task.step();
-                recorder.capture();
-                const frame = new Uint32Array(expected.buffer, 256 + step * size, size / 4);
-                const bodies = words(task.readBodies()).subarray(
-                    0,
-                    2 * task.bodyCount * header.bodyStride,
-                );
-                frame.set(bodies);
-                frame.set(
-                    words(native.deviceBuffer(2, task.devicePointers().actions)),
-                    bodies.length,
-                );
-                frame.set(
-                    task.readResults().subarray(0, 2 * task.resultLayout.stride),
-                    bodies.length + 2,
-                );
+                task.step(() => {
+                    recorder.capture();
+                    const frame = new Uint32Array(expected.buffer, 256 + step * size, size / 4);
+                    const bodies = words(task.readBodies()).subarray(
+                        0,
+                        2 * task.bodyCount * header.bodyStride,
+                    );
+                    frame.set(bodies);
+                    frame.set(
+                        words(native.deviceBuffer(2, task.devicePointers().actions)),
+                        bodies.length,
+                    );
+                    frame.set(
+                        task.readResults().subarray(0, 2 * task.resultLayout.stride),
+                        bodies.length + 2,
+                    );
+                });
                 if ((step + 1) % 120 === 0 || step === 604) {
                     const drain = recorder.drain();
                     expect(drain.length).toBe((step === 604 ? 5 : 120) * size);
