@@ -3,7 +3,6 @@ import {
     isBerkeleyRecord,
     isGo1Record,
     isOp3Record,
-    type RecordedWorld,
     type RecordHeader,
 } from "../src/record";
 
@@ -13,6 +12,11 @@ export const SCHEDULE_STEPS = 88473600;
 
 export function environmentStep(index: number): number {
     return ((index + 1) * STEPS_PER_ITERATION) / FRAMES_PER_ITERATION;
+}
+
+/** A record made before headers carried it: one frame a step when played back, else legacy training's. */
+export function stepsPerFrame(header: Pick<RecordHeader, "stepsPerFrame" | "policy">): number {
+    return header.stepsPerFrame ?? (header.policy === "deterministic" ? 1 : environmentStep(0));
 }
 
 export function frameAtStep(
@@ -25,19 +29,4 @@ export function frameAtStep(
 
 export function taskTitle(header: Pick<RecordHeader, "shape">): string {
     return `${isBerkeleyRecord(header) ? "Berkeley Humanoid" : isAntRecord(header) ? "Ant" : isOp3Record(header) ? "Op3Joystick" : isGo1Record(header) ? "Go1JoystickFlatTerrain" : header.shape?.[0] === 67 ? "HumanoidWalk" : "Cartpole"} · Shallot`;
-}
-
-/** Training resets between iterations; an episode can also end inside one. */
-export function episodeRewards(frames: RecordedWorld[][]): number[] {
-    const sums: number[] = [];
-    let previous: RecordedWorld[] = [];
-    for (const frame of frames) {
-        frame.forEach((world, w) => {
-            if (!previous[w] || previous[w].ended || world.episodeStep <= previous[w].episodeStep)
-                sums[w] = 0;
-            sums[w] += world.reward;
-        });
-        previous = frame;
-    }
-    return sums;
 }

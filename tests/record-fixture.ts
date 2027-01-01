@@ -1,4 +1,23 @@
-import { frameBytes, headerBytes, type RecordHeader } from "../src/record";
+import {
+    frameBytes,
+    headerBytes,
+    RECORDED_TASKS,
+    type RecordedTask,
+    type RecordHeader,
+    recordHeaderFromCounts,
+} from "../src/record";
+
+export function taskHeader(
+    task: RecordedTask,
+    worlds: number,
+    policy = "test",
+    numEnvs = worlds,
+): RecordHeader {
+    const { shape, words } = RECORDED_TASKS[task];
+    const [, actions, bodies] = shape;
+    const counts = { resultBytes: words * 4, actions, bodies };
+    return recordHeaderFromCounts({ ...counts, numEnvs, worlds, policy, seed: 0 });
+}
 
 /** Distinct poses and actions in every world; crosses a 600-step timeout when long enough. */
 export function recordFixture(header: RecordHeader, frames: number): Uint8Array[] {

@@ -1,7 +1,9 @@
 import { antModel, BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics/rows";
 import { ANT_PPO_SHAPE, ANT_RESULT_LAYOUT } from "./ant-task";
 import { BERKELEY_RESULT, BERKELEY_TASK } from "./berkeley-task";
+import { CARTPOLE_RESULT_LAYOUT, CARTPOLE_TASK } from "./cartpole-task";
 import { GO1_RESULT_LAYOUT } from "./go1-layout";
+import { HUMANOID_RESULT, HUMANOID_TASK } from "./humanoid-task";
 import { OP3_ACTIONS, OP3_OBSERVATIONS, OP3_RESULT, op3Task } from "./op3-task";
 
 export const BERKELEY_RECORD_SHAPE = [
@@ -37,13 +39,30 @@ export const GO1_RESULT_WORDS = GO1_RESULT_LAYOUT.stride;
 export function isGo1Record(header: Pick<RecordHeader, "shape">): boolean {
     return GO1_RECORD_SHAPE.every((count, i) => header.shape?.[i] === count);
 }
+/** Each task's observation, action and body counts, which tell its records and checkpoints apart, and its result row in words. */
+export const RECORDED_TASKS = {
+    cartpole: {
+        shape: [CARTPOLE_TASK.observation.size, CARTPOLE_TASK.action.size, 3],
+        words: CARTPOLE_RESULT_LAYOUT.stride,
+    },
+    humanoid: {
+        shape: [HUMANOID_TASK.observations, HUMANOID_TASK.actions, 14],
+        words: HUMANOID_RESULT.stride,
+    },
+    go1: { shape: GO1_RECORD_SHAPE, words: GO1_RESULT_WORDS },
+    op3: { shape: OP3_RECORD_SHAPE, words: OP3_RESULT.stride },
+    ant: { shape: ANT_RECORD_SHAPE, words: ANT_RESULT_LAYOUT.stride },
+    "berkeley-humanoid": { shape: BERKELEY_RECORD_SHAPE, words: BERKELEY_RESULT.stride },
+} as const;
+export type RecordedTask = keyof typeof RECORDED_TASKS;
+
 export interface RecordHeader {
     format: "shallot-cartpole-1" | "shallot-task-1";
     /** Observation, action and body counts for task records. */
     shape?: [number, number, number];
     complete?: boolean;
     scale?: number;
-    /** Environment steps per saved frame; legacy training records use 2048. */
+    /** Environment steps per saved frame. A record without it is a cartpole or humanoid one, at 2048 if of training. */
     stepsPerFrame?: number;
     worlds: number;
     hz: number;
@@ -90,12 +109,7 @@ export function recordHeaderFromCounts({
     return {
         format: cartpole ? "shallot-cartpole-1" : "shallot-task-1",
         ...(cartpole ? {} : { shape }),
-        ...(isBerkeleyRecord({ shape }) ||
-        isGo1Record({ shape }) ||
-        isOp3Record({ shape }) ||
-        isAntRecord({ shape })
-            ? { stepsPerFrame: policy === "ppo" ? numEnvs : 1 }
-            : {}),
+        stepsPerFrame: policy === "ppo" ? numEnvs : 1,
         worlds,
         hz: 60,
         policy,

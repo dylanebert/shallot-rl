@@ -1,28 +1,18 @@
-export const series = [["eval/episode_reward_per_step", "Evaluation reward per step"]] as const;
-export function curvePoints(text: string, key: string): [number, number][] {
+/** The records of a file of JSON lines, without the last line while it is still being written. */
+export function lines(text: string): any[] {
     return text
         .split("\n")
         .slice(0, -1)
-        .flatMap((line) => {
-            if (!line.trim()) return [];
-            const record = JSON.parse(line);
-            return Number.isFinite(record.steps) && Number.isFinite(record[key])
-                ? [[record.steps, record[key]]]
-                : [];
-        });
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line));
 }
-export function trainingPoints(
-    metrics: string,
-    evaluations: string,
-    key: string,
-): [number, number][] {
-    const points = curvePoints(metrics, key);
-    if (!key.startsWith("eval/")) return points;
-    const initial = evaluations
-        .split("\n")
-        .slice(0, -1)
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-        .find((record) => record.steps === 0);
-    return initial ? [[0, initial.rewardPerStep], ...points] : points;
+
+/** Evaluation reward per step at each step evaluated. The metrics lack the initial evaluation and one made at the wall cap. */
+export function evaluationPoints(metrics: any[], evaluations: any[]): [number, number][] {
+    const points = new Map<number, number>();
+    for (const row of metrics) points.set(row.steps, row["eval/episode_reward_per_step"]);
+    for (const row of evaluations) points.set(row.steps, row.rewardPerStep);
+    return [...points]
+        .filter(([steps, reward]) => Number.isFinite(steps) && Number.isFinite(reward))
+        .sort(([a], [b]) => a - b);
 }

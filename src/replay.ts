@@ -95,21 +95,15 @@ export class ReplayScene {
         );
     }
     readonly tiles: { x: number; y: number; width: number; height: number; span: number }[] = [];
-    resize(
-        world: World,
-        width: number,
-        height: number,
-        region = { x: 0, y: 0, width, height },
-    ): void {
+    resize(world: World, width: number, height: number): void {
         const columns = this.worlds === 1 ? 1 : Math.ceil(Math.sqrt(this.worlds));
         const rows = Math.ceil(this.worlds / columns);
         this.tiles.length = 0;
         for (let w = 0; w < this.worlds; w++) {
-            const x = Math.floor(((w % columns) * region.width) / columns);
-            const y = Math.floor((Math.floor(w / columns) * region.height) / rows);
-            const tileWidth = Math.floor((((w % columns) + 1) * region.width) / columns) - x;
-            const tileHeight =
-                Math.floor(((Math.floor(w / columns) + 1) * region.height) / rows) - y;
+            const x = Math.floor(((w % columns) * width) / columns);
+            const y = Math.floor((Math.floor(w / columns) * height) / rows);
+            const tileWidth = Math.floor((((w % columns) + 1) * width) / columns) - x;
+            const tileHeight = Math.floor(((Math.floor(w / columns) + 1) * height) / rows) - y;
             // ±1.8 travel plus cart and horizontal pole, with margin on both sides.
             const span = this.ant
                 ? this.scale * Math.max(2.8, (1.95 * tileWidth) / tileHeight)

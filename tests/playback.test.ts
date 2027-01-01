@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { Playback, replaySearch, trainingSearch } from "../web/playback";
+import { random } from "./random";
 
 const fromSearch = (search: string) => new Playback(new URLSearchParams(search));
 
@@ -10,19 +11,10 @@ test("selecting a checkpoint shows its training step throughout replay", () => {
     replay.update(10, false);
     replay.advance(3);
     expect(replay.shownStep(2048)).toBe(983040);
-});
-
-test("replay wraps and keeps playing while training clamps to the last frame", () => {
-    const replay = fromSearch(replaySearch("id", "checkpoint-983040.bin"));
     const training = new Playback();
-    for (const playback of [replay, training]) {
-        playback.update(10, false);
-        playback.advance(9);
-        playback.advance(14);
-    }
-    expect(replay.index).toBe(3);
-    expect(replay.playing).toBe(true);
-    expect(training.index).toBe(9);
+    training.update(10, false);
+    training.advance(3);
+    expect(training.shownStep(2048)).toBe(4 * 2048);
 });
 
 test("scrubbing out of a replay opens training held at the requested step", () => {
@@ -37,26 +29,58 @@ test("scrubbing out of a replay opens training held at the requested step", () =
     expect(training.index).toBe(3);
 });
 
-test("Live exists only behind a growing record and resumes following", () => {
-    const playback = new Playback();
-    playback.update(10, true);
-    expect(playback.index).toBe(9);
-    expect(playback.showLive).toBe(false);
-    playback.scrub(3);
-    expect(playback.showLive).toBe(true);
-    playback.update(12, true);
-    expect(playback.index).toBe(3);
-    playback.live();
-    expect(playback.showLive).toBe(false);
-    playback.update(15, true);
-    expect(playback.index).toBe(14);
-    playback.scrub(1);
-    playback.update(15, false);
-    expect(playback.showLive).toBe(false);
-    playback.live();
-    expect(playback.showLive).toBe(false);
-    const complete = new Playback();
-    complete.update(15, false);
-    expect(complete.index).toBe(0);
-    expect(complete.showLive).toBe(false);
+test("in any order, play follows a growing record until a scrub and a replay wraps", () => {
+    const reached = { followed: 0, caughtUp: 0, wrapped: 0, finished: 0 };
+    for (let seed = 0; seed < 200; seed++) {
+        const draw = random(seed);
+        const replaying = seed % 3 === 0;
+        const playback = replaying
+            ? fromSearch(replaySearch("id", "checkpoint-7.bin"))
+            : new Playback();
+        let [length, index, playing, following] = [1 + draw(5), 0, true, true];
+        let growing = !replaying;
+        playback.start(length, 1);
+        playback.update(length, growing);
+        if (growing) index = length - 1;
+        for (let i = 0; i < 40; i++) {
+            const action = draw(5);
+            if (action === 0) {
+                const wasGrowing = growing;
+                if (growing) length += draw(6);
+                if (growing && draw(8) === 0) growing = false;
+                playback.update(length, growing);
+                // The frames that end the record are followed too.
+                if (wasGrowing && following && playing) {
+                    index = length - 1;
+                    reached.followed++;
+                    reached.finished += Number(!growing);
+                }
+            } else if (action === 1) {
+                index = draw(length);
+                [playing, following] = [false, false];
+                playback.scrubStep((index + 1) * 20, length, 20);
+            } else if (action === 2) {
+                playing = !playing;
+                playback.playing = playing;
+            } else if (playing) {
+                const steps = 1 + draw(4);
+                playback.advance(steps);
+                if (replaying) {
+                    reached.wrapped += Number(index + steps >= length);
+                    index = (index + steps) % length;
+                } else {
+                    index = Math.min(length - 1, index + steps);
+                    if (index === length - 1) {
+                        reached.caughtUp += Number(!following);
+                        following = true;
+                    }
+                }
+            }
+            expect({ index: playback.index, playing: playback.playing }).toEqual({
+                index,
+                playing,
+            });
+        }
+    }
+    for (const count of Object.values(reached)) expect(count).toBeGreaterThan(10);
 });

@@ -1,77 +1,135 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { shallot } from "@dylanebert/shallot/bun";
-import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
-import { frameBytes, parseHeader, readFrame, recordHeaderFromCounts } from "../src/record";
-import { recordFixture } from "./record-fixture";
+import {
+    HEADER_BYTES,
+    headerBytes,
+    parseHeader,
+    RECORDED_TASKS,
+    type RecordedTask,
+    type RecordHeader,
+    readFrame,
+} from "../src/record";
+import { environmentStep, frameAtStep, stepsPerFrame, taskTitle } from "../web/frame-info";
+import { recordFixture, taskHeader } from "./record-fixture";
 
-test("cartpole record decodes every pose, action and reward; Node replays every frame", async () => {
-    const header = recordHeaderFromCounts({
-        resultBytes: 60,
-        actions: 1,
-        bodies: 3,
-        numEnvs: 4,
-        worlds: 2,
-        policy: "test",
-        seed: 0,
-    });
-    const size = frameBytes(header);
-    const [prefix, ...expected] = recordFixture(header, 605);
-    const dir = mkdtempSync(join(tmpdir(), "shallot-replay-"));
-    try {
-        const bytes = Buffer.concat([prefix, ...expected]);
-        expect(parseHeader(bytes)).toEqual(header);
-        expect(bytes.length).toBe(256 + 605 * size);
-        for (let step = 0; step < expected.length; step++) {
-            const actual = bytes.subarray(256 + step * size, 256 + (step + 1) * size);
-            const decoded = readFrame(header, actual);
-            const raw = new DataView(expected[step].buffer);
-            for (let w = 0; w < 2; w++) {
-                for (let b = 0; b < 3; b++) {
-                    const base = (w * 3 + b) * BODY_LAYOUT.stride * 4;
-                    expect(decoded[w].poses[b].position).toEqual(
-                        Array.from({ length: 3 }, (_, i) =>
-                            raw.getFloat32(base + (BODY_LAYOUT.position + i) * 4, true),
-                        ),
-                    );
-                    expect(decoded[w].poses[b].rotation).toEqual(
-                        Array.from({ length: 4 }, (_, i) =>
-                            raw.getFloat32(base + (BODY_LAYOUT.rotation + i) * 4, true),
-                        ),
-                    );
-                }
-                const bodies = 2 * 3 * BODY_LAYOUT.stride * 4;
-                expect(decoded[w].action).toBe(raw.getFloat32(bodies + w * 4, true));
-                expect(decoded[w].reward).toBe(raw.getFloat32(bodies + 8 + w * 60 + 40, true));
-            }
+const tasks = Object.keys(RECORDED_TASKS) as RecordedTask[];
+
+/** Where each task's result row holds the command its frame was scored on, written apart from the source. */
+const commandWord: Partial<Record<RecordedTask, number>> = {
+    go1: 48 + 45,
+    op3: 2 * 147 + 28,
+    "berkeley-humanoid": 52 + 9,
+};
+
+test.each(tasks)("a %s record decodes every world's own poses, actions and result", (task) => {
+    const header = taskHeader(task, 3);
+    const [prefix, frame] = recordFixture(header, 1);
+    expect(parseHeader(prefix)).toEqual(header);
+    const [observations, actions, bodies] = RECORDED_TASKS[task].shape;
+    const floats = new Float32Array(frame.buffer);
+    const words = new Uint32Array(frame.buffer);
+    const decoded = readFrame(header, frame);
+    expect(decoded).toHaveLength(3);
+    for (const [w, world] of decoded.entries()) {
+        for (const [b, pose] of world.poses.entries()) {
+            const at = (w * bodies + b) * header.bodyStride;
+            expect(pose.position).toEqual([...floats.subarray(at, at + 3)]);
+            expect(pose.rotation).toEqual([...floats.subarray(at + 4, at + 8)]);
         }
-        expect(readFrame(header, expected[599])[0].ended).toBe(true);
-        expect(readFrame(header, expected[600])[0].episodeStep).toBe(1);
-        const file = join(dir, "rollout.slrl");
-        writeFileSync(file, bytes);
-        symlinkSync(join(import.meta.dir, "../node_modules"), join(dir, "node_modules"));
-        const built = await Bun.build({
-            external: ["webgpu"],
-            entrypoints: [join(import.meta.dir, "replay.node.ts")],
-            outdir: dir,
-            target: "node",
-            plugins: [shallot({ root: import.meta.dir })],
-        });
-        if (!built.success) throw new AggregateError(built.logs);
-        const node = Bun.spawn(["node", join(dir, "replay.node.js"), file], {
-            stdout: "pipe",
-            stderr: "pipe",
-        });
-        const output = await new Response(node.stdout).text();
-        const errors = (await new Response(node.stderr).text()).replace(
-            /^Warning: maxDynamic(?:Uniform|Storage)BuffersPerPipelineLayout artificially reduced from 500000 to 16 to fit dynamic offset allocation limit\.\r?\n/gm,
-            "",
+        expect(world.poses).toHaveLength(bodies);
+        const action = 3 * bodies * header.bodyStride + w * actions;
+        expect(world.action).toBe(floats[action]);
+        if (task !== "cartpole")
+            expect(world.actions).toEqual([...floats.subarray(action, action + actions)]);
+        const result = 3 * (bodies * header.bodyStride + actions) + (w * header.resultBytes) / 4;
+        expect(world.reward).toBe(floats[result + 2 * observations]);
+        expect(world.episodeStep).toBe(words[result + 2 * observations + 3]);
+        const command = commandWord[task];
+        expect(world.command).toEqual(
+            command === undefined
+                ? undefined
+                : [...floats.subarray(result + command, result + command + 3)],
         );
-        expect({ code: await node.exited, errors }).toEqual({ code: 0, errors: "" });
-        console.log(output.trim());
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
+        // A fall and a time limit each end an episode.
+        for (const flag of [1, 2]) {
+            words[result + 2 * observations + flag] = 1;
+            expect(readFrame(header, frame).map(({ ended }) => ended)).toEqual(
+                decoded.map((_, other) => other === w),
+            );
+            words[result + 2 * observations + flag] = 0;
+        }
     }
-}, 120000);
+    expect(() => readFrame(header, frame.subarray(4))).toThrow("Incomplete frame");
+});
+
+test("a header is refused when any field would misread its frames", () => {
+    const go1 = taskHeader("go1", 4);
+    const ant = taskHeader("ant", 4);
+    const changes: [RecordHeader, Partial<Record<keyof RecordHeader, unknown>>][] = [
+        [go1, { format: "shallot-task-2" }],
+        [go1, { shape: undefined }],
+        [go1, { shape: [48, 12] }],
+        [go1, { shape: [48, 12, 0] }],
+        [go1, { shape: [48, 12.5, 14] }],
+        [go1, { stepsPerFrame: 0 }],
+        [go1, { stepsPerFrame: 1.5 }],
+        [go1, { scale: 1.83 }],
+        [ant, { scale: 0 }],
+        [ant, { scale: "1" }],
+        [go1, { worlds: 0 }],
+        [go1, { worlds: 1.5 }],
+        [go1, { hz: 50 }],
+        [go1, { bodyStride: go1.bodyStride + 1 }],
+        [go1, { position: go1.position + 1 }],
+        [go1, { rotation: go1.rotation + 1 }],
+        ...tasks.map((task): (typeof changes)[number] => {
+            const header = taskHeader(task, 4);
+            return [header, { resultBytes: header.resultBytes + 4 }];
+        }),
+    ];
+    for (const [header, change] of changes)
+        expect(() => parseHeader(headerBytes({ ...header, ...change } as RecordHeader))).toThrow(
+            new Error("Unsupported rollout record"),
+        );
+    expect(parseHeader(headerBytes({ ...ant, scale: 0.585 })).scale).toBe(0.585);
+});
+
+test("the longest header fits its fixed size", () => {
+    const header = { ...taskHeader("op3", 4096), scale: 1 / 3, seed: 0xffffffff, complete: false };
+    const bytes = headerBytes({ ...header, policy: "deterministic", stepsPerFrame: 65536 });
+    expect(bytes).toHaveLength(HEADER_BYTES);
+    expect(() => headerBytes({ ...header, policy: "x".repeat(HEADER_BYTES) })).toThrow(
+        "Record header too large",
+    );
+});
+
+test("records made before headers carried a step count still read and place their frames", () => {
+    for (const task of ["cartpole", "humanoid"] as const) {
+        const { stepsPerFrame: _, ...legacy } = taskHeader(task, 4);
+        expect(parseHeader(headerBytes(legacy))).toEqual(legacy);
+        expect(stepsPerFrame({ ...legacy, policy: "ppo" })).toBe(2048);
+        expect(stepsPerFrame({ ...legacy, policy: "deterministic" })).toBe(1);
+    }
+    expect(stepsPerFrame(taskHeader("go1", 4, "ppo", 8192))).toBe(8192);
+    expect(stepsPerFrame(taskHeader("cartpole", 1, "deterministic"))).toBe(1);
+});
+
+test("timeline steps and frames round-trip, clamped to the record", () => {
+    for (const steps of [1, 2048, 8192])
+        for (let i = 0; i < 50; i++) expect(frameAtStep((i + 1) * steps, 50, steps)).toBe(i);
+    expect(environmentStep(3)).toBe(4 * 2048);
+    expect([0, 1e9].map((step) => frameAtStep(step, 50))).toEqual([0, 49]);
+    expect(frameAtStep(100, 0)).toBe(0);
+});
+
+test("the page's name follows the recorded task", () => {
+    expect(tasks.map((task) => taskTitle(taskHeader(task, 1)))).toEqual(
+        [
+            "Cartpole",
+            "HumanoidWalk",
+            "Go1JoystickFlatTerrain",
+            "Op3Joystick",
+            "Ant",
+            "Berkeley Humanoid",
+        ].map((name) => `${name} · Shallot`),
+    );
+});

@@ -1,9 +1,6 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { basename, join } from "node:path";
-
-import { ANT_PPO_SHAPE } from "./ant-task";
-import { OP3_ACTIONS, OP3_OBSERVATIONS } from "./op3-task";
-import { BERKELEY_PPO_SHAPE } from "./ppo";
+import { HEADER_BYTES, RECORDED_TASKS } from "./record";
 
 export function runFiles(directory: string) {
     const text = (name: string) => {
@@ -18,7 +15,7 @@ export function runFiles(directory: string) {
     try {
         const fd = openSync(join(directory, "train.slrl"), "r");
         try {
-            const header = new Uint8Array(256);
+            const header = new Uint8Array(HEADER_BYTES);
             readSync(fd, header, 0, header.length, 0);
             complete = JSON.parse(new TextDecoder().decode(header)).complete !== false;
         } finally {
@@ -53,23 +50,14 @@ export async function replayCheckpoint(
         readFileSync(join(directory, checkpoint.replace(/\.bin$/, ".json")), "utf8"),
     );
     const { observations, actions } = metadata.shape;
-    const task =
-        observations === BERKELEY_PPO_SHAPE.observations && actions === BERKELEY_PPO_SHAPE.actions
-            ? "berkeley-humanoid"
-            : observations === ANT_PPO_SHAPE.observations && actions === ANT_PPO_SHAPE.actions
-              ? "ant"
-              : observations === OP3_OBSERVATIONS && actions === OP3_ACTIONS
-                ? "op3"
-                : observations === 48 && actions === 12
-                  ? "go1"
-                  : observations === 67
-                    ? "humanoid"
-                    : "cartpole";
+    const task = Object.entries(RECORDED_TASKS).find(
+        ([, { shape }]) => shape[0] === observations && shape[1] === actions,
+    )?.[0];
+    if (!task) throw new Error("Checkpoint dimensions match no task");
     const child = Bun.spawn(
         [
             process.execPath,
-            "run",
-            "cli",
+            join(import.meta.dir, "../cli.ts"),
             "standard",
             task,
             "--checkpoint",
@@ -79,7 +67,7 @@ export async function replayCheckpoint(
             "--record",
             output,
         ],
-        { cwd: new URL("..", import.meta.url).pathname, stdout: "pipe", stderr: "pipe" },
+        { stdout: "ignore", stderr: "pipe" },
     );
     const error = await new Response(child.stderr).text();
     if ((await child.exited) !== 0) throw new Error(error);

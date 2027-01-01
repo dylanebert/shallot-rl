@@ -1,8 +1,8 @@
 import { runApp } from "@dylanebert/shallot";
 import { readFrame } from "../src/record";
 import { ReplayScene } from "../src/replay";
-import { series, trainingPoints } from "./curves";
-import { environmentStep, SCHEDULE_STEPS, taskTitle } from "./frame-info";
+import { evaluationPoints, lines } from "./curves";
+import { SCHEDULE_STEPS, stepsPerFrame, taskTitle } from "./frame-info";
 import { checkpointStep, Playback, replaySearch, trainingSearch } from "./playback";
 import { RecordSource } from "./record-source";
 
@@ -18,10 +18,11 @@ const record = new RecordSource(`/record?${replay ? `replay=${encodeURIComponent
 let scene: ReplayScene;
 let app: Awaited<ReturnType<typeof runApp>>;
 let run: any;
+let metrics: any[] = [];
+let evaluations: any[] = [];
 let end = 1;
 let shownStep = 0;
 const commands: HTMLElement[] = [];
-const stepsPerFrame = () => record.header?.stepsPerFrame ?? environmentStep(0);
 let last = performance.now();
 function chrome(control: HTMLElement) {
     control.tabIndex = -1;
@@ -44,22 +45,17 @@ async function selectCheckpoint(name: string) {
         showError(error);
     }
 }
-const rows = (text: string) =>
-    text
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
 async function updateRun() {
     run = await (await fetch("/run", { cache: "no-store" })).json();
-    if (!run && !scene.joystick && !scene.ant) return;
-    const points = run ? trainingPoints(run.metrics, run.evaluations, series[0][0]) : [];
+    metrics = lines(run?.metrics ?? "");
+    evaluations = lines(run?.evaluations ?? "");
+    const points = evaluationPoints(metrics, evaluations);
     const checkpoints: string[] = run?.checkpoints ?? [];
     end = Math.max(
         1,
         ...points.map((p) => p[0]),
         ...checkpoints.map(checkpointStep),
-        replay ? 0 : Math.max(1, record.length) * stepsPerFrame(),
+        replay ? 0 : Math.max(1, record.length) * stepsPerFrame(record.header),
     );
     const values = points.map((p) => p[1]);
     const min = Math.min(...values),
@@ -135,21 +131,18 @@ function markStep() {
     marker.style.left = `calc(24px + (100% - 48px) * ${shownStep / end})`;
     marker.dataset.step = String(shownStep);
     if (!run) {
-        if (scene.joystick || scene.ant)
-            readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
+        if (run === null) readout.value = `${compact(shownStep)} / ${compact(end)} steps`;
         return;
     }
-    const evaluation = rows(run.evaluations)
-        .filter((row) => row.steps <= shownStep)
-        .at(-1);
-    const metrics = rows(run.metrics).at(-1);
+    const evaluation = evaluations.findLast((row) => row.steps <= shownStep);
+    const latest = metrics.at(-1);
     const remaining =
-        metrics?.steps && Number.isFinite(metrics["training/walltime"])
+        latest?.steps && Number.isFinite(latest["training/walltime"])
             ? Math.max(
                   0,
                   Math.ceil(
-                      (metrics["training/walltime"] / metrics.steps) *
-                          (SCHEDULE_STEPS - metrics.steps),
+                      (latest["training/walltime"] / latest.steps) *
+                          (SCHEDULE_STEPS - latest.steps),
                   ),
               )
             : null;
@@ -210,7 +203,7 @@ async function poll() {
         };
         new ResizeObserver(resize).observe(canvas);
         resize();
-        playback.start(record.length, stepsPerFrame());
+        playback.start(record.length, stepsPerFrame(record.header));
     }
     playback.update(record.length, !record.complete);
     await record.load(playback.index);
@@ -224,7 +217,7 @@ const at = (event: PointerEvent) => {
         Math.max(0, Math.min(1, (event.clientX - bounds.left - 24) / (bounds.width - 48))) * end;
     if (replay) location.search = trainingSearch(step);
     else {
-        playback.scrubStep(step, record.length, stepsPerFrame());
+        playback.scrubStep(step, record.length, stepsPerFrame(record.header));
         show();
     }
 };
@@ -256,7 +249,7 @@ function show() {
     }
     play.dataset.playing = String(playback.playing);
     play.setAttribute("aria-label", playback.playing ? "Pause" : "Play");
-    shownStep = playback.shownStep(stepsPerFrame());
+    shownStep = playback.shownStep(stepsPerFrame(record.header));
     document.body.dataset.environmentStep = String(shownStep);
     document.body.dataset.frame = String(index);
     markStep();

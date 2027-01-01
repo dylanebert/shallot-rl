@@ -16,7 +16,7 @@ export class Playback {
     index = 0;
     length = 0;
     playing = true;
-    growing = false;
+    private growing = false;
     private following = true;
     readonly replay: string | null;
     readonly checkpoint: string;
@@ -34,9 +34,6 @@ export class Playback {
     scrubStep(step: number, length: number, stepsPerFrame: number): void {
         this.scrub(frameAtStep(step, length, stepsPerFrame));
     }
-    get showLive(): boolean {
-        return this.growing && this.index < this.length - 1;
-    }
     update(length: number, growing: boolean): void {
         const follow = this.following && this.playing && (growing || this.growing);
         this.length = length;
@@ -47,11 +44,6 @@ export class Playback {
         this.index = index;
         this.playing = false;
         this.following = false;
-    }
-    live(): void {
-        this.index = Math.max(0, this.length - 1);
-        this.playing = true;
-        this.following = true;
     }
     advance(steps: number): void {
         if (this.replay && this.index + steps >= this.length) {
