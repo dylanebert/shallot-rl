@@ -1,6 +1,6 @@
 # Contributing
 
-The replay tests also invoke Node.js; use a version with `Uint8Array.fromBase64` (Node.js 26 was verified).
+The `watch` page is tested in Bun's own browser view, which is WebKit on a Mac and needs Chrome or Chromium installed elsewhere.
 
 ```sh
 bun install --frozen-lockfile
@@ -13,6 +13,7 @@ bun run test
 - Keep scene and model definitions, task parameters, checkpoint and record layouts, references, CPU policy, CLI, watch, replay and standard physics here in TypeScript. Watch, replay and `standard` run from the root on any host. Run training on CUDA through [`cuda/`](cuda/).
 - Pass plain data across `TrainingBackend`. The backend owns training-time per-world stepping, policy compute and updates; rollout batches stay on its device.
 - Keep the shared task tests and independent float64 references here; run the device fixtures in `cuda/`. The shared suites check each backend against the same references, comparing task outputs using the same step's body rows. Physics rollout parity belongs to shallot-gpu-physics.
+- `tests/standard-reference.test.ts` holds every standard runner to the references, and `tests/training-orders.test.ts` holds `train` to a model of its schedule. Extend their tables before adding a test beside them.
 - Show new assertions red with their behavior broken and record the result in the commit.
 - Keep dependencies pinned in `bun.lock`; authenticate private Git dependencies through Git's credential helper, not credentials in package files.
 - `bench/` holds benchmarks, not tests. A measurement's method and result belong in the commit that records it; host runs pass the interval-CPU load gate in `bench/load.ts`.
