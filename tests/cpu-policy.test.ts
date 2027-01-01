@@ -20,7 +20,10 @@ test("seeded CPU actions repeat and match the checkpoint's pre-tanh moments", ()
     const scaleLogits = [-20, -1, 0.5];
     checkpoint.set([...loc, ...scaleLogits], layout.p.layers[0].bias);
     checkpoint[layout.deviation] = 1;
-    const policy = new CPUPolicy(shape, checkpoint);
+    const race = { heading: 0.7, race: { target: 2, start: 1 } };
+    const policy = new CPUPolicy(shape, checkpoint, 1.83, race);
+    // A runner scores the task its policy names.
+    expect(policy.sampled(0)).toMatchObject({ scale: 1.83, forwardReward: race });
     const observation = [1];
     const lane = policy.sampled(0);
     const repeat = policy.sampled(0);

@@ -8,12 +8,11 @@ export interface CheckpointLayout {
     valueNormalizer?: { size: number; mean: number; variance: number; deviation: number };
 }
 
-/** Validate the already-read checkpoint before reporting an evaluation score. */
+/** Refuse a checkpoint with a tensor no run could resume or report from. */
 export function assertFiniteTrainingState(
     values: ArrayLike<number>,
     layout: CheckpointLayout,
     observations: number,
-    reward?: { episodeReward: number; rewardPerStep: number },
 ): void {
     const critic = layout.valueNormalizer;
     const spans = {
@@ -37,7 +36,6 @@ export function assertFiniteTrainingState(
                 throw new Error(`Non-finite ${name}[${i}]; refusing to report evaluation reward`);
         }
     }
-    if (reward) assertFiniteEvaluation(reward);
 }
 
 export function assertFiniteEvaluation(reward: { episodeReward: number; rewardPerStep: number }) {

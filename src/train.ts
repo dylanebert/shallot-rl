@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs";
 import os from "node:os";
 import { antTask } from "./ant-task";
 import { berkeleyTask } from "./berkeley-task";
@@ -73,6 +73,9 @@ export async function train(
     const start = performance.now();
     const elapsed = () => (performance.now() - start) / 1000;
     const capped = () => wallCap !== undefined && elapsed() >= wallCap;
+    // Before the backend, which takes the GPU.
+    for (const name of ["train.slrl", "evaluations.jsonl", "metrics.jsonl"])
+        if (existsSync(`${out}/${name}`)) throw new Error(`${out} already holds a run`);
     mkdirSync(out, { recursive: true });
     const backend = await factory.create({
         seed,
@@ -82,157 +85,167 @@ export async function train(
         scale: factory.scale,
         ...(factory.forwardReward === undefined ? {} : { forwardReward: factory.forwardReward }),
     });
-    if (target !== undefined && !backend.setRaceTarget) {
-        backend.dispose();
-        throw new Error("Backend does not support race reward");
-    }
-    const header = {
-        ...backend.recordHeader,
-        ...(factory.scale !== undefined && factory.scale !== 1 ? { scale: factory.scale } : {}),
-    };
-    const layout = ppoLayout(shape);
-    const evalLimit =
-        checkpointEvery === undefined
-            ? 1 + Math.ceil(iterations / updatesPerEval)
-            : 2 + Math.floor(((iterations - 1) * samples) / Math.max(samples, checkpointEvery));
-    console.log(
-        JSON.stringify({
-            host: os.hostname(),
-            cpu: os.cpus()[0]?.model,
-            os: `${os.type()} ${os.release()}`,
-            bun: Bun.version,
-            ...backend.description,
-            seed,
-            threshold,
-            configuration: {
-                ...shape,
-                numEnvs: schedule.worlds,
-                ...(wallCap === undefined
-                    ? { numEvals: evalLimit, actualSteps: iterations * samples }
-                    : { evaluationLimit: evalLimit, stepLimit: iterations * samples, wallCap }),
-                checkpointEvery,
-                numResetsPerEval: schedule.resetsPerEval,
-                requestedSteps: schedule.requestedSteps,
-                iterationLimit: iterations,
-                evalEnvs: 128,
-                stochasticEvaluation: true,
-            },
-        }),
-    );
-    const fd = openSync(`${out}/train.slrl`, "wx");
-    writeSync(fd, headerBytes({ ...header, complete: false }));
-    const metrics = openSync(`${out}/evaluations.jsonl`, "wx");
-    const trainingMetrics = openSync(`${out}/metrics.jsonl`, "wx");
-    let trainingWalltime = 0;
-    let firstThreshold: unknown = null;
-    let steps = 0;
-    const snapshotBytes = layout.checkpointEnd * 4;
-    async function saveCheckpoint() {
-        const checkpoint = await backend.checkpoint();
-        if (checkpoint.byteLength !== snapshotBytes + 16)
-            throw new Error("Invalid checkpoint size");
-        assertFiniteTrainingState(new Float32Array(checkpoint), layout, task.observations);
-        await Bun.write(`${out}/checkpoint-${steps}.bin`, checkpoint);
-        await Bun.write(
-            `${out}/checkpoint-${steps}.json`,
-            JSON.stringify(
-                {
-                    format: "shallot-ppo-1",
-                    seed,
-                    shape,
-                    episodeLength: task.episodeLength,
-                    scale: factory.scale,
-                    forwardReward:
-                        !race || target === undefined
-                            ? factory.forwardReward
-                            : {
-                                  ...factory.forwardReward,
-                                  race: { ...race, target },
-                              },
-                    layout,
-                    bytes: snapshotBytes,
-                    countersOffset: snapshotBytes,
-                },
-                null,
-                2,
-            ),
-        );
-    }
-    async function drain() {
-        writeSync(fd, await backend.drain());
-    }
-    let zeroActionEpisodeReward = NaN;
-    let zeroActionForwardSpeed: number | undefined;
-    async function measureBaseline() {
-        const baseline = await backend.evaluateZeroAction();
-        zeroActionEpisodeReward = typeof baseline === "number" ? baseline : baseline.episodeReward;
-        zeroActionForwardSpeed = typeof baseline === "number" ? undefined : baseline.forwardSpeed;
-        if (!Number.isFinite(zeroActionEpisodeReward))
-            throw new Error("Non-finite zero-action episode reward");
-        if (target !== undefined && !Number.isFinite(zeroActionForwardSpeed))
-            throw new Error("Race requires finite zero-action forward speed");
-    }
-    let finalEvaluationWall = 0;
-    let evaluationIndex = 0;
-    let evaluatedSteps = 0;
-    async function evaluate(index: number, reset?: () => void) {
-        const trained = index !== 0;
-        const { reward, wallSeconds, preparationSeconds } = await evaluationProgress({
-            drain: trained ? drain : undefined,
-            reset,
-            checkpoint: trained ? saveCheckpoint : undefined,
-            evaluate: async () => {
-                const reward = await backend.evaluate(index);
-                assertFiniteEvaluation(reward);
-                if (target !== undefined && !Number.isFinite(reward.forwardSpeed))
-                    throw new Error("Race requires finite evaluated forward speed");
-                return reward;
-            },
-            synchronize: () => backend.synchronize(),
-            now: elapsed,
-        });
-        finalEvaluationWall = wallSeconds;
-        evaluatedSteps = steps;
-        const evaluation = {
-            index,
-            steps,
-            ...reward,
-            zeroActionEpisodeReward,
-            zeroActionForwardSpeed,
-            target,
-            wallSeconds,
-            preparationSeconds,
-            samplesPerSecond: steps / wallSeconds,
-        };
-        if (threshold !== undefined && reward.rewardPerStep >= threshold && firstThreshold === null)
-            firstThreshold = evaluation;
-        if (reward.episodeReward < zeroActionEpisodeReward)
-            console.warn(
-                `Warning: evaluation ${index} at ${steps} steps returned ${reward.episodeReward}, below zero-action return ${zeroActionEpisodeReward}`,
-            );
-        console.log(JSON.stringify({ evaluation }));
-        writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
-        return reward;
-    }
-    async function advanceTarget(speed: number | undefined) {
-        if (speed === undefined || target === undefined || !curriculum) return;
-        if (wallCap !== undefined) {
-            recentSpeeds.push(speed);
-            if (recentSpeeds.length > 3)
-                previousBestSpeed = Math.max(previousBestSpeed, recentSpeeds.shift()!);
-            if (raisedTarget && Math.max(...recentSpeeds) < 1.02 * previousBestSpeed) {
-                stopReason = "plateau";
-                return;
-            }
-        }
-        if (speed >= target - curriculum.step && target < curriculum.cap) {
-            target = Math.min(curriculum.cap, target + curriculum.step);
-            raisedTarget = true;
-            await backend.setRaceTarget!(target);
-            await measureBaseline();
-        }
+    const files: number[] = [];
+    function create(name: string) {
+        const file = openSync(`${out}/${name}`, "wx");
+        files.push(file);
+        return file;
     }
     try {
+        if (target !== undefined && !backend.setRaceTarget)
+            throw new Error("Backend does not support race reward");
+        const header = {
+            ...backend.recordHeader,
+            ...(factory.scale !== undefined && factory.scale !== 1 ? { scale: factory.scale } : {}),
+        };
+        const layout = ppoLayout(shape);
+        const evalLimit =
+            checkpointEvery === undefined
+                ? 1 + Math.ceil(iterations / updatesPerEval)
+                : 2 + Math.floor(((iterations - 1) * samples) / Math.max(samples, checkpointEvery));
+        console.log(
+            JSON.stringify({
+                host: os.hostname(),
+                cpu: os.cpus()[0]?.model,
+                os: `${os.type()} ${os.release()}`,
+                bun: Bun.version,
+                ...backend.description,
+                seed,
+                threshold,
+                configuration: {
+                    ...shape,
+                    numEnvs: schedule.worlds,
+                    ...(wallCap === undefined
+                        ? { numEvals: evalLimit, actualSteps: iterations * samples }
+                        : { evaluationLimit: evalLimit, stepLimit: iterations * samples, wallCap }),
+                    checkpointEvery,
+                    numResetsPerEval: schedule.resetsPerEval,
+                    requestedSteps: schedule.requestedSteps,
+                    iterationLimit: iterations,
+                    evalEnvs: 128,
+                    stochasticEvaluation: true,
+                },
+            }),
+        );
+        const fd = create("train.slrl");
+        writeSync(fd, headerBytes({ ...header, complete: false }));
+        const metrics = create("evaluations.jsonl");
+        const trainingMetrics = create("metrics.jsonl");
+        let trainingWalltime = 0;
+        let firstThreshold: unknown = null;
+        let steps = 0;
+        const snapshotBytes = layout.checkpointEnd * 4;
+        async function saveCheckpoint() {
+            const checkpoint = await backend.checkpoint();
+            if (checkpoint.byteLength !== snapshotBytes + 16)
+                throw new Error("Invalid checkpoint size");
+            assertFiniteTrainingState(new Float32Array(checkpoint), layout, task.observations);
+            await Bun.write(`${out}/checkpoint-${steps}.bin`, checkpoint);
+            await Bun.write(
+                `${out}/checkpoint-${steps}.json`,
+                JSON.stringify(
+                    {
+                        format: "shallot-ppo-1",
+                        seed,
+                        shape,
+                        episodeLength: task.episodeLength,
+                        scale: factory.scale,
+                        forwardReward:
+                            !race || target === undefined
+                                ? factory.forwardReward
+                                : {
+                                      ...factory.forwardReward,
+                                      race: { ...race, target },
+                                  },
+                        layout,
+                        bytes: snapshotBytes,
+                        countersOffset: snapshotBytes,
+                    },
+                    null,
+                    2,
+                ),
+            );
+        }
+        async function drain() {
+            writeSync(fd, await backend.drain());
+        }
+        let zeroActionEpisodeReward = NaN;
+        let zeroActionForwardSpeed: number | undefined;
+        async function measureBaseline() {
+            const baseline = await backend.evaluateZeroAction();
+            zeroActionEpisodeReward =
+                typeof baseline === "number" ? baseline : baseline.episodeReward;
+            zeroActionForwardSpeed =
+                typeof baseline === "number" ? undefined : baseline.forwardSpeed;
+            if (!Number.isFinite(zeroActionEpisodeReward))
+                throw new Error("Non-finite zero-action episode reward");
+            if (target !== undefined && !Number.isFinite(zeroActionForwardSpeed))
+                throw new Error("Race requires finite zero-action forward speed");
+        }
+        let finalEvaluationWall = 0;
+        let evaluationIndex = 0;
+        let evaluatedSteps = 0;
+        async function evaluate(index: number, reset?: () => void) {
+            const trained = index !== 0;
+            const { reward, wallSeconds, preparationSeconds } = await evaluationProgress({
+                drain: trained ? drain : undefined,
+                reset,
+                checkpoint: trained ? saveCheckpoint : undefined,
+                evaluate: async () => {
+                    const reward = await backend.evaluate(index);
+                    assertFiniteEvaluation(reward);
+                    if (target !== undefined && !Number.isFinite(reward.forwardSpeed))
+                        throw new Error("Race requires finite evaluated forward speed");
+                    return reward;
+                },
+                synchronize: () => backend.synchronize(),
+                now: elapsed,
+            });
+            finalEvaluationWall = wallSeconds;
+            evaluatedSteps = steps;
+            const evaluation = {
+                index,
+                steps,
+                ...reward,
+                zeroActionEpisodeReward,
+                zeroActionForwardSpeed,
+                target,
+                wallSeconds,
+                preparationSeconds,
+                samplesPerSecond: steps / wallSeconds,
+            };
+            if (
+                threshold !== undefined &&
+                reward.rewardPerStep >= threshold &&
+                firstThreshold === null
+            )
+                firstThreshold = evaluation;
+            if (reward.episodeReward < zeroActionEpisodeReward)
+                console.warn(
+                    `Warning: evaluation ${index} at ${steps} steps returned ${reward.episodeReward}, below zero-action return ${zeroActionEpisodeReward}`,
+                );
+            console.log(JSON.stringify({ evaluation }));
+            writeSync(metrics, `${JSON.stringify(evaluation)}\n`);
+            return reward;
+        }
+        async function advanceTarget(speed: number | undefined) {
+            if (speed === undefined || target === undefined || !curriculum) return;
+            if (wallCap !== undefined) {
+                recentSpeeds.push(speed);
+                if (recentSpeeds.length > 3)
+                    previousBestSpeed = Math.max(previousBestSpeed, recentSpeeds.shift()!);
+                if (raisedTarget && Math.max(...recentSpeeds) < 1.02 * previousBestSpeed) {
+                    stopReason = "plateau";
+                    return;
+                }
+            }
+            if (speed >= target - curriculum.step && target < curriculum.cap) {
+                target = Math.min(curriculum.cap, target + curriculum.step);
+                raisedTarget = true;
+                await backend.setRaceTarget!(target);
+                await measureBaseline();
+            }
+        }
         await backend.reset();
         await measureBaseline();
         const initial = await evaluate(0);
@@ -320,9 +333,7 @@ export async function train(
             }),
         );
     } finally {
-        closeSync(fd);
-        closeSync(metrics);
-        closeSync(trainingMetrics);
+        for (const file of files) closeSync(file);
         backend.dispose();
     }
 }

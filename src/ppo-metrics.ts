@@ -12,10 +12,7 @@ export const LOSS_METRICS = [
     "policy_dist_min_loc",
 ] as const;
 
+/** Brax losses.py 275-303: each reduced over samples first, then averaged over minibatches. */
 export function trainingLosses(values: Float32Array) {
     return Object.fromEntries(LOSS_METRICS.map((name, i) => [`training/${name}`, values[i]]));
 }
-
-/** Brax losses.py 275-303; reduce samples first, then average minibatches.
- * Old logits follow the terminal observations in the rollout buffer.
- */
