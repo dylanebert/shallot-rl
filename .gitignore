@@ -6,3 +6,4 @@ playwright-report/
 .replay/
 *.slrl
 training-runs/
+.artifacts/

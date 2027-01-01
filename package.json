@@ -36,7 +36,7 @@
         "tests/go1-reference.ts",
         "tests/forward-reference.ts"
     ],
-    "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test" },
+    "scripts": { "cli": "bun cli.ts", "lint": "biome check", "test": "bun test --parallel=4" },
     "peerDependencies": { "@dylanebert/shallot": "^0.11.1" },
     "dependencies": {
         "@dylanebert/shallot-gpu-physics": "git+https://github.com/dylanebert/shallot-gpu-physics.git/#7a77fe5cdf754a1e222b287ac37e4ccc3c9d0a20"

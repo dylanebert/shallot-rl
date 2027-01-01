@@ -1,0 +1,7 @@
+{
+    "tiers": [
+        { "tests": ["tests/**/*.test.ts"], "flags": ["--parallel=4"] },
+        { "tests": ["tests/watch-page.test.ts"], "flags": [] }
+    ],
+    "modules": ["cuda", "."]
+}
