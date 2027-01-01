@@ -1,0 +1,187 @@
+{
+  "format": "shallot-ppo-1",
+  "seed": 0,
+  "scale": 1.83,
+  "shape": {
+    "observations": 147,
+    "actions": 20,
+    "trajectories": 8192,
+    "steps": 20,
+    "minibatches": 32,
+    "epochs": 4,
+    "policy": [
+      128,
+      128,
+      128,
+      128
+    ],
+    "value": [
+      256,
+      256,
+      256,
+      256,
+      256
+    ],
+    "learningRate": 0.0003,
+    "discounting": 0.9777355013239748,
+    "rewardScaling": 1,
+    "maxGradNorm": 1,
+    "gaeLambda": 0.9627927586203086
+  },
+  "episodeLength": 1623,
+  "layout": {
+    "parameters": 374953,
+    "gradient": 374956,
+    "firstMoment": 749912,
+    "secondMoment": 1124868,
+    "mean": 1499824,
+    "variance": 1499972,
+    "deviation": 1500120,
+    "checkpointEnd": 1500267,
+    "p": {
+      "input": 1500268,
+      "layers": [
+        {
+          "input": 147,
+          "width": 128,
+          "weight": 0,
+          "bias": 18816,
+          "samples": 5120,
+          "pre": 2252908,
+          "activation": 2908268,
+          "delta": 3563628,
+          "partial": 4218988
+        },
+        {
+          "input": 128,
+          "width": 128,
+          "weight": 18944,
+          "bias": 35328,
+          "samples": 5120,
+          "pre": 4408428,
+          "activation": 5063788,
+          "delta": 5719148,
+          "partial": 6374508
+        },
+        {
+          "input": 128,
+          "width": 128,
+          "weight": 35456,
+          "bias": 51840,
+          "samples": 5120,
+          "pre": 6539628,
+          "activation": 7194988,
+          "delta": 7850348,
+          "partial": 8505708
+        },
+        {
+          "input": 128,
+          "width": 128,
+          "weight": 51968,
+          "bias": 68352,
+          "samples": 5120,
+          "pre": 8670828,
+          "activation": 9326188,
+          "delta": 9981548,
+          "partial": 10636908
+        },
+        {
+          "input": 128,
+          "width": 40,
+          "weight": 68480,
+          "bias": 73600,
+          "samples": 5120,
+          "pre": 10802028,
+          "activation": 11006828,
+          "delta": 11211628,
+          "partial": 11416428
+        }
+      ]
+    },
+    "v": {
+      "input": 11468028,
+      "layers": [
+        {
+          "input": 147,
+          "width": 256,
+          "weight": 73640,
+          "bias": 111272,
+          "samples": 5376,
+          "pre": 12258300,
+          "activation": 13634556,
+          "delta": 15010812,
+          "partial": 16387068
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 111528,
+          "bias": 177064,
+          "samples": 5376,
+          "pre": 16765948,
+          "activation": 18142204,
+          "delta": 19518460,
+          "partial": 20894716
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 177320,
+          "bias": 242856,
+          "samples": 5376,
+          "pre": 21552636,
+          "activation": 22928892,
+          "delta": 24305148,
+          "partial": 25681404
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 243112,
+          "bias": 308648,
+          "samples": 5376,
+          "pre": 26339324,
+          "activation": 27715580,
+          "delta": 29091836,
+          "partial": 30468092
+        },
+        {
+          "input": 256,
+          "width": 256,
+          "weight": 308904,
+          "bias": 374440,
+          "samples": 5376,
+          "pre": 31126012,
+          "activation": 32502268,
+          "delta": 33878524,
+          "partial": 35254780
+        },
+        {
+          "input": 256,
+          "width": 1,
+          "weight": 374696,
+          "bias": 374952,
+          "samples": 5376,
+          "pre": 35912700,
+          "activation": 35918076,
+          "delta": 35923452,
+          "partial": 35928828
+        }
+      ]
+    },
+    "returns": 35931400,
+    "advantage": 35936520,
+    "terms": 35941640,
+    "scratch": 35957016,
+    "sampleTerms": 35941656,
+    "metrics": 35941644,
+    "oldDistribution": 29220864,
+    "size": 35980536,
+    "n": 5120,
+    "b": 256,
+    "row": 171,
+    "terminal": 28016640
+  },
+  "bytes": 6001068,
+  "countersOffset": 6001068
+}
