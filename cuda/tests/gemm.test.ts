@@ -8,7 +8,7 @@ const test = bunTest.skipIf(!cudaAvailable());
 for (const [m, n, k] of [
     [3, 5, 7],
     [30720, 32, 67],
-    [67, 256, 30720],
+    [67, 8, 30720],
 ] as const)
     for (const [ta, tb] of [
         [false, false],

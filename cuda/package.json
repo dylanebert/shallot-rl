@@ -26,8 +26,8 @@
     "scripts": {
         "build": "bun scripts/build.ts",
         "lint": "biome check",
-        "test": "bun test --path-ignore-patterns='**/*.full.test.ts'",
-        "test:full": "bun test",
+        "test": "bun test --parallel=4 --timeout=60000 --path-ignore-patterns='**/*.full.test.ts'",
+        "test:full": "bun test --parallel=4 --timeout=60000",
         "train": "bun scripts/train.ts"
     },
     "peerDependencies": {

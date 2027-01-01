@@ -23,14 +23,15 @@ export function registerHumanoidDeployTest({
     sha256,
     runPort,
 }: HumanoidDeployCase) {
-    test(`${name}: 100 deterministic standard episodes within 5% of port`, async () => {
+    test(`${name}: its standard episode pays within 5% of the port`, async () => {
         expect(
             createHash("sha256")
                 .update(await Bun.file(checkpoint).bytes())
                 .digest("hex"),
         ).toBe(sha256);
         const policy = await loadPolicy(checkpoint);
-        const episodes = 100;
+        // The start and the policy hold no randomness, so a second episode only shows the reset.
+        const episodes = 2;
         const { port, adapter, portSeconds } = await runPort(
             { shape: policy.shape, values: policy.values },
             episodes,
@@ -62,9 +63,9 @@ export function registerHumanoidDeployTest({
                 relativeDifference,
             }),
         );
-        expect(port).toHaveLength(100);
-        expect(standard).toHaveLength(100);
+        expect(port).toEqual(Array(episodes).fill(port[0]));
+        expect(standard).toEqual(Array(episodes).fill(standard[0]));
         expect(Number.isFinite(relativeDifference)).toBe(true);
         expect(relativeDifference).toBeLessThanOrEqual(0.05);
-    }, 600000);
+    }, 60_000);
 }

@@ -83,6 +83,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
         const initial = task.readResults();
         const floatInitial = new Float32Array(initial.buffer, initial.byteOffset, initial.length);
         let seenDone = false;
+        let longest = 0;
         let seenTruncate = false;
         const events = new Float64Array(worlds * 3);
         const speeds: number[][] = [];
@@ -113,6 +114,13 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
             let post!: Float32Array;
             let controlled = pre;
             if (t === 0) {
+                // World 5 is dropped from high enough that its feet stay up past the 0.5 s
+                // at which air time stops paying.
+                for (let b = 1; b < 14; b++) {
+                    const y = 5 * rowWords + b * 68 + 1;
+                    pre[y] += 1.6;
+                    task.physics.writeBodies(y, Float32Array.of(pre[y]));
+                }
                 // World 0 crosses a timeout and a fall before its push.
                 // Each reset row checks advanced phase; the following
                 // transitions check that the original cadence still drives it.
@@ -193,6 +201,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
                 );
                 maxRate = Math.max(maxRate, ...sample.rates.map(Math.abs));
                 const result = berkeleyReference(sample, s.history, action, s.noise(), ++s.age);
+                if (w === 5 && result.raw[12] > 0) longest = Math.max(longest, ...s.history.air);
                 const base = w * R.stride;
                 const label = `step ${t} world ${w}`;
                 compare(float, base + R.finalObservation, result.policy, `${label} actor`);
@@ -253,6 +262,7 @@ test("Berkeley fixed action schedule agrees with the float64 joystick reference"
             "Berkeley per-step maxima [joint rad/s, link m/s, link rad/s]",
             JSON.stringify(speeds.map((r) => r.map((x) => +x.toFixed(3)))),
         );
+        expect(longest).toBeGreaterThan(0.5);
         expect(seenDone).toBe(true);
         expect(seenTruncate).toBe(true);
         expect(events[0]).toBe(1);

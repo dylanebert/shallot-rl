@@ -32,10 +32,12 @@ bun run test:full
 ```
 
 - `bun check` and `bun run lint` run on any host. CUDA's `bun check` type-checks the root sources it imports, just as the root's check type-checks Shallot's. A frozen install keeps the checker pinned by the lockfile. Build and tests need Linux x86-64 and a CUDA device.
-- `bun run test` is the loop tier. `*.full.test.ts` runs only in the full tier. Run `bun run test:full` on the A10G before landing every candidate and record the result in the commit.
+- `bun run test` is the loop tier, under a minute on the A10G, and answers an edit. `*.full.test.ts` runs only in the full tier, about three minutes, and shows what size alone does: training's minibatches, thousands of worlds, and a trained policy's 100 paired episodes. Run `bun run test:full` on the A10G before landing every candidate and record the result in the commit.
+- The device answers in milliseconds and the float64 references take the time. Let a wide test score a rotating share of its worlds, and hold a precision claim with a state chosen to strain it, as the captured humanoid rates and Go1's fast accelerometer are.
+- `cuda/tests/backend-state.test.ts` holds every task's backend across a reset, and `task-lifetime` and `task-reset` its edges and its starts. Add a task to their tables.
 - Train here with `bun run train <cartpole|humanoid|go1|op3|ant|berkeley-humanoid> [flags]`.
 - `cuda/native/` holds the per-world, per-step kernels and learner update, plus their device allocation, transfer, and launch code. Pass typed-array rows with named layouts in, plain checkpoints and records out. Do not duplicate task parameters in native code or generate CUDA source. Check task and borrowed physics layouts at creation.
 - Tasks and physics exchange device pointers in one CUDA context on the legacy default stream. Learner tests use `@dylanebert/shallot-rl/reference`.
-- Hold every learner tensor within 1e-4 of its largest magnitude in that reference, at cartpole's and the humanoid's sizes and at training's minibatch. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.
+- Hold every learner tensor within 1e-4 of its largest magnitude in that reference, at every task's sizes, and at training's minibatch for each pair of networks. Precision is the reference's: GEMMs use `CUBLAS_COMPUTE_32F`; a faster mode, such as TF32, lands only with its parity over a schedule.
 - Use NVIDIA's CUDA redistributables at the release in `cuda/cuda.json`, each archive checked by sha256. Change the pin there, never by using a system toolkit. The build records the prefix as the addon's rpath.
 - On a shared GPU host, take its lock (`flock ~/.gpu.lock`) around tests. `bench/gpu-run.ts` takes the lock itself; wrapping it in `flock` deadlocks.

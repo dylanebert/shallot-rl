@@ -233,24 +233,36 @@ test.each(
 
 const standstillTarget = 0.0099999999;
 const courseCases = bodies.flatMap((body) =>
-    (["forward", "race", "retargeted race", "standstill race", "facing race"] as const).map(
-        (mode) => [body, mode] as const,
-    ),
+    (
+        [
+            "forward",
+            "race",
+            "retargeted race",
+            "standstill race",
+            "facing race",
+            "turned race",
+        ] as const
+    ).map((mode) => [body, mode] as const),
 );
 test.each(courseCases)(
     "%s CUDA %s transition agrees with the float64 course reference",
     (body, mode) => {
         const still = mode === "standstill race";
         const raceStart = raceStarts[body];
+        // Past half a turn the heading error wraps.
+        const heading = mode === "turned race" ? 3.5 : forward.heading;
         const course =
             mode === "forward"
                 ? forward
                 : {
                       ...forward,
+                      heading,
                       race: {
                           target: still ? standstillTarget : raceStart,
                           start: raceStart,
-                          ...(mode === "facing race" ? { facing: 0.05 } : {}),
+                          ...(mode === "facing race" || mode === "turned race"
+                              ? { facing: 0.05 }
+                              : {}),
                       },
                   };
         const scored =
@@ -291,7 +303,8 @@ test.each(courseCases)(
             const layout = task.resultLayout;
             const slot = body === "go1" ? 45 : body === "op3" ? 6 : 9;
             const initial = read().slice(layout.observation + slot, layout.observation + slot + 3);
-            const yaw = Math.atan2(start.facing[2], start.facing[0]) - forward.heading;
+            const turn = Math.atan2(start.facing[2], start.facing[0]) - heading;
+            const yaw = Math.atan2(Math.sin(turn), Math.cos(turn));
             expect(Math.abs(yaw)).toBeGreaterThan(1e-4);
             expect(Math.abs(yaw)).toBeLessThanOrEqual(0.1);
             const noise = op3Noise(42);

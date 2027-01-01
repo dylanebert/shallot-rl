@@ -33,7 +33,23 @@ const shuffled = { trajectories: 6, steps: 5, minibatches: 3, epochs: 2 };
 // so moving either bound past them, or dropping the clip, changes the update; the test
 // asserts every side meets advantages of both signs in the minibatch it compares.
 const clipped = [0.6, 1.1, 1.4];
+// 1,050 samples: the sums run over 17 chunks of rows, the last one short, at every hidden
+// width the kernels treat apart. Training's minibatches are in the full tier.
+const chunked = { trajectories: 50, steps: 21, minibatches: 1, epochs: 1, maxGradNorm: 0.01 };
 for (const [name, shape, continued, observationShift = 0, ratios] of [
+    [
+        "many chunks",
+        {
+            ...chunked,
+            observations: 9,
+            valueObservations: 14,
+            actions: 3,
+            policy: [512, 32],
+            value: [128, 256],
+        },
+        true,
+        0.2,
+    ],
     [
         "separate critic small",
         {
@@ -77,11 +93,6 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
         0,
         [0.75, 0.98, 1.1, 1.25],
     ],
-    [
-        "Berkeley training minibatch",
-        { ...BERKELEY_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
-        false,
-    ],
     ["OP3 continued shuffled", { ...OP3_PPO_SHAPE, ...shuffled }, true],
     [
         "OP3 race-scale GAE",
@@ -93,17 +104,7 @@ for (const [name, shape, continued, observationShift = 0, ratios] of [
         },
         true,
     ],
-    [
-        "OP3 training minibatch",
-        { ...OP3_PPO_SHAPE, trajectories: 256, minibatches: 1, epochs: 1 },
-        false,
-    ],
     ["Ant continued shuffled", { ...ANT_PPO_SHAPE, ...shuffled }, true],
-    [
-        "Ant training minibatch",
-        { ...ANT_PPO_SHAPE, trajectories: 2048, minibatches: 1, epochs: 1 },
-        false,
-    ],
     ["cartpole fresh", { ...cartpole, ...small }, false],
     ["cartpole continued shuffled", { ...cartpole, ...shuffled }, true],
     ["humanoid fresh", { ...humanoid, ...small }, false],

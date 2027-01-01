@@ -47,11 +47,15 @@ const bodyWords = 14 * BODY_LAYOUT.stride;
 
 type CreateGo1Backend = (worlds: number, valueSteps?: number) => Awaitable<Go1Backend>;
 
-async function parity(create: CreateGo1Backend, worlds: number, steps: number) {
+/** The reference holds each world's history, so it follows one world in `stride` for the whole run. */
+async function parity(create: CreateGo1Backend, worlds: number, steps: number, stride = 1) {
     const env = await create(worlds);
     const seed = 914852;
-    const refs = Array.from({ length: worlds }, (_, i) => new JoystickReference(seed, i));
-    for (const ref of refs) ref.reset();
+    const refs = Array.from({ length: worlds / stride }, (_, i) => {
+        const world = i * stride + (i % stride);
+        return { world, reference: new JoystickReference(seed, world) };
+    });
+    for (const { reference } of refs) reference.reset();
     const worst: Record<
         string,
         {
@@ -94,10 +98,10 @@ async function parity(create: CreateGo1Backend, worlds: number, steps: number) {
             await env.setActions(actions);
             const { before, terminal: after, result: values } = await env.stepWithTransition();
             const flags = new Uint32Array(values.buffer, values.byteOffset, values.length);
-            for (let w = 0; w < worlds; w++) {
+            for (const { world: w, reference } of refs) {
                 const b = w * bodyWords,
                     r = w * R.stride;
-                const ref = refs[w].step(
+                const ref = reference.step(
                     before.subarray(b, b + bodyWords),
                     after.subarray(b, b + bodyWords),
                     Array.from(actions.subarray(w * 12, w * 12 + 12)),
@@ -175,10 +179,9 @@ async function parity(create: CreateGo1Backend, worlds: number, steps: number) {
 
 export function registerGo1WideTests(name: string, create: CreateGo1Backend) {
     test(
-        `Go1: 8192 worlds match float64 Playground task math (${name})`,
-        () => parity(create, 8192, 180),
-        // The 1.47M float64 reference transitions can exceed two minutes on the A10G host.
-        240_000,
+        `Go1: 512 of 8192 worlds match float64 Playground task math (${name})`,
+        () => parity(create, 8192, 180, 16),
+        120_000,
     );
 }
 
@@ -217,8 +220,9 @@ export function registerGo1Tests(name: string, create: CreateGo1Backend) {
                 Array.from(action),
                 1199,
             );
-            await env.step();
+            const nextStep = await env.stepWithTransition();
             const next = await env.snapshot();
+            const resumed = reference.step(last.bodies, nextStep.terminal, Array.from(action));
             const packed = await valueRollout.read();
             await env.reset(0);
             await env.step();
@@ -230,6 +234,13 @@ export function registerGo1Tests(name: string, create: CreateGo1Backend) {
                 last.result.slice(R.finalValueObservation, R.terms),
             ];
             const failures = [];
+            // The next episode's accelerometer knows nothing of the velocity before the reset.
+            if (
+                resumed.value.some(
+                    (x, i) => !(Math.abs(next.result[R.finalValueObservation + i] - x) <= 1e-5),
+                )
+            )
+                failures.push("the step after a timeout starts a new history");
             if (String(flags(first.result)) !== "0,0,1") failures.push("first transition flags");
             if (String(flags(last.result)) !== "0,1,1200")
                 failures.push("step 1200 must truncate, not terminate");

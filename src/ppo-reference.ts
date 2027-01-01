@@ -51,9 +51,14 @@ function forward(network: Dense[], input: number[]) {
     const pre: number[][] = [];
     for (let layer = 0; layer < network.length; layer++) {
         const { weights, bias } = network[layer];
-        const z = weights.map((row, j) =>
-            row.reduce((sum, w, i) => sum + w * activations[layer][i], bias[j]),
-        );
+        const x = activations[layer];
+        const z = new Array<number>(bias.length);
+        for (let j = 0; j < bias.length; j++) {
+            const row = weights[j];
+            let sum = bias[j];
+            for (let i = 0; i < row.length; i++) sum += row[i] * x[i];
+            z[j] = sum;
+        }
         pre.push(z);
         activations.push(layer === network.length - 1 ? z : z.map((x) => x * logistic(x)));
     }
@@ -68,22 +73,28 @@ function backward(
     let delta = output;
     for (let layer = network.length - 1; layer >= 0; layer--) {
         const { weights } = network[layer];
+        const x = cache.activations[layer];
+        const carried = new Array<number>(x.length).fill(0);
         for (let j = 0; j < delta.length; j++) {
-            gradients[layer].bias[j] += delta[j];
-            for (let i = 0; i < weights[j].length; i++)
-                gradients[layer].weights[j][i] += delta[j] * cache.activations[layer][i];
+            const d = delta[j];
+            const row = weights[j];
+            const gradient = gradients[layer].weights[j];
+            gradients[layer].bias[j] += d;
+            for (let i = 0; i < row.length; i++) {
+                gradient[i] += d * x[i];
+                carried[i] += row[i] * d;
+            }
         }
         if (layer > 0)
             delta = cache.pre[layer - 1].map((z, i) => {
                 const s = logistic(z);
-                return (
-                    weights.reduce((sum, row, j) => sum + row[i] * delta[j], 0) *
-                    (s + z * s * (1 - s))
-                );
+                return carried[i] * (s + z * s * (1 - s));
             });
     }
 }
 function adam(state: NetworkState, gradient: Dense[], step: number, learningRate: number) {
+    const firstCorrection = 1 - 0.9 ** step;
+    const secondCorrection = 1 - 0.999 ** step;
     for (let layer = 0; layer < gradient.length; layer++)
         for (const key of ["weights", "bias"] as const) {
             const gs = key === "bias" ? [gradient[layer].bias] : gradient[layer].weights;
@@ -97,8 +108,8 @@ function adam(state: NetworkState, gradient: Dense[], step: number, learningRate
                     ms[row][i] = 0.9 * ms[row][i] + 0.1 * g;
                     vs[row][i] = 0.999 * vs[row][i] + 0.001 * g * g;
                     ps[row][i] -=
-                        (learningRate * (ms[row][i] / (1 - 0.9 ** step))) /
-                        (Math.sqrt(vs[row][i] / (1 - 0.999 ** step)) + 1e-8);
+                        (learningRate * (ms[row][i] / firstCorrection)) /
+                        (Math.sqrt(vs[row][i] / secondCorrection) + 1e-8);
                 }
         }
 }

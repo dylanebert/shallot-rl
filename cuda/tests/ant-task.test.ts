@@ -11,7 +11,7 @@ const floats = (rows: Uint32Array) => new Float32Array(rows.buffer, rows.byteOff
 const tolerance = 1e-5;
 
 for (const scale of [1, 0.585]) {
-    test(`Ant at ${scale}: all 4096 worlds match ant.py on finalized rows at each step`, () => {
+    test(`Ant at ${scale}: 4096 worlds match ant.py on finalized rows, one in 8 at each step`, () => {
         const worlds = 4096;
         const task = new CudaAntTask(worlds, scale);
         try {
@@ -47,7 +47,7 @@ for (const scale of [1, 0.585]) {
                     const after = task.readBodies();
                     const result = task.readResults();
                     const value = floats(result);
-                    for (let w = 0; w < worlds; w++) {
+                    for (let w = frame % 8; w < worlds; w += 8) {
                         const body = w * bodyWords + xLane;
                         const row = w * R.stride;
                         const ref = antTransition(
@@ -80,7 +80,7 @@ for (const scale of [1, 0.585]) {
                 });
                 before = task.readBodies();
                 const live = floats(task.readResults());
-                for (let w = 0; w < worlds; w++) {
+                for (let w = frame % 8; w < worlds; w += 8) {
                     const obs = antObservation(before, w);
                     for (let i = 0; i < R.observations; i++)
                         errors.nextObservation = Math.max(
@@ -93,7 +93,7 @@ for (const scale of [1, 0.585]) {
                 ...Object.fromEntries(
                     Object.entries(errors).filter(([, error]) => !(error <= tolerance)),
                 ),
-                exercisedHealthyAndTerminal: terminated > 0 && terminated < worlds * 48,
+                exercisedHealthyAndTerminal: terminated > 0 && terminated < worlds * 6,
             }).toEqual({ exercisedHealthyAndTerminal: true });
         } finally {
             task.dispose();
@@ -105,6 +105,7 @@ test("Ant truncates at 3000 steps and preserves the terminal observation across 
     const task = new CudaAntTask(5);
     try {
         const result = task.readResults();
+        const starts = floats(result).slice();
         const bodies = task.readBodies();
         const heights = [0.19, 0.2, 1, 1.01, 1.01];
         const actions = new Float32Array(8 * task.worlds).fill(1.25);
@@ -121,6 +122,9 @@ test("Ant truncates at 3000 steps and preserves the terminal observation across 
         task.evaluateBodies();
         const last = task.readResults();
         const value = floats(last);
+        // World 0 began afresh at the first evaluation, with draws of its own.
+        for (const [lane, x] of floats(earlier).subarray(5, R.observations).entries())
+            expect(x).not.toBe(starts[lane + 5]);
         // A coincident unhealthy transition is a termination, not a truncation.
         expect(
             Array.from({ length: task.worlds }, (_, w) => {

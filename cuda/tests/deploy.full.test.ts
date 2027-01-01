@@ -1,25 +1,11 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { BODY_LAYOUT } from "@dylanebert/shallot-gpu-physics";
 import { cudaAvailable } from "@dylanebert/shallot-gpu-physics/cuda";
-import { GO1_RESULT_LAYOUT, loadPolicy, ppoLayout, runStandardGo1 } from "@dylanebert/shallot-rl";
+import { GO1_RESULT_LAYOUT, loadPolicy, ppoLayout } from "@dylanebert/shallot-rl";
+import type { Go1Episodes } from "./go1-episodes";
 
 const fixtures = join(import.meta.dir, "../node_modules/@dylanebert/shallot-rl/tests/fixtures");
-if (cudaAvailable()) {
-    const { registerCudaHumanoidDeploy } = await import("../bench/humanoid-standard");
-    registerCudaHumanoidDeploy(
-        "CUDA humanoid seed-0-final",
-        join(fixtures, "humanoid/seed-0-final.bin"),
-        "1d63807ff06726c8b429a4f2ca8a90b426bd992024f858d1cd927d32e112eb1c",
-    );
-    registerCudaHumanoidDeploy(
-        "CUDA humanoid cuda-seed-4-final",
-        join(fixtures, "humanoid/cuda-seed-4-final.bin"),
-        "7e41094aa3651e81211623ebc8ff1fbbbad54d3084e10c400603b3ec887c2716",
-    );
-}
-
 test.skipIf(!cudaAvailable())(
     "CUDA Go1 final checkpoint: 100 paired standard episodes within 5%",
     async () => {
@@ -76,18 +62,28 @@ test.skipIf(!cudaAvailable())(
             env.dispose();
             learner.dispose();
         }
-        let standardFalls = 0;
-        const returns = await runStandardGo1(
-            policy,
-            episodes,
-            seed,
-            (frame) => {
-                standardFalls += new Uint32Array(frame.buffer, frame.byteOffset)[
-                    14 * BODY_LAYOUT.stride + 12 + GO1_RESULT_LAYOUT.terminated
-                ];
-            },
-            true,
+        // The standard episodes are the time here, so four workers share them.
+        const shares = await Promise.all(
+            [0, 1, 2, 3].map(async (first) => {
+                const worker = new Worker(new URL("./go1-episodes.ts", import.meta.url).href);
+                try {
+                    return await new Promise<Go1Episodes>((done, fail) => {
+                        worker.onmessage = ({ data }) => done(data);
+                        worker.onerror = (event) => fail(new Error(event.message));
+                        const worlds = Array.from(
+                            { length: episodes / 4 },
+                            (_, i) => first + 4 * i,
+                        );
+                        worker.postMessage({ checkpoint, seed, worlds });
+                    });
+                } finally {
+                    worker.terminate();
+                }
+            }),
         );
+        const standardFalls = shares.reduce((sum, { falls }) => sum + falls, 0);
+        const returns = shares.flatMap((share) => share.returns);
+        expect(returns).toHaveLength(episodes);
         const standardMean = returns.reduce((sum, reward) => sum + reward, 0) / episodes;
         const gap = Math.abs(standardMean - portMean) / Math.abs(portMean);
         console.log({

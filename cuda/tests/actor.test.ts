@@ -177,7 +177,8 @@ for (const worlds of [1, 8192]) {
                 let cpuError = 0;
                 let drawError = 0;
                 let maxDraw = 0;
-                for (let i = 0; i < worlds; i++) {
+                // The reference follows one world in 8, and the last; the bit comparisons below, all.
+                for (let i = (worlds - 1) % 8; i < worlds; i += 8) {
                     const obsStart = i * R.stride + R.observation;
                     const observation = results.subarray(obsStart, obsStart + shape.observations);
                     const first = i * a;

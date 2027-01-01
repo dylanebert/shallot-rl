@@ -11,12 +11,16 @@ interface Probe {
 
 function equalWords(actual: Uint32Array, expected: Uint32Array, label: string) {
     expect(actual.length).toBe(expected.length);
+    const bytes = (words: Uint32Array) =>
+        new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
+    if (Buffer.compare(bytes(actual), bytes(expected)) === 0) return;
     const mismatch = actual.findIndex((word, i) => word !== expected[i]);
     if (mismatch !== -1)
         throw new Error(`${label}: word ${mismatch}: ${actual[mismatch]} != ${expected[mismatch]}`);
 }
 
-for (const worlds of [1, 8192]) {
+// Enough worlds that a read which does not wait for the step sees it unfinished.
+for (const worlds of [1, 1024]) {
     test.skipIf(!cudaAvailable())(
         `Go1 device pointers: ${worlds} worlds`,
         () => {

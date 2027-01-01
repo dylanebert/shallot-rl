@@ -28,15 +28,14 @@ accepted the A10G physics gap on 2026-11-14: stage 9 closes on its environment
 comparison, with the physics pair still recorded as missing Warp by 16.7%
 (`fb26a8b`), not as meeting that speed bar.
 
-The regression test executes 100 full 1500-step deterministic closed loops per
-backend. GPU inference uses zero Gaussian noise; standard physics uses CPU
+The regression test executes two full 1500-step deterministic closed loops per
+backend; the measurements below ran 100. GPU inference uses zero Gaussian noise; standard physics uses CPU
 `tanh(mean)` inference and the shipped `runStandardHumanoid` scene, composing
 StandardPhysicsPlugin and HumanoidPlugin and applying the model's torques.
-The port's 100 episodes run in parallel, the standard episodes sequentially.
+The port's episodes run in parallel, the standard episodes sequentially.
 Both reset to the task's exact default pose. HumanoidWalk ignores its reset seed
-and has no stochastic dynamics or reset randomization: nominal episode seeds
-0..99 are equivalent, and all 100 returns on each backend are identical. These
-are repeated deterministic episodes, **not 100 independent randomized trials**.
+and has no stochastic dynamics or reset randomization, so every episode on a
+backend returns the same. The second shows that the first leaves nothing behind.
 No perturbation was added to manufacture seed diversity or mask rollout drift.
 
 Mac results, Apple M4 Max, Bun 1.4.3, Metal on macOS 26.7 (25G229), Shallot
