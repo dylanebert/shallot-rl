@@ -379,7 +379,7 @@ export function* controlStandardBerkeley(
                 height += first ? sq(peak[k] / r.swingHeight - 1) : 0;
                 airtime +=
                     first && norm > r.commandThreshold
-                        ? Math.min(air[k] - r.airTime[0], r.airTime[1] - air[k])
+                        ? Math.min(air[k], r.airTime[1]) - r.airTime[0]
                         : 0;
                 const x = (phase[k] + Math.PI) / (2 * Math.PI);
                 const t = x <= 0.5 ? 2 * x : 2 * x - 1;

@@ -98,7 +98,7 @@ export async function runStandardHumanoid(
                 frame.set(action, body.length);
                 const base = body.length + T.actions;
                 frame.set(result.obs, base);
-                frame.set(obs, base + R.finalObservation);
+                frame.set(result.obs, base + R.finalObservation);
                 frame[base + R.reward] = result.reward;
                 const ints = new Uint32Array(frame.buffer);
                 ints[base + R.terminated] = Number(result.invalid);

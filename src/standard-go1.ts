@@ -450,7 +450,7 @@ export function* controlStandardGo1(
                           action,
                       )
                     : clamp(sum(terms), 0, scoring.cap);
-            observation = done || truncated ? first : final;
+            observation = !options.continuous && (done || truncated) ? first : final;
             const base = body.length + action.length;
             const frame = new Float32Array(base + R.stride);
             frame.set(body);

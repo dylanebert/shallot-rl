@@ -142,7 +142,9 @@ export async function createStandardCartpole() {
             });
             const base = 3 * BODY_LAYOUT.stride;
             floats[base] = action;
-            floats.set(observation(), base + actionSpec.size + result.observation);
+            const o = observation();
+            floats.set(o, base + actionSpec.size + result.observation);
+            floats.set(o, base + actionSpec.size + result.finalObservation);
             floats[base + actionSpec.size + result.reward] = reward;
             const ints = new Uint32Array(floats.buffer);
             ints[base + actionSpec.size + result.truncated] = Number(step === episodeLength);
