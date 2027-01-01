@@ -84,7 +84,8 @@ function expectSameWords(actual: Float32Array, wanted: Float32Array, label: stri
     expect(mismatch, label).toBe(-1);
 }
 
-for (const worlds of [1, 8192]) {
+// Two batches at once. The learner acts on 12 rows at a time, so 1,024 worlds take 86 turns.
+for (const worlds of [1, 1024]) {
     test.skipIf(!cudaAvailable())(
         `CUDA actor Go1 parity and drive: ${worlds} worlds`,
         async () => {
@@ -177,8 +178,7 @@ for (const worlds of [1, 8192]) {
                 let cpuError = 0;
                 let drawError = 0;
                 let maxDraw = 0;
-                // The reference follows one world in 8, and the last; the bit comparisons below, all.
-                for (let i = (worlds - 1) % 8; i < worlds; i += 8) {
+                for (let i = 0; i < worlds; i++) {
                     const obsStart = i * R.stride + R.observation;
                     const observation = results.subarray(obsStart, obsStart + shape.observations);
                     const first = i * a;

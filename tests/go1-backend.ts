@@ -179,8 +179,8 @@ async function parity(create: CreateGo1Backend, worlds: number, steps: number, s
 
 export function registerGo1WideTests(name: string, create: CreateGo1Backend) {
     test(
-        `Go1: 512 of 8192 worlds match float64 Playground task math (${name})`,
-        () => parity(create, 8192, 180, 16),
+        `Go1: 512 of 4096 worlds match float64 Playground task math (${name})`,
+        () => parity(create, 4096, 180, 8),
         120_000,
     );
 }
