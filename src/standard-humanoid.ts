@@ -102,7 +102,7 @@ export async function runStandardHumanoid(
                 frame[base + R.reward] = result.reward;
                 const ints = new Uint32Array(frame.buffer);
                 ints[base + R.terminated] = Number(result.invalid);
-                ints[base + R.truncated] = Number(step === T.episodeLength);
+                ints[base + R.truncated] = Number(step === T.episodeLength && !result.invalid);
                 ints[base + R.steps] = step;
                 record?.(new Uint8Array(frame.buffer));
                 if (result.invalid) world.restore(snapshot);

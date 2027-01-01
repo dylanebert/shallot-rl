@@ -222,7 +222,7 @@ template <Op op> __global__ void run(Buffers b, const __grid_constant__ Params p
                        (float(p.moveWeight) + 1);
         r.reward = invalid ? p.invalidReward : stand * upright * control * moving;
         r.terminated = invalid;
-        r.truncated = ++r.steps >= p.episodeLength;
+        r.truncated = ++r.steps >= p.episodeLength && !invalid;
         b.mask[w] = r.terminated || r.truncated;
         if (b.mask[w])
             r.steps = 0;

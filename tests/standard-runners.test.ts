@@ -23,6 +23,7 @@ import {
 import { BERKELEY_RESULT, BERKELEY_TASK } from "../src/berkeley-task";
 import type { CPUPolicy, RunnerPolicy } from "../src/cpu-policy";
 import { GO1_RESULT_LAYOUT } from "../src/go1-layout";
+import { HUMANOID_RESULT, HUMANOID_TASK } from "../src/humanoid-task";
 import {
     type ControllerOptions,
     controlStandardAnt,
@@ -100,6 +101,21 @@ test.each(successors)("a %s episode leaves nothing for the next", async (_, run,
     const second = next(7) === 7 ? both.slice(0, both.length / 2) : await frames(1, next(7));
     expect(both.length).toBeGreaterThan(second.length);
     expect(Buffer.concat(both.slice(-second.length)).equals(Buffer.concat(second))).toBe(true);
+});
+
+test("a humanoid that breaks on its last step falls, and does not reach the time limit", async () => {
+    let step = 0;
+    let flags: number[] = [];
+    const policy = {
+        actions: () =>
+            new Float32Array(21).fill(++step === HUMANOID_TASK.episodeLength ? Number.NaN : 0),
+    };
+    await runStandardHumanoid(policy as unknown as CPUPolicy, 1, 0, (frame) => {
+        const result = new Uint32Array(frame.buffer).subarray(-HUMANOID_RESULT.stride);
+        flags = [result[HUMANOID_RESULT.terminated], result[HUMANOID_RESULT.truncated]];
+    });
+    expect(step).toBe(HUMANOID_TASK.episodeLength);
+    expect(flags).toEqual([1, 0]);
 });
 
 type World = Awaited<ReturnType<typeof createApp>>["world"];

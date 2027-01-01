@@ -88,7 +88,7 @@ __global__ void run(Buffers b, Params p, uint32_t seed) {
         const float control = (p.controlBaseline + fmaxf(0, 1 - action * action)) / (p.controlBaseline + 1);
         row.reward = valid ? ((row.observation[p.cosine] + 1) / 2) * centered * control * velocity : 0;
         row.terminated = !valid;
-        row.truncated = ++row.steps >= p.episodeLength;
+        row.truncated = ++row.steps >= p.episodeLength && valid;
         b.mask[w] = 0;
         if (row.terminated || row.truncated) randomize(b, p, w);
     }

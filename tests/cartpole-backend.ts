@@ -75,6 +75,7 @@ export function registerCartpoleTests(name: string, create: CreateCartpoleBacken
                     maxReward = 0;
                 try {
                     await env.reset(42);
+                    const starts = decode(await env.results());
                     for (let step = 1; step <= 600; step++) {
                         const actions = Float32Array.from(
                             { length: worlds },
@@ -123,6 +124,7 @@ export function registerCartpoleTests(name: string, create: CreateCartpoleBacken
                     const resetBodies = await env.bodies();
                     for (let w = 0; w < worlds; w++) {
                         const expected = observation(resetBodies, w);
+                        expect(resetRows[w].observation).not.toEqual(starts[w].observation);
                         for (let i = 0; i < 5; i++)
                             closeTo(
                                 resetRows[w].observation[i],
@@ -239,6 +241,27 @@ export function registerCartpoleTests(name: string, create: CreateCartpoleBacken
             for (let i = 0; i < 5; i++)
                 closeTo(row.observation[i], expected[i], "relative hinge observation");
             closeTo(row.reward, reward(expected, 0), "relative hinge reward");
+        } finally {
+            await env.dispose();
+        }
+    });
+
+    check("a nonfinite state on the last step is a fall, not a time limit", async () => {
+        const env = await create(2);
+        try {
+            await env.reset(123);
+            const bodies = await env.bodies();
+            for (let step = 1; step < CARTPOLE_TASK.episodeLength; step++)
+                await env.evaluateBodies(bodies);
+            await env.stepWithBodyOverride(
+                (3 + 2) * BODY_LAYOUT.stride + BODY_LAYOUT.angularVelocity + 2,
+                NaN,
+            );
+            const rows = decode(await env.results());
+            expect(rows.map((r) => [r.terminated, r.truncated])).toEqual([
+                [0, 1],
+                [1, 0],
+            ]);
         } finally {
             await env.dispose();
         }
